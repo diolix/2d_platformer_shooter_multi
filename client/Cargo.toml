@@ -1,0 +1,23 @@
+[package]
+name = "client"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+shared = { path = "../shared" }
+bevy = { version = "0.16.1", features = ["webgl2"] }
+bevy-inspector-egui = "0.33"
+bevy_egui = "0.36"
+
+#physics
+nalgebra = { version = "0.34.1", features = ["convert-glam029"] }
+
+#network
+anyhow = "1.0.100"
+async-channel = "2.5.0"
+xwt-web = "0.20.0"
+xwt-core = "0.9.0"
+futures-util = "0.3.31"
+xwt-cert-fingerprint = "0.1.1"
+async-timer = "1.0.0-beta.13"
+wasm-bindgen-futures = "0.4.54"

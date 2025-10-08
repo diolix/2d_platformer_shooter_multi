@@ -1,0 +1,7 @@
+{
+    // "rust-analyzer.cargo.features": [
+    //     "server",
+    //     "client"
+    // ],
+    "rust-analyzer.cargo.target": "wasm32-unknown-unknown",
+}
