@@ -1,18 +1,20 @@
 use anyhow::Result;
-use std::hash::Hash;
+use shared::GAME_START_MSG;
 use std::time::Duration;
-use tokio::time;
-use tracing::Instrument;
 use tracing::error;
 use tracing::info;
-use tracing::info_span;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use wtransport::Connection;
 use wtransport::Endpoint;
 use wtransport::Identity;
+use wtransport::SendStream;
 use wtransport::ServerConfig;
-use wtransport::endpoint::IncomingSession;
+
+struct Client {
+    connection: Connection,
+    send_stream: SendStream,
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -37,55 +39,69 @@ async fn main() -> Result<()> {
 
     info!("Server ready!");
 
-    for id in 0.. {
-        let incoming_session = server.accept().await;
-        tokio::spawn(handle_connection(incoming_session).instrument(info_span!("Connection", id)));
-    }
+    let mut connections: Vec<Client> = vec![];
 
-    Ok(())
-}
-
-async fn handle_connection(incoming_session: IncomingSession) {
-    let result = handle_connection_impl(incoming_session).await;
-    error!("{:?}", result);
-}
-
-async fn handle_connection_impl(incoming_session: IncomingSession) -> Result<()> {
-    info!("Waiting for session request...");
-
-    let session_request = incoming_session.await?;
-
-    info!(
-        "New session: Authority: '{}', Path: '{}'",
-        session_request.authority(),
-        session_request.path()
-    );
-
-    let connection = session_request.accept().await?;
-
-    info!("Waiting for data from client...");
-
-    echo_datagram(&connection).await;
-    Ok(())
-}
-
-async fn echo_datagram(connection: &Connection) {
     loop {
-        let datagram = match connection.receive_datagram().await {
-            Ok(datagram) => datagram,
-            Err(err) => {
-                error!("error receiving datagram {err:?}");
-                continue;
-            }
-        };
+        let incoming_session = server.accept().await;
+        info!("Waiting for session request...");
 
-        info!("datagram received {datagram:?}");
+        let connection = incoming_session.await?.accept().await?;
+        let (send_stream, _) = connection.accept_bi().await?;
+        info!("Stream created");
+        connections.push(Client {
+            connection,
+            send_stream,
+        });
 
-        match connection.send_datagram(datagram.as_ref()) {
-            Ok(_) => (),
-            Err(err) => error!("error sending {err:?}"),
+        if connections.len() == 2 {
+            let mut client_1 = connections.pop().unwrap();
+            let mut client_2 = connections.pop().unwrap();
+
+            client_1.send_stream.write(&[GAME_START_MSG]).await?;
+            client_2.send_stream.write(&[GAME_START_MSG]).await?;
+            info!("send game start");
+
+            tokio::spawn(relay_datagrams2(client_1.connection, client_2.connection));
         }
     }
+}
+
+async fn relay_datagrams2(client_1: Connection, client_2: Connection) {
+    let relay_1_to_2 = async || {
+        loop {
+            match client_1.receive_datagram().await {
+                Ok(datagram) => {
+                    //info!("received datagram for client 1");
+                    if let Err(e) = client_2.send_datagram(datagram.as_ref()) {
+                        error!("Error relaying datagram from client 1 to 2: {:?}", e);
+                    }
+                }
+                Err(e) => {
+                    error!("Error receiving datagram from client 1: {:?}", e);
+                    break;
+                }
+            }
+        }
+    };
+
+    let relay_2_to_1 = async || {
+        loop {
+            match client_2.receive_datagram().await {
+                Ok(datagram) => {
+                    //info!("received datagram for client 2");
+                    if let Err(e) = client_1.send_datagram(datagram.as_ref()) {
+                        error!("Error relaying datagram from client 2 to 1: {:?}", e);
+                    }
+                }
+                Err(e) => {
+                    error!("Error receiving datagram from client 2: {:?}", e);
+                    break;
+                }
+            }
+        }
+    };
+
+    tokio::join!(relay_1_to_2(), relay_2_to_1());
 }
 
 fn init_logging() {

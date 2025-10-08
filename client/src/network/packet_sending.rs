@@ -1,15 +1,15 @@
 use bevy::prelude::*;
-use shared::{CustomSerialisation, NetworkMessageType};
+use shared::CustomSerialisation;
 
 use crate::network::{
     Ack, Packet,
     input::{Input, SelfPlayoutInputBuffer},
-    io_layer::PacketsToSend,
+    io_layer::DatagramsToSend,
     packet_reception::MostRecentPacketReceived,
 };
 
 pub fn send_packet(
-    mut packets_to_send: ResMut<PacketsToSend>,
+    mut datagrams_to_send: ResMut<DatagramsToSend>,
     playout_buffer: Res<SelfPlayoutInputBuffer>,
     packet_received: Res<MostRecentPacketReceived>,
 ) {
@@ -33,12 +33,13 @@ pub fn send_packet(
     };
 
     let packet_to_send = Packet {
-        message_type: NetworkMessageType::Input,
         ack,
         step: *most_recent_input_step,
         inputs: inputs_vec,
     };
 
-    info!("push data to packets to send");
-    packets_to_send.push(packet_to_send.serialise());
+    let serialized_packet = packet_to_send.serialise();
+
+    info!("push data to packets to send {serialized_packet:?}");
+    datagrams_to_send.push(serialized_packet);
 }

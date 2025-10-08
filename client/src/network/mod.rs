@@ -1,9 +1,9 @@
 use bevy::prelude::*;
-use shared::{CustomSerialisation, NetworkMessageType};
+use shared::{CustomSerialisation, GAME_START_MSG};
 
 use crate::network::{
     input::{CurrentInputStep, INPUT_SIZE, Input, SelfPlayoutInputBuffer, feed_playout_buffer},
-    io_layer::{ConnectionState, WebTransportPlugin},
+    io_layer::{ReceivedStreams, WebTransportPlugin},
     packet_reception::{MostRecentPacketReceived, OtherInputsHistory, handle_packet_received},
     packet_sending::send_packet,
 };
@@ -33,7 +33,7 @@ impl Plugin for NetworkPlugin {
             .init_resource::<SelfPlayoutInputBuffer>();
 
         app.add_systems(
-            FixedUpdate,
+            Update,
             (
                 feed_playout_buffer,
                 handle_packet_received,
@@ -42,7 +42,12 @@ impl Plugin for NetworkPlugin {
             )
                 .in_set(NetworkSystemSet)
                 .chain()
-                .run_if(in_state(ConnectionState::ConnectionStarted)),
+                .run_if(in_state(GameState::InGame)),
+        );
+
+        app.add_systems(
+            Update,
+            handle_start_game.run_if(in_state(GameState::Waiting)),
         );
     }
 }
@@ -121,7 +126,6 @@ impl CustomSerialisation<Ack> for Ack {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Packet {
-    pub message_type: NetworkMessageType,
     pub ack: Ack,
     pub step: Step,
     pub inputs: Vec<Input>,
@@ -132,8 +136,7 @@ pub struct Packet {
 // then the rest is inputs, most left is for step specified in packet, then it's for step - 1 etc...
 impl CustomSerialisation<Packet> for Packet {
     fn serialise(&self) -> Vec<u8> {
-        let mut res = self.message_type.serialise();
-        res.append(&mut self.ack.serialise());
+        let mut res = self.ack.serialise();
         res.append(&mut serialise_step(self.step));
         let mut inputs: Vec<u8> = self
             .inputs
@@ -145,21 +148,7 @@ impl CustomSerialisation<Packet> for Packet {
     }
 
     fn deserialize(bytes: Vec<u8>) -> Packet {
-        //assert!(bytes.len() >= 9, "Packet data too short");
-
-        let (message_type_bytes, rest) = bytes.split_at(1);
-        let message_type = NetworkMessageType::deserialize(message_type_bytes.to_vec());
-
-        if message_type == NetworkMessageType::GameStart {
-            return Packet {
-                message_type,
-                ack: Ack::None,
-                inputs: vec![],
-                step: 0,
-            };
-        }
-
-        let (ack_bytes, rest) = rest.split_at(4);
+        let (ack_bytes, rest) = bytes.split_at(4);
         let ack = Ack::deserialize(ack_bytes.to_vec());
 
         // Les 4 octets suivants pour step, puis le reste pour inputs
@@ -173,13 +162,19 @@ impl CustomSerialisation<Packet> for Packet {
             .map(|chunk| Input::deserialize(chunk.to_vec()))
             .collect();
 
-        Packet {
-            message_type: NetworkMessageType::Input,
-            step,
-            ack,
-            inputs,
-        }
+        Packet { step, ack, inputs }
     }
+}
+
+fn handle_start_game(
+    mut streams_received: ResMut<ReceivedStreams>,
+    mut game_next_state: ResMut<NextState<GameState>>,
+) {
+    streams_received.drain(..).for_each(|bytes| {
+        if bytes.iter().any(|byte| *byte == GAME_START_MSG) {
+            game_next_state.set(GameState::InGame);
+        }
+    });
 }
 
 fn handle_simulation(
@@ -224,7 +219,6 @@ fn handle_simulation(
 #[test]
 fn test() {
     let packet = Packet {
-        message_type: NetworkMessageType::Input,
         ack: Ack::None,
         step: 4,
         inputs: vec![

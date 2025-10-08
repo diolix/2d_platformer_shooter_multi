@@ -1,7 +1,7 @@
-//#[cfg(target_family = "wasm")]
+#[cfg(target_family = "wasm")]
 mod wasm_web_transport;
 
-//#[cfg(target_family = "wasm")]
+#[cfg(target_family = "wasm")]
 use crate::network::io_layer::wasm_web_transport::WasmWebtransportPlugin;
 
 use bevy::{
@@ -16,9 +16,11 @@ pub struct WebTransportPlugin;
 impl Plugin for WebTransportPlugin {
     fn build(&self, app: &mut bevy::app::App) {
         app.init_state::<ConnectionState>()
-            .init_resource::<PacketsToSend>()
-            .init_resource::<ReceivedPackets>();
-        //#[cfg(target_family = "wasm")]
+            .init_resource::<DatagramsToSend>()
+            .init_resource::<ReceivedDatagrams>()
+            .init_resource::<ReceivedStreams>()
+            .init_resource::<StreamsToSend>();
+        #[cfg(target_family = "wasm")]
         app.add_plugins(WasmWebtransportPlugin);
     }
 }
@@ -31,7 +33,13 @@ pub enum ConnectionState {
 }
 
 #[derive(Debug, Default, Resource, Clone, Deref, DerefMut)]
-pub struct PacketsToSend(pub Vec<Vec<u8>>);
+pub struct DatagramsToSend(pub Vec<Vec<u8>>);
 
 #[derive(Debug, Default, Resource, Clone, Deref, DerefMut)]
-pub struct ReceivedPackets(pub Vec<Vec<u8>>);
+pub struct ReceivedDatagrams(pub Vec<Vec<u8>>);
+
+#[derive(Debug, Default, Resource, Clone, Deref, DerefMut)]
+pub struct StreamsToSend(pub Vec<Vec<u8>>);
+
+#[derive(Debug, Default, Resource, Clone, Deref, DerefMut)]
+pub struct ReceivedStreams(pub Vec<Vec<u8>>);

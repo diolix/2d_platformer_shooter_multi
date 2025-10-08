@@ -82,9 +82,9 @@ pub fn feed_playout_buffer(
     // meaning when there is a huge lag, new input are ignored
     // and when the connection resumed all the input in the buffer
     // will be played
-    // if playout_buffer.len() > PLAYOUT_DELAY_BUFFER_SIZE {
-    //     return;
-    // }
+    if playout_buffer.len() > PLAYOUT_DELAY_BUFFER_SIZE {
+        return;
+    }
 
     // it is important to increment input step before inserting it into playout_buffer
     // because steps start at 0
