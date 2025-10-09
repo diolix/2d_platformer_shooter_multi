@@ -1,8 +1,13 @@
 #[cfg(target_family = "wasm")]
 mod wasm_web_transport;
 
+#[cfg(not(target_family = "wasm"))]
+use crate::network::io_layer::native_web_transport::NativeWebtransportPlugin;
 #[cfg(target_family = "wasm")]
 use crate::network::io_layer::wasm_web_transport::WasmWebtransportPlugin;
+
+#[cfg(not(target_family = "wasm"))]
+mod native_web_transport;
 
 use bevy::{
     app::Plugin,
@@ -20,8 +25,12 @@ impl Plugin for WebTransportPlugin {
             .init_resource::<ReceivedDatagrams>()
             .init_resource::<ReceivedStreams>()
             .init_resource::<StreamsToSend>();
+
         #[cfg(target_family = "wasm")]
         app.add_plugins(WasmWebtransportPlugin);
+
+        #[cfg(not(target_family = "wasm"))]
+        app.add_plugins(NativeWebtransportPlugin);
     }
 }
 

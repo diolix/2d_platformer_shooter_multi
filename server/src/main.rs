@@ -46,8 +46,12 @@ async fn main() -> Result<()> {
         info!("Waiting for session request...");
 
         let connection = incoming_session.await?.accept().await?;
-        let (send_stream, _) = connection.accept_bi().await?;
-        info!("Stream created");
+
+        info!("Accept request, connected");
+
+        let (send_stream, _) = connection.open_bi().await?.await?;
+        info!("Stream oppened");
+
         connections.push(Client {
             connection,
             send_stream,
