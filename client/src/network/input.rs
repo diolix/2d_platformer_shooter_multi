@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use nalgebra::Vector2;
 use shared::CustomSerialisation;
 
-use crate::network::{Step, config::PLAYOUT_DELAY_BUFFER_SIZE};
+use crate::network::Step;
 
 pub const INPUT_SIZE: usize = 1;
 
@@ -82,7 +82,7 @@ pub fn feed_playout_buffer(
     // meaning when there is a huge lag, new input are ignored
     // and when the connection resumed all the input in the buffer
     // will be played
-    if playout_buffer.len() > PLAYOUT_DELAY_BUFFER_SIZE {
+    if playout_buffer.len() > 2 {
         return;
     }
 
@@ -91,19 +91,23 @@ pub fn feed_playout_buffer(
     **input_step += 1;
 
     let mut input = Input::default();
-    if input_res.pressed(KeyCode::KeyA) {
-        input.left = true;
-    }
-    if input_res.pressed(KeyCode::KeyW) {
-        input.up = true;
-    }
-    if input_res.pressed(KeyCode::KeyD) {
-        input.right = true;
-    }
-    if input_res.pressed(KeyCode::KeyS) {
-        input.down = true;
-    }
-
-    info!("feed input playout for step {}", **input_step);
+    // if input_res.pressed(KeyCode::KeyA) {
+    //     input.left = true;
+    // }
+    // if input_res.pressed(KeyCode::KeyW) {
+    //     input.up = true;
+    // }
+    // if input_res.pressed(KeyCode::KeyD) {
+    //     input.right = true;
+    // }
+    // if input_res.pressed(KeyCode::KeyS) {
+    //     input.down = true;
+    // }
+    input = Input {
+        left: false,
+        up: true,
+        right: false,
+        down: false,
+    };
     playout_buffer.insert(**input_step, input);
 }

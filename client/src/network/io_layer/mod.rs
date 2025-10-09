@@ -21,7 +21,7 @@ pub struct WebTransportPlugin;
 impl Plugin for WebTransportPlugin {
     fn build(&self, app: &mut bevy::app::App) {
         app.init_state::<ConnectionState>()
-            .init_resource::<DatagramsToSend>()
+            .init_resource::<DatagramToSend>()
             .init_resource::<ReceivedDatagrams>()
             .init_resource::<ReceivedStreams>()
             .init_resource::<StreamsToSend>();
@@ -42,7 +42,7 @@ pub enum ConnectionState {
 }
 
 #[derive(Debug, Default, Resource, Clone, Deref, DerefMut)]
-pub struct DatagramsToSend(pub Vec<Vec<u8>>);
+pub struct DatagramToSend(pub Vec<u8>);
 
 #[derive(Debug, Default, Resource, Clone, Deref, DerefMut)]
 pub struct ReceivedDatagrams(pub Vec<Vec<u8>>);

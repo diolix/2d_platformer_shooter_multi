@@ -9,7 +9,7 @@ use wtransport::{ClientConfig, Connection, Endpoint, RecvStream, SendStream};
 use crate::{
     StartConnection,
     network::io_layer::{
-        ConnectionState, DatagramsToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend,
+        ConnectionState, DatagramToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend,
     },
 };
 
@@ -36,7 +36,7 @@ impl Plugin for NativeWebtransportPlugin {
 struct ReceivedDatagramsReceiver(Receiver<Vec<u8>>);
 
 #[derive(Debug, Resource, Deref, DerefMut)]
-struct DatagramsToSendSender(Sender<Vec<Vec<u8>>>);
+struct DatagramsToSendSender(Sender<Vec<u8>>);
 
 #[derive(Debug, Resource, Deref, DerefMut)]
 struct ReceivedStreamsReceiver(Receiver<Vec<u8>>);
@@ -66,8 +66,7 @@ fn on_start_connection(
 ) {
     let (received_packets_sender, received_packets_receiver) =
         async_channel::unbounded::<Vec<u8>>();
-    let (to_send_packets_sender, to_send_packets_receiver) =
-        async_channel::unbounded::<Vec<Vec<u8>>>();
+    let (to_send_packets_sender, to_send_packets_receiver) = async_channel::unbounded::<Vec<u8>>();
     let (received_streams_sender, received_streams_receiver) =
         async_channel::unbounded::<Vec<u8>>();
     let (to_send_streams_sender, to_send_streams_receiver) =
@@ -93,7 +92,7 @@ fn on_start_connection(
 
 async fn connect_client(
     received_datagrams_sender: Sender<Vec<u8>>,
-    to_send_datagrams_receiver: Receiver<Vec<Vec<u8>>>,
+    to_send_datagrams_receiver: Receiver<Vec<u8>>,
     received_streams_sender: Sender<Vec<u8>>,
     to_send_streams_receiver: Receiver<Vec<Vec<u8>>>,
     cert_digest: Vec<u8>,
@@ -128,36 +127,36 @@ async fn connect_client(
     Ok(())
 }
 
-async fn send_datagram(rx: Receiver<Vec<Vec<u8>>>, session: &Connection) {
-    let mut interval = time::interval(Duration::from_millis(100));
+async fn send_datagram(rx: Receiver<Vec<u8>>, session: &Connection) {
+    let mut interval = time::interval(Duration::from_millis(10));
     loop {
         interval.tick().await;
-        let data_to_send = match rx.try_recv() {
-            Ok(data) => data,
-            Err(err) => {
-                //error!("error reading bytes from bevy {err:?}");
-                continue;
-            }
-        };
 
-        for bytes in data_to_send.iter() {
-            if bytes.len() > 0 {
-                info!("send datagram to server");
-                match session.send_datagram(bytes) {
-                    Ok(_) => (),
-                    Err(err) => error!("error sending datagram {err:?}"),
+        let mut packets_to_send: Vec<Vec<u8>> = vec![];
+        while !rx.is_empty() {
+            match rx.try_recv() {
+                Ok(packet) => {
+                    packets_to_send.push(packet);
                 }
+                Err(err) => {
+                    error!("error reading bytes from bevy {err:?}");
+                    continue;
+                }
+            };
+        }
+
+        for packet in packets_to_send.iter() {
+            info!("send datagram");
+            match session.send_datagram(packet) {
+                Ok(_) => (),
+                Err(err) => error!("error sending datagram {err:?}"),
             }
         }
     }
 }
 
 async fn receive_datagram(tx: Sender<Vec<u8>>, session: &Connection) {
-    let mut interval = time::interval(Duration::from_millis(100));
     loop {
-        interval.tick().await;
-        // Read the message from the chat stream.
-        // TODO, check si plusieurs packets peuvent être dans les bytes retourner, ou si tous ces bytes appartiennent au meme packet
         let bytes = match session.receive_datagram().await {
             Ok(datagram) => datagram,
             Err(err) => {
@@ -165,8 +164,6 @@ async fn receive_datagram(tx: Sender<Vec<u8>>, session: &Connection) {
                 continue;
             }
         };
-
-        info!("received datagram");
 
         match tx.send(bytes.to_vec()).await {
             Ok(_) => (),
@@ -227,19 +224,23 @@ fn sync_received_datagrams(
     mut received_packets: ResMut<ReceivedDatagrams>,
     receiver: Res<ReceivedDatagramsReceiver>,
 ) {
-    match receiver.try_recv() {
-        Ok(bytes) => {
-            //info!("sync received datagram {bytes:?}");
-            received_packets.push(bytes)
-        }
-        Err(err) => {
-            //error!("{err:?}")
+    if received_packets.len() > 0 {
+        warn!("DONT FORGET TO DRAIN RECEIVED PACKETS");
+        received_packets.clear();
+    }
+
+    while !receiver.is_empty() {
+        match receiver.try_recv() {
+            Ok(bytes) => received_packets.push(bytes),
+            Err(err) => {
+                error!("{err:?}")
+            }
         }
     }
 }
 
 fn sync_datagrams_to_send(
-    mut datagrams_to_send: ResMut<DatagramsToSend>,
+    mut datagrams_to_send: ResMut<DatagramToSend>,
     sender: Res<DatagramsToSendSender>,
 ) {
     if datagrams_to_send.len() == 0 {
@@ -257,7 +258,10 @@ fn sync_received_streams(
     receiver: Res<ReceivedStreamsReceiver>,
 ) {
     match receiver.try_recv() {
-        Ok(bytes) => received_packets.push(bytes),
+        Ok(bytes) => {
+            info!("received stream");
+            received_packets.push(bytes)
+        }
         Err(err) => {
             //error!("{err:?}")
         }
