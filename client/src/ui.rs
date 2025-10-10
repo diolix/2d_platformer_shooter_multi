@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 
-use crate::{PlayerRole, SelfRole, StartConnection};
+use crate::{PlayerRole, SelfRole, StartConnection, TestGamePlay};
 
 pub struct CustomUiPlugin;
 
@@ -58,6 +58,10 @@ fn connection_ui(
                     };
                     commands.trigger(StartConnection { cert_digest });
                     commands.insert_resource(SelfRole(connection_state.player_role.clone()));
+                }
+                if ui.button("Test gameplay").clicked() {
+                    commands.insert_resource(SelfRole(connection_state.player_role.clone()));
+                    commands.trigger(TestGamePlay);
                 }
             });
         }

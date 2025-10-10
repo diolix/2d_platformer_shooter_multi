@@ -1,22 +1,18 @@
 use bevy::{ecs::system::SystemId, prelude::*};
-use nalgebra::Vector2;
-use rapier2d::prelude::{ColliderBuilder, RigidBodyBuilder};
 
 use crate::{
+    gameplay::{gameplay_systems, handle_player_movements, setup_level},
     network::{NetworkPlugin, NextStepEvent, Step, input::Input},
-    physics::{PhysicPosition, PhysicsPlugin, PhysicsStates, Velocity, physics_systems},
+    physics::{PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,
     ui::CustomUiPlugin,
 };
 
+pub mod gameplay;
 mod network;
 mod physics;
 mod rendering;
 mod ui;
-
-const PLAYER_SPEED: f32 = 10.;
-const SPACE_BETWEEN_PLAYERS: f32 = 30.;
-const PLAYER_Y_POS: f32 = -20.;
 
 fn main() {
     App::new()
@@ -27,10 +23,13 @@ fn main() {
             CustomRenderPlugin,
             CustomUiPlugin,
         ))
+        .init_resource::<IsTestingGameplay>()
         .init_resource::<GameSystems>()
         .init_resource::<CurrentStepInputs>()
-        .add_systems(Startup, spawn_game_entities)
+        .add_systems(Startup, setup_level)
+        .add_systems(FixedUpdate, test_gameplay)
         .add_observer(on_next_frame)
+        .add_observer(on_test_gameplay)
         .run();
 }
 
@@ -39,79 +38,58 @@ struct GameSystems(Vec<SystemId>);
 
 impl FromWorld for GameSystems {
     fn from_world(world: &mut World) -> Self {
-        let mut systems = vec![world.register_system(handle_player_movements)];
+        let mut systems = gameplay_systems(world);
         systems.append(&mut physics_systems(world));
         Self(systems)
     }
 }
 
-#[derive(Debug, Resource, Default)]
-struct CurrentStepInputs {
-    step: Step,
-    self_input: Input,
-    other_input: Input,
+#[derive(Debug, Resource, Deref, DerefMut, Default)]
+struct IsTestingGameplay(bool);
+
+#[derive(Event)]
+pub struct TestGamePlay;
+
+fn on_test_gameplay(_: Trigger<TestGamePlay>, mut is_testing_gameplay: ResMut<IsTestingGameplay>) {
+    **is_testing_gameplay = true;
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Component)]
+fn test_gameplay(
+    mut commands: Commands,
+    input_res: Res<ButtonInput<KeyCode>>,
+    is_testing: Res<IsTestingGameplay>,
+) {
+    if !**is_testing {
+        return;
+    }
+
+    let input = Input::from_button_input(&input_res);
+    commands.trigger(NextStepEvent {
+        step: 0,
+        self_input: input,
+        other_input: Input::default(),
+    });
+}
+
+#[derive(Debug, Resource, Default)]
+pub struct CurrentStepInputs {
+    pub step: Step,
+    pub self_input: Input,
+    pub other_input: Input,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub enum PlayerRole {
     Left,
     Right,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Resource, Deref)]
-struct SelfRole(PlayerRole);
+pub struct SelfRole(pub PlayerRole);
 
 #[derive(Debug, Event)]
 pub struct StartConnection {
     pub cert_digest: Vec<u8>,
-}
-
-fn spawn_game_entities(mut commands: Commands, mut physics_state: ResMut<PhysicsStates>) {
-    let position_left = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
-    commands.spawn((
-        Transform::from_translation(vec3(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS, 0.)),
-        PhysicPosition(position_left),
-        PlayerRole::Left,
-        physics_state.register_rb(
-            RigidBodyBuilder::dynamic()
-                .translation(position_left)
-                .build(),
-            ColliderBuilder::ball(1.).build(),
-        ),
-        Velocity::default(),
-    ));
-
-    let position_right = Vector2::new(SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
-    commands.spawn((
-        Transform::from_translation(vec3(SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS, 0.)),
-        PhysicPosition(position_right),
-        PlayerRole::Right,
-        physics_state.register_rb(
-            RigidBodyBuilder::dynamic()
-                .translation(position_right)
-                .build(),
-            ColliderBuilder::ball(1.).build(),
-        ),
-        Velocity::default(),
-    ));
-}
-
-fn handle_player_movements(
-    q: Query<(&mut Velocity, &PlayerRole)>,
-    step_inputs: Res<CurrentStepInputs>,
-    self_role: Res<SelfRole>,
-) {
-    for (mut velocity, role) in q {
-        let input = if *role == **self_role {
-            step_inputs.self_input.clone()
-        } else {
-            step_inputs.other_input.clone()
-        };
-
-        let direction = input.direction();
-
-        **velocity = direction * PLAYER_SPEED;
-    }
 }
 
 fn on_next_frame(t: Trigger<NextStepEvent>, world: &mut World) {
@@ -131,4 +109,23 @@ fn on_next_frame(t: Trigger<NextStepEvent>, world: &mut World) {
             warn!("{:?}", e);
         }
     }
+}
+
+fn print_fps(
+    mut nb_lock_step: Local<u32>,
+    mut delta_timer: Local<f32>,
+    mut prev_time: Local<f32>,
+    time: Res<Time>,
+) {
+    let delta_s = time.elapsed_secs() - *prev_time;
+    *delta_timer -= delta_s;
+    if delta_s > 0.016 {
+        *nb_lock_step += 1;
+    }
+    if *delta_timer < 0. {
+        *delta_timer = 1.;
+        info!("nb lock_step for sec {nb_lock_step:?}");
+        *nb_lock_step = 0;
+    }
+    *prev_time = time.elapsed_secs();
 }

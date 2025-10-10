@@ -22,7 +22,17 @@ impl Plugin for NetworkPlugin {
         app.add_plugins(WebTransportPlugin)
             .init_state::<GameState>()
             .init_resource::<ProtocolState>()
-            .add_systems(Update, update.run_if(in_state(GameState::InGame)));
+            .add_systems(
+                FixedPreUpdate,
+                (
+                    feed_playout_input_buffer,
+                    handle_received_packets,
+                    handle_next_step,
+                    send_packets,
+                )
+                    .in_set(NetworkSystemSet)
+                    .run_if(in_state(GameState::InGame)),
+            );
 
         app.add_systems(
             Update,
@@ -42,6 +52,9 @@ fn handle_start_game(
         }
     });
 }
+
+#[derive(SystemSet, Hash, PartialEq, Eq, Clone, Debug)]
+pub struct NetworkSystemSet;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, States, Default)]
 pub enum GameState {
@@ -92,34 +105,22 @@ impl Default for ProtocolState {
     }
 }
 
-fn update(
+fn feed_playout_input_buffer(
     input_res: Res<ButtonInput<KeyCode>>,
-    mut datagram_to_send: ResMut<DatagramToSend>,
-    mut received_packets: ResMut<ReceivedDatagrams>,
     mut state: ResMut<ProtocolState>,
-    mut commands: Commands,
 ) {
     if state.playout_input_buffer.len() < PLAYOUT_INPUT_BUFFER_SIZE {
         state.input_step += 1;
-
-        let mut input = Input::default();
-        if input_res.pressed(KeyCode::KeyA) {
-            input.left = true;
-        }
-        if input_res.pressed(KeyCode::KeyW) {
-            input.up = true;
-        }
-        if input_res.pressed(KeyCode::KeyD) {
-            input.right = true;
-        }
-        if input_res.pressed(KeyCode::KeyS) {
-            input.down = true;
-        }
-
+        let input = Input::from_button_input(&input_res);
         let input_step = state.input_step;
         state.playout_input_buffer.insert(input_step, input);
     }
+}
 
+fn handle_received_packets(
+    mut received_packets: ResMut<ReceivedDatagrams>,
+    mut state: ResMut<ProtocolState>,
+) {
     if received_packets.len() > 0 {
         let mut packets_deserialized: Vec<Packet> = vec![];
         for packet_bytes in received_packets.drain(..) {
@@ -143,7 +144,9 @@ fn update(
                 .insert(packet.step - (index as u32), input.clone());
         }
     }
+}
 
+fn handle_next_step(mut state: ResMut<ProtocolState>, mut commands: Commands) {
     let current_step = state.current_step;
     if current_step < state.other_ack
         && state.playout_input_buffer.contains_key(&current_step)
@@ -158,8 +161,12 @@ fn update(
         });
 
         state.current_step += 1;
+    } else {
+        //info!("skip frame");
     }
+}
 
+fn send_packets(mut datagram_to_send: ResMut<DatagramToSend>, state: ResMut<ProtocolState>) {
     if !state.playout_input_buffer.is_empty() {
         let mut inputs_vec: Vec<(&u32, &Input)> = state.playout_input_buffer.iter().collect();
         inputs_vec.sort_by(|(a_step, _), (b_step, _)| b_step.cmp(a_step));

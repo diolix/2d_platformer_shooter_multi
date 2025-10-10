@@ -75,7 +75,6 @@ async fn relay_datagrams2(client_1: Connection, client_2: Connection) {
         loop {
             match client_1.receive_datagram().await {
                 Ok(datagram) => {
-                    info!("received datagram for client 1");
                     if let Err(e) = client_2.send_datagram(datagram.as_ref()) {
                         error!("Error relaying datagram from client 1 to 2: {:?}", e);
                     }
@@ -92,7 +91,6 @@ async fn relay_datagrams2(client_1: Connection, client_2: Connection) {
         loop {
             match client_2.receive_datagram().await {
                 Ok(datagram) => {
-                    info!("received datagram for client 2");
                     if let Err(e) = client_1.send_datagram(datagram.as_ref()) {
                         error!("Error relaying datagram from client 2 to 1: {:?}", e);
                     }

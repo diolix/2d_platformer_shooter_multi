@@ -1,6 +1,8 @@
 use bevy::{ecs::system::SystemId, prelude::*};
 use nalgebra::Vector2;
-use rapier2d::prelude::*;
+use rapier2d::{parry::query::ShapeCastOptions, prelude::*};
+
+use crate::gameplay::GRAVITY;
 
 pub struct PhysicsPlugin;
 
@@ -18,7 +20,22 @@ pub fn physics_systems(world: &mut World) -> Vec<SystemId> {
     ]
 }
 
-#[derive(Resource, Default)]
+#[derive(Debug, Resource)]
+pub struct PhysicsTimeStep {
+    pub dt: f32,
+    pub substeps: usize,
+}
+
+impl Default for PhysicsTimeStep {
+    fn default() -> Self {
+        Self {
+            dt: 1. / 60.,
+            substeps: 1,
+        }
+    }
+}
+
+#[derive(Resource)]
 pub struct PhysicsStates {
     islands: IslandManager,
     broad_phase: DefaultBroadPhase,
@@ -32,10 +49,31 @@ pub struct PhysicsStates {
     gravity: Vector<f32>,
 }
 
+impl Default for PhysicsStates {
+    fn default() -> Self {
+        Self {
+            islands: Default::default(),
+            broad_phase: Default::default(),
+            narrow_phase: Default::default(),
+            bodies: Default::default(),
+            colliders: Default::default(),
+            impulse_joints: Default::default(),
+            multibody_joints: Default::default(),
+            ccd_solver: Default::default(),
+            integration_parameters: IntegrationParameters {
+                dt: 10. / 60.,
+                ..default()
+            },
+            gravity: GRAVITY,
+        }
+    }
+}
+
 impl PhysicsStates {
     fn do_step(&mut self) {
         let physics_hooks = ();
         let event_handler = ();
+
         PhysicsPipeline::new().step(
             &mut self.gravity,
             &mut self.integration_parameters,
@@ -61,6 +99,36 @@ impl PhysicsStates {
             rb_handle,
             coll_handle,
         }
+    }
+
+    pub fn cast_shape(
+        &self,
+        shape: &dyn Shape,
+        pos: Vector2<f32>,
+        dir: &Vector<f32>,
+        excludes_rb: Vec<RigidBodyHandle>,
+    ) -> Option<(ColliderHandle, ShapeCastHit)> {
+        let shape_pos = Isometry::new(pos, 0.);
+        let mut filter = QueryFilter::new();
+        for rb in excludes_rb {
+            filter = filter.exclude_rigid_body(rb);
+        }
+
+        let query_pipeline = self.broad_phase.as_query_pipeline(
+            self.narrow_phase.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            filter,
+        );
+
+        let options = ShapeCastOptions {
+            max_time_of_impact: 0.5,
+            target_distance: 0.5,
+            stop_at_penetration: false,
+            compute_impact_geometry_on_penetration: false,
+        };
+
+        query_pipeline.cast_shape(&shape_pos, dir, shape, options)
     }
 }
 

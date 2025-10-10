@@ -28,3 +28,6 @@ futures-util = "0.3.31"
 xwt-cert-fingerprint = "0.1.1"
 async-timer = "1.0.0-beta.13"
 wasm-bindgen-futures = "0.4.54"
+
+[profile.dev.package.rapier2d]
+opt-level = 3

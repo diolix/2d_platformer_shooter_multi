@@ -20,12 +20,12 @@ impl Plugin for NativeWebtransportPlugin {
         app.init_resource::<TokioRuntime>()
             .add_observer(on_start_connection)
             .add_systems(
-                PreUpdate,
+                FixedPreUpdate,
                 (sync_received_datagrams, sync_received_streams)
                     .run_if(in_state(ConnectionState::ConnectionStarted)),
             )
             .add_systems(
-                PostUpdate,
+                FixedPostUpdate,
                 (sync_datagrams_to_send, sync_streams_to_send)
                     .run_if(in_state(ConnectionState::ConnectionStarted)),
             );
@@ -120,33 +120,26 @@ async fn connect_client(
         send_stream(to_send_streams_receiver, streams_send),
         receive_datagram(received_datagrams_sender, &connection),
         send_datagram(to_send_datagrams_receiver, &connection),
-    )
-    .0
-    .unwrap();
+    );
 
     Ok(())
 }
 
 async fn send_datagram(rx: Receiver<Vec<u8>>, session: &Connection) {
-    let mut interval = time::interval(Duration::from_millis(10));
     loop {
-        interval.tick().await;
-
         let mut packets_to_send: Vec<Vec<u8>> = vec![];
-        while !rx.is_empty() {
-            match rx.try_recv() {
-                Ok(packet) => {
-                    packets_to_send.push(packet);
-                }
-                Err(err) => {
-                    error!("error reading bytes from bevy {err:?}");
-                    continue;
-                }
-            };
-        }
+
+        match rx.recv().await {
+            Ok(packet) => {
+                packets_to_send.push(packet);
+            }
+            Err(err) => {
+                error!("error reading bytes from bevy {err:?}");
+                continue;
+            }
+        };
 
         for packet in packets_to_send.iter() {
-            info!("send datagram");
             match session.send_datagram(packet) {
                 Ok(_) => (),
                 Err(err) => error!("error sending datagram {err:?}"),
@@ -197,14 +190,15 @@ async fn send_stream(rx: Receiver<Vec<Vec<u8>>>, mut send_streams: SendStream) {
     }
 }
 
-async fn receive_streams(tx: Sender<Vec<u8>>, mut received_stream: RecvStream) -> Result<()> {
+async fn receive_streams(tx: Sender<Vec<u8>>, mut received_stream: RecvStream) {
     let mut read_buf = [0u8; 1024];
-    let mut interval = time::interval(Duration::from_millis(100));
+    let mut interval = time::interval(Duration::from_millis(50));
     loop {
         interval.tick().await;
         // Read the message from the chat stream.
         // TODO, check si plusieurs packets peuvent être dans les bytes retourner, ou si tous ces bytes appartiennent au meme packet
-        let len = match received_stream.read(&mut read_buf).await? {
+
+        let len = match received_stream.read(&mut read_buf).await.unwrap() {
             Some(len) => len,
             None => continue,
         };
@@ -258,10 +252,7 @@ fn sync_received_streams(
     receiver: Res<ReceivedStreamsReceiver>,
 ) {
     match receiver.try_recv() {
-        Ok(bytes) => {
-            info!("received stream");
-            received_packets.push(bytes)
-        }
+        Ok(bytes) => received_packets.push(bytes),
         Err(err) => {
             //error!("{err:?}")
         }
