@@ -5,7 +5,7 @@ use crate::network::{
     {Step, deserialize_step, serialise_step},
 };
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct Packet {
     pub ack: Step,
     pub step: Step,
@@ -45,4 +45,29 @@ impl CustomSerialisation<Packet> for Packet {
 
         Packet { step, ack, inputs }
     }
+}
+
+#[test]
+fn test_packet_serialization() {
+    let packet = Packet {
+        step: 28,
+        ack: 13,
+        inputs: vec![
+            Input {
+                left: false,
+                right: true,
+                jump: false,
+                gun_rotation: 21.342,
+            },
+            Input {
+                left: true,
+                right: false,
+                jump: true,
+                gun_rotation: 111.3,
+            },
+        ],
+    };
+
+    let serialized = packet.serialise();
+    assert_eq!(packet, Packet::deserialize(serialized));
 }

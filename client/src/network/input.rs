@@ -1,33 +1,44 @@
 use bevy::prelude::*;
 
+use nalgebra::{RealField, Vector2};
 use shared::CustomSerialisation;
 
-pub const INPUT_SIZE: usize = 1;
+pub const INPUT_SIZE: usize = 5;
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Input {
     pub left: bool,
     pub right: bool,
     pub jump: bool,
+    pub gun_rotation: f32,
 }
 
 impl CustomSerialisation<Input> for Input {
     fn serialise(&self) -> Vec<u8> {
-        vec![(self.left as u8) << 0 | (self.right as u8) << 1 | (self.jump as u8) << 2]
+        let mut res =
+            vec![(self.left as u8) << 0 | (self.right as u8) << 1 | (self.jump as u8) << 2];
+        res.append(&mut self.gun_rotation.to_be_bytes().to_vec());
+        res
     }
 
-    fn deserialize(mut bytes: Vec<u8>) -> Self {
-        let byte = bytes.pop().unwrap();
+    fn deserialize(bytes: Vec<u8>) -> Self {
+        let input_byte = bytes[0];
+        let gun_rotation_bytes: [u8; 4] = bytes[1..5].try_into().expect("Not enough bytes for f32");
         Self {
-            left: (byte & (1 << 0)) != 0,
-            right: (byte & (1 << 1)) != 0,
-            jump: (byte & (1 << 2)) != 0,
+            left: (input_byte & (1 << 0)) != 0,
+            right: (input_byte & (1 << 1)) != 0,
+            jump: (input_byte & (1 << 2)) != 0,
+            gun_rotation: f32::from_be_bytes(gun_rotation_bytes),
         }
     }
 }
 
 impl Input {
-    pub fn from_button_input(input_res: &ButtonInput<KeyCode>) -> Input {
+    pub fn new(
+        input_res: &ButtonInput<KeyCode>,
+        mouse_pos: &Vector2<f32>,
+        player_pos: &Vector2<f32>,
+    ) -> Input {
         let mut input = Input::default();
         if input_res.pressed(KeyCode::KeyA) {
             input.left = true;
@@ -38,6 +49,10 @@ impl Input {
         if input_res.pressed(KeyCode::Space) {
             input.jump = true;
         }
+
+        let vec = mouse_pos - player_pos;
+        input.gun_rotation = RealField::atan2(vec.y, vec.x);
+
         return input;
     }
 }

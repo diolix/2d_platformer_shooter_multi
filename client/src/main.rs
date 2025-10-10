@@ -1,9 +1,10 @@
-use bevy::{ecs::system::SystemId, prelude::*};
+use bevy::{ecs::system::SystemId, prelude::*, window::PrimaryWindow};
+use nalgebra::Vector2;
 
 use crate::{
-    gameplay::{gameplay_systems, setup_level},
+    gameplay::{Player, gameplay_systems, setup_level},
     network::{NetworkPlugin, NextStepEvent, Step, input::Input},
-    physics::{PhysicsPlugin, physics_systems},
+    physics::{PhysicPosition, PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,
     ui::CustomUiPlugin,
 };
@@ -27,7 +28,10 @@ fn main() {
         .init_resource::<GameSystems>()
         .init_resource::<CurrentStepInputs>()
         .add_systems(Startup, setup_level)
-        .add_systems(FixedUpdate, test_gameplay)
+        .add_systems(
+            FixedUpdate,
+            test_gameplay.run_if(resource_exists::<SelfRole>),
+        )
         .add_observer(on_next_frame)
         .add_observer(on_test_gameplay)
         .run();
@@ -56,6 +60,10 @@ fn on_test_gameplay(_: Trigger<TestGamePlay>, mut is_testing_gameplay: ResMut<Is
 
 fn test_gameplay(
     mut commands: Commands,
+    self_role: Res<SelfRole>,
+    q_player: Query<(&PhysicPosition, &Player)>,
+    q_cam: Single<(&Camera, &GlobalTransform)>,
+    q_window: Single<&Window, With<PrimaryWindow>>,
     input_res: Res<ButtonInput<KeyCode>>,
     is_testing: Res<IsTestingGameplay>,
 ) {
@@ -63,7 +71,24 @@ fn test_gameplay(
         return;
     }
 
-    let input = Input::from_button_input(&input_res);
+    let mut player_pos = Vector2::new(0., 0.);
+    for (pos, player) in q_player {
+        if player.role == **self_role {
+            player_pos = **pos;
+            break;
+        }
+    }
+
+    let cursor_pos = match q_window.cursor_position() {
+        Some(cursor_viewport) => {
+            let (cam, cam_t) = q_cam.into_inner();
+            let cursor_pos = cam.viewport_to_world_2d(cam_t, cursor_viewport).unwrap();
+            Vector2::from(cursor_pos)
+        }
+        None => Vector2::new(0., 0.),
+    };
+
+    let input = Input::new(&input_res, &cursor_pos, &player_pos);
     commands.trigger(NextStepEvent {
         step: 0,
         self_input: input,
@@ -74,8 +99,17 @@ fn test_gameplay(
 #[derive(Debug, Resource, Default)]
 pub struct CurrentStepInputs {
     pub step: Step,
-    pub self_input: Input,
-    pub other_input: Input,
+    pub left_player_input: Input,
+    pub right_player_input: Input,
+}
+
+impl CurrentStepInputs {
+    pub fn get_input(&self, role: &PlayerRole) -> &Input {
+        match role {
+            PlayerRole::Left => &self.left_player_input,
+            PlayerRole::Right => &self.right_player_input,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -93,14 +127,18 @@ pub struct StartConnection {
 }
 
 fn on_next_frame(t: Trigger<NextStepEvent>, world: &mut World) {
-    {
-        let mut current_step_inputs = world.resource_mut::<CurrentStepInputs>();
-        *current_step_inputs = CurrentStepInputs {
+    *world.resource_mut::<CurrentStepInputs>() = match &**world.resource::<SelfRole>() {
+        PlayerRole::Left => CurrentStepInputs {
             step: t.step,
-            self_input: t.self_input.clone(),
-            other_input: t.other_input.clone(),
-        };
-    }
+            left_player_input: t.self_input.clone(),
+            right_player_input: t.other_input.clone(),
+        },
+        PlayerRole::Right => CurrentStepInputs {
+            step: t.step,
+            left_player_input: t.other_input.clone(),
+            right_player_input: t.self_input.clone(),
+        },
+    };
 
     let game_systems = (**world.resource::<GameSystems>()).clone();
 

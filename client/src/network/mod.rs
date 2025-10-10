@@ -1,12 +1,18 @@
 use std::collections::HashMap;
 
-use bevy::prelude::*;
+use bevy::{prelude::*, window::PrimaryWindow};
+use nalgebra::Vector2;
 use shared::{CustomSerialisation, GAME_START_MSG};
 
-use crate::network::{
-    input::Input,
-    io_layer::{DatagramToSend, ReceivedDatagrams, ReceivedStreams, WebTransportPlugin},
-    packet::Packet,
+use crate::{
+    SelfRole,
+    gameplay::Player,
+    network::{
+        input::Input,
+        io_layer::{DatagramToSend, ReceivedDatagrams, ReceivedStreams, WebTransportPlugin},
+        packet::Packet,
+    },
+    physics::PhysicPosition,
 };
 
 pub mod input;
@@ -108,10 +114,32 @@ impl Default for ProtocolState {
 fn feed_playout_input_buffer(
     input_res: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<ProtocolState>,
+    self_role: Res<SelfRole>,
+    q_player: Query<(&PhysicPosition, &Player)>,
+    q_cam: Single<(&Camera, &GlobalTransform)>,
+    q_window: Single<&Window, With<PrimaryWindow>>,
 ) {
     if state.playout_input_buffer.len() < PLAYOUT_INPUT_BUFFER_SIZE {
         state.input_step += 1;
-        let input = Input::from_button_input(&input_res);
+
+        let mut player_pos = Vector2::new(0., 0.);
+        for (pos, player) in q_player {
+            if player.role == **self_role {
+                player_pos = **pos;
+                break;
+            }
+        }
+
+        let cursor_pos = match q_window.cursor_position() {
+            Some(cursor_viewport) => {
+                let (cam, cam_t) = q_cam.into_inner();
+                let cursor_pos = cam.viewport_to_world_2d(cam_t, cursor_viewport).unwrap();
+                Vector2::from(cursor_pos)
+            }
+            None => Vector2::new(0., 0.),
+        };
+
+        let input = Input::new(&input_res, &cursor_pos, &player_pos);
         let input_step = state.input_step;
         state.playout_input_buffer.insert(input_step, input);
     }
