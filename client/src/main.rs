@@ -1,7 +1,7 @@
 use bevy::{ecs::system::SystemId, prelude::*};
 
 use crate::{
-    gameplay::{gameplay_systems, handle_player_movements, setup_level},
+    gameplay::{gameplay_systems, setup_level},
     network::{NetworkPlugin, NextStepEvent, Step, input::Input},
     physics::{PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,

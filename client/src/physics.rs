@@ -14,39 +14,23 @@ impl Plugin for PhysicsPlugin {
 
 pub fn physics_systems(world: &mut World) -> Vec<SystemId> {
     vec![
-        world.register_system(sync_vel),
         world.register_system(do_physics_step),
         world.register_system(sync_pos),
     ]
 }
 
-#[derive(Debug, Resource)]
-pub struct PhysicsTimeStep {
-    pub dt: f32,
-    pub substeps: usize,
-}
-
-impl Default for PhysicsTimeStep {
-    fn default() -> Self {
-        Self {
-            dt: 1. / 60.,
-            substeps: 1,
-        }
-    }
-}
-
 #[derive(Resource)]
 pub struct PhysicsStates {
-    islands: IslandManager,
-    broad_phase: DefaultBroadPhase,
-    narrow_phase: NarrowPhase,
-    bodies: RigidBodySet,
-    colliders: ColliderSet,
-    impulse_joints: ImpulseJointSet,
-    multibody_joints: MultibodyJointSet,
-    ccd_solver: CCDSolver,
-    integration_parameters: IntegrationParameters,
-    gravity: Vector<f32>,
+    pub islands: IslandManager,
+    pub broad_phase: DefaultBroadPhase,
+    pub narrow_phase: NarrowPhase,
+    pub bodies: RigidBodySet,
+    pub colliders: ColliderSet,
+    pub impulse_joints: ImpulseJointSet,
+    pub multibody_joints: MultibodyJointSet,
+    pub ccd_solver: CCDSolver,
+    pub integration_parameters: IntegrationParameters,
+    pub gravity: Vector<f32>,
 }
 
 impl Default for PhysicsStates {
@@ -61,7 +45,7 @@ impl Default for PhysicsStates {
             multibody_joints: Default::default(),
             ccd_solver: Default::default(),
             integration_parameters: IntegrationParameters {
-                dt: 10. / 60.,
+                dt: 1. / 60.,
                 ..default()
             },
             gravity: GRAVITY,
@@ -130,6 +114,14 @@ impl PhysicsStates {
 
         query_pipeline.cast_shape(&shape_pos, dir, shape, options)
     }
+
+    pub fn apply_impulse(
+        &mut self,
+        rb_handle: RigidBodyHandle,
+        vec: Vector<rapier2d::prelude::Real>,
+    ) {
+        self.bodies[rb_handle].apply_impulse(vec, true);
+    }
 }
 
 fn do_physics_step(mut physics_state: ResMut<PhysicsStates>) {
@@ -138,22 +130,8 @@ fn do_physics_step(mut physics_state: ResMut<PhysicsStates>) {
 
 #[derive(Component)]
 pub struct RigidBodyComp {
-    rb_handle: RigidBodyHandle,
-    coll_handle: ColliderHandle,
-}
-
-#[derive(Component, Deref, DerefMut, Default)]
-pub struct Velocity(pub Vector2<f32>);
-
-fn sync_vel(q_vel: Query<(&Velocity, &RigidBodyComp)>, mut physics_state: ResMut<PhysicsStates>) {
-    for (vel, rb_comp) in q_vel {
-        if let Some(rb) = physics_state.bodies.get_mut(rb_comp.rb_handle) {
-            //info!("sync_vel");
-            rb.set_linvel(**vel, true);
-        } else {
-            warn!("rb {:?} not registered", rb_comp.rb_handle);
-        }
-    }
+    pub rb_handle: RigidBodyHandle,
+    pub coll_handle: ColliderHandle,
 }
 
 #[derive(Component, Deref, DerefMut)]
