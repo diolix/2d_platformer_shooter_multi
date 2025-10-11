@@ -43,6 +43,7 @@ struct GameSystems(Vec<SystemId>);
 impl FromWorld for GameSystems {
     fn from_world(world: &mut World) -> Self {
         let mut systems = gameplay_systems(world);
+        systems.push(world.register_system(print_fps));
         systems.append(&mut physics_systems(world));
         Self(systems)
     }
@@ -125,6 +126,7 @@ pub struct SelfRole(pub PlayerRole);
 #[derive(Debug, Event)]
 pub struct StartConnection {
     pub cert_digest: Vec<u8>,
+    pub url: String,
 }
 
 fn on_next_frame(t: Trigger<NextStepEvent>, world: &mut World) {

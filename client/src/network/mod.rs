@@ -176,23 +176,37 @@ fn handle_received_packets(
 }
 
 fn handle_next_step(mut state: ResMut<ProtocolState>, mut commands: Commands) {
-    let current_step = state.current_step;
-    if current_step < state.other_ack
-        && state.playout_input_buffer.contains_key(&current_step)
-        && state.other_inputs.contains_key(&current_step)
+    while state.current_step < state.other_ack
+        && state.playout_input_buffer.contains_key(&state.current_step)
+        && state.other_inputs.contains_key(&state.current_step)
     {
-        let self_input = state.playout_input_buffer.remove(&current_step).unwrap();
-        let other_input = state.other_inputs.remove(&current_step).unwrap();
+        let current_state = state.current_step;
+        let self_input = state.playout_input_buffer.remove(&current_state).unwrap();
+        let other_input = state.other_inputs.remove(&current_state).unwrap();
         commands.trigger(NextStepEvent {
-            step: current_step,
+            step: current_state,
             self_input,
             other_input,
         });
 
         state.current_step += 1;
-    } else {
-        //info!("skip frame");
     }
+    // if current_step < state.other_ack
+    //     && state.playout_input_buffer.contains_key(&current_step)
+    //     && state.other_inputs.contains_key(&current_step)
+    // {
+    //     let self_input = state.playout_input_buffer.remove(&current_step).unwrap();
+    //     let other_input = state.other_inputs.remove(&current_step).unwrap();
+    //     commands.trigger(NextStepEvent {
+    //         step: current_step,
+    //         self_input,
+    //         other_input,
+    //     });
+
+    //     state.current_step += 1;
+    // } else {
+    //     //info!("skip frame");
+    // }
 }
 
 fn send_packets(mut datagram_to_send: ResMut<DatagramToSend>, state: ResMut<ProtocolState>) {

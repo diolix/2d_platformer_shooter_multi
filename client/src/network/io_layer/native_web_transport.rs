@@ -72,12 +72,14 @@ fn on_start_connection(
     let (to_send_streams_sender, to_send_streams_receiver) =
         async_channel::unbounded::<Vec<Vec<u8>>>();
     let cert_digest = t.cert_digest.clone();
+    let url = t.url.clone();
     runtime.spawn(async move {
         connect_client(
             received_packets_sender,
             to_send_packets_receiver,
             received_streams_sender,
             to_send_streams_receiver,
+            &url,
             cert_digest,
         )
         .await
@@ -95,10 +97,9 @@ async fn connect_client(
     to_send_datagrams_receiver: Receiver<Vec<u8>>,
     received_streams_sender: Sender<Vec<u8>>,
     to_send_streams_receiver: Receiver<Vec<Vec<u8>>>,
+    url: &str,
     cert_digest: Vec<u8>,
 ) -> Result<()> {
-    let url: &'static str = "https://[::1]:4433";
-
     let client_config = ClientConfig::builder()
         .with_bind_default()
         .with_no_cert_validation()

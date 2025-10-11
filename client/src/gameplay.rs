@@ -214,7 +214,6 @@ fn handle_shoot(
         }
 
         player.shoot_step_timer = SHOOT_TIMER;
-        info!("shoot");
 
         let rotor_pos = Vector2::new(physic_pos.x, physic_pos.y + GUN_LOCAL_Y);
         let direction = Vector2::new(player.gun_rotor.cos(), player.gun_rotor.sin());

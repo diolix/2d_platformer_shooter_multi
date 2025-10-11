@@ -11,6 +11,7 @@ impl Plugin for CustomUiPlugin {
             .insert_resource(ConnectionUiState {
                 cert_digest: "".to_string(),
                 player_role: PlayerRole::Left,
+                url: "https://[::1]:4433".to_string(),
             })
             .add_systems(EguiPrimaryContextPass, connection_ui);
     }
@@ -20,6 +21,7 @@ impl Plugin for CustomUiPlugin {
 struct ConnectionUiState {
     player_role: PlayerRole,
     cert_digest: String,
+    url: String,
 }
 
 fn connection_ui(
@@ -48,6 +50,8 @@ fn connection_ui(
                         );
                     });
 
+                ui.label("Entrer url :");
+                ui.text_edit_singleline(&mut connection_state.url);
                 ui.label("Entrer le certificiat digest :");
                 ui.text_edit_singleline(&mut connection_state.cert_digest);
 
@@ -56,7 +60,11 @@ fn connection_ui(
                         Some(bytes) => bytes,
                         None => vec![],
                     };
-                    commands.trigger(StartConnection { cert_digest });
+
+                    commands.trigger(StartConnection {
+                        cert_digest,
+                        url: connection_state.url.clone(),
+                    });
                     commands.insert_resource(SelfRole(connection_state.player_role.clone()));
                 }
                 if ui.button("Test gameplay").clicked() {
