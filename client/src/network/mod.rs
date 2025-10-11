@@ -112,7 +112,8 @@ impl Default for ProtocolState {
 }
 
 fn feed_playout_input_buffer(
-    input_res: Res<ButtonInput<KeyCode>>,
+    key_input_res: Res<ButtonInput<KeyCode>>,
+    mouse_input_res: Res<ButtonInput<MouseButton>>,
     mut state: ResMut<ProtocolState>,
     self_role: Res<SelfRole>,
     q_player: Query<(&PhysicPosition, &Player)>,
@@ -139,7 +140,7 @@ fn feed_playout_input_buffer(
             None => Vector2::new(0., 0.),
         };
 
-        let input = Input::new(&input_res, &cursor_pos, &player_pos);
+        let input = Input::new(&key_input_res, &mouse_input_res, &cursor_pos, &player_pos);
         let input_step = state.input_step;
         state.playout_input_buffer.insert(input_step, input);
     }

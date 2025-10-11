@@ -64,7 +64,8 @@ fn test_gameplay(
     q_player: Query<(&PhysicPosition, &Player)>,
     q_cam: Single<(&Camera, &GlobalTransform)>,
     q_window: Single<&Window, With<PrimaryWindow>>,
-    input_res: Res<ButtonInput<KeyCode>>,
+    key_input_res: Res<ButtonInput<KeyCode>>,
+    mouse_input_res: Res<ButtonInput<MouseButton>>,
     is_testing: Res<IsTestingGameplay>,
 ) {
     if !**is_testing {
@@ -88,7 +89,7 @@ fn test_gameplay(
         None => Vector2::new(0., 0.),
     };
 
-    let input = Input::new(&input_res, &cursor_pos, &player_pos);
+    let input = Input::new(&key_input_res, &mouse_input_res, &cursor_pos, &player_pos);
     commands.trigger(NextStepEvent {
         step: 0,
         self_input: input,
