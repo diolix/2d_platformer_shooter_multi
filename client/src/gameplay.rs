@@ -1,4 +1,7 @@
-use bevy::{ecs::system::SystemId, prelude::*};
+use bevy::{
+    ecs::system::{SystemId, command},
+    prelude::*,
+};
 use nalgebra::{Vector2, vector};
 use rapier2d::prelude::{ColliderBuilder, RigidBodyBuilder};
 
@@ -53,8 +56,10 @@ pub const PROJECTILE_RADIUS: f32 = 0.5;
 const PROJECTILE_SPAWN_DISTANCE: f32 = 2.;
 const PROJECTILE_SPEED: f32 = 100.;
 
-#[derive(Debug, Default, Component)]
-pub struct Projectile;
+#[derive(Debug, Component)]
+pub struct Projectile {
+    from_player: PlayerRole,
+}
 
 //Walls
 pub const WALL_POS: Vector2<f32> = Vector2::new(0., -20.);
@@ -71,6 +76,7 @@ pub fn gameplay_systems(world: &mut World) -> Vec<SystemId> {
     vec![
         world.register_system(apply_gun_rotation),
         world.register_system(handle_shoot),
+        world.register_system(projectile_contact),
         world.register_system(update_players_grounded),
         world.register_system(handle_player_jump),
         world.register_system(handle_player_movement),
@@ -222,7 +228,9 @@ fn handle_shoot(
         commands.spawn((
             Transform::from_translation(vec3(projectile_pos.x, projectile_pos.y, 2.)),
             PhysicPosition(projectile_pos),
-            Projectile,
+            Projectile {
+                from_player: player.role,
+            },
             physics.register_rb(
                 RigidBodyBuilder::dynamic()
                     .translation(projectile_pos)
@@ -232,5 +240,33 @@ fn handle_shoot(
                 ColliderBuilder::ball(PROJECTILE_RADIUS).build(),
             ),
         ));
+    }
+}
+
+fn projectile_contact(
+    q_projectile: Query<(Entity, &RigidBodyComp, &Projectile), Without<Player>>,
+    q_player: Query<(&RigidBodyComp, &Player)>,
+    mut physics_state: ResMut<PhysicsStates>,
+    mut commands: Commands,
+) {
+    for (entity, rb_c, projectile) in q_projectile {
+        let (player_rbc, _) = q_player
+            .iter()
+            .find(|(_, player)| player.role == projectile.from_player)
+            .unwrap();
+
+        if physics_state
+            .narrow_phase
+            .contact_pairs()
+            .any(|contact_pair| {
+                (contact_pair.collider1 == rb_c.coll_handle
+                    || contact_pair.collider2 == rb_c.coll_handle)
+                    && contact_pair.collider1 != player_rbc.coll_handle
+                    && contact_pair.collider2 != player_rbc.coll_handle
+            })
+        {
+            commands.entity(entity).despawn();
+            physics_state.remove_rb(rb_c.rb_handle);
+        }
     }
 }

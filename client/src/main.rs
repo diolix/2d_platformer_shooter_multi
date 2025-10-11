@@ -114,7 +114,7 @@ impl CurrentStepInputs {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum PlayerRole {
     Left,
     Right,
@@ -165,7 +165,6 @@ fn print_fps(
     }
     if *delta_timer < 0. {
         *delta_timer = 1.;
-        info!("nb lock_step for sec {nb_lock_step:?}");
         *nb_lock_step = 0;
     }
     *prev_time = time.elapsed_secs();

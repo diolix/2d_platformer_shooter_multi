@@ -85,6 +85,17 @@ impl PhysicsStates {
         }
     }
 
+    pub fn remove_rb(&mut self, rb_handle: RigidBodyHandle) {
+        self.bodies.remove(
+            rb_handle,
+            &mut self.islands,
+            &mut self.colliders,
+            &mut self.impulse_joints,
+            &mut self.multibody_joints,
+            true,
+        );
+    }
+
     pub fn cast_shape(
         &self,
         shape: &dyn Shape,
