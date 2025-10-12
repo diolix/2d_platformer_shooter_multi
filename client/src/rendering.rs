@@ -98,11 +98,11 @@ fn setup_cam(mut commands: Commands) {
 }
 
 fn on_player_spawn(
-    t: Trigger<OnAdd, Player>,
+    add_player: On<Add, Player>,
     mut commands: Commands,
     visuals_asset: Res<RenderAssets>,
 ) {
-    commands.entity(t.target()).insert((
+    commands.entity(add_player.event_target()).insert((
         Mesh2d(visuals_asset.player_mesh.clone()),
         MeshMaterial2d(visuals_asset.player_mat.clone()),
     ));
@@ -110,7 +110,7 @@ fn on_player_spawn(
         .spawn((
             Transform::from_translation(vec3(0., GUN_LOCAL_Y, 0.)),
             GunRotor,
-            ChildOf(t.target()),
+            ChildOf(add_player.event_target()),
         ))
         .id();
 
@@ -123,22 +123,18 @@ fn on_player_spawn(
 }
 
 fn on_projectile_spawn(
-    t: Trigger<OnAdd, Projectile>,
+    on_add: On<Add, Projectile>,
     mut commands: Commands,
     visuals_asset: Res<RenderAssets>,
 ) {
-    commands.entity(t.target()).insert((
+    commands.entity(on_add.event_target()).insert((
         Mesh2d(visuals_asset.projectile_mesh.clone()),
         MeshMaterial2d(visuals_asset.projectile_mat.clone()),
     ));
 }
 
-fn on_wall_spawn(
-    t: Trigger<OnAdd, Wall>,
-    mut commands: Commands,
-    visuals_asset: Res<RenderAssets>,
-) {
-    commands.entity(t.target()).insert((
+fn on_wall_spawn(on_add: On<Add, Wall>, mut commands: Commands, visuals_asset: Res<RenderAssets>) {
+    commands.entity(on_add.event_target()).insert((
         Mesh2d(visuals_asset.wall_mesh.clone()),
         MeshMaterial2d(visuals_asset.wall_mat.clone()),
     ));

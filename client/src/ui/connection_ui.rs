@@ -3,9 +3,9 @@ use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 
 use crate::{PlayerRole, SelfRole, StartConnection, TestGamePlay};
 
-pub struct CustomUiPlugin;
+pub struct ConnectionUiPlugin;
 
-impl Plugin for CustomUiPlugin {
+impl Plugin for ConnectionUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(EguiPlugin::default())
             .insert_resource(ConnectionUiState {

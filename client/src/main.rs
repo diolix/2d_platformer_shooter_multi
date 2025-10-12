@@ -1,4 +1,8 @@
-use bevy::{ecs::system::SystemId, prelude::*, window::PrimaryWindow};
+use bevy::{
+    ecs::{system::SystemId, world::DeferredWorld},
+    prelude::*,
+    window::PrimaryWindow,
+};
 use nalgebra::Vector2;
 
 use crate::{
@@ -6,7 +10,7 @@ use crate::{
     network::{NetworkPlugin, NextStepEvent, Step, input::Input},
     physics::{PhysicPosition, PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,
-    ui::CustomUiPlugin,
+    ui::connection_ui::ConnectionUiPlugin,
 };
 
 pub mod gameplay;
@@ -22,7 +26,7 @@ fn main() {
             NetworkPlugin,
             PhysicsPlugin,
             CustomRenderPlugin,
-            CustomUiPlugin,
+            ConnectionUiPlugin,
         ))
         .init_resource::<IsTestingGameplay>()
         .init_resource::<GameSystems>()
@@ -55,7 +59,7 @@ struct IsTestingGameplay(bool);
 #[derive(Event)]
 pub struct TestGamePlay;
 
-fn on_test_gameplay(_: Trigger<TestGamePlay>, mut is_testing_gameplay: ResMut<IsTestingGameplay>) {
+fn on_test_gameplay(_: On<TestGamePlay>, mut is_testing_gameplay: ResMut<IsTestingGameplay>) {
     **is_testing_gameplay = true;
 }
 
@@ -129,26 +133,28 @@ pub struct StartConnection {
     pub url: String,
 }
 
-fn on_next_frame(t: Trigger<NextStepEvent>, world: &mut World) {
-    *world.resource_mut::<CurrentStepInputs>() = match &**world.resource::<SelfRole>() {
+fn on_next_frame(
+    next_step: On<NextStepEvent>,
+    mut commands: Commands,
+    self_role: Res<SelfRole>,
+    mut current_step_input: ResMut<CurrentStepInputs>,
+    game_systems: Res<GameSystems>,
+) {
+    *current_step_input = match &**self_role {
         PlayerRole::Left => CurrentStepInputs {
-            step: t.step,
-            left_player_input: t.self_input.clone(),
-            right_player_input: t.other_input.clone(),
+            step: next_step.step,
+            left_player_input: next_step.self_input.clone(),
+            right_player_input: next_step.other_input.clone(),
         },
         PlayerRole::Right => CurrentStepInputs {
-            step: t.step,
-            left_player_input: t.other_input.clone(),
-            right_player_input: t.self_input.clone(),
+            step: next_step.step,
+            left_player_input: next_step.other_input.clone(),
+            right_player_input: next_step.self_input.clone(),
         },
     };
 
-    let game_systems = (**world.resource::<GameSystems>()).clone();
-
-    for id in game_systems.iter() {
-        if let Some(e) = world.run_system(*id).err() {
-            warn!("{:?}", e);
-        }
+    for id in (**game_systems).clone().iter() {
+        commands.run_system(*id);
     }
 }
 

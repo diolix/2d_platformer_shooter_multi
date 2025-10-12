@@ -3,7 +3,9 @@ use bevy::{
     prelude::*,
 };
 use nalgebra::{Vector2, vector};
-use rapier2d::prelude::{ColliderBuilder, RigidBodyBuilder};
+use rapier2d::prelude::{
+    ColliderBuilder, ColliderHandle, ContactPair, RigidBodyBuilder, RigidBodyHandle,
+};
 
 use crate::{
     CurrentStepInputs, PlayerRole,
@@ -22,11 +24,13 @@ pub const PLAYER_RADIUS: f32 = 1.;
 pub const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_FORCE: f32 = 100.;
 const JUMP_TIMER: u8 = 10;
+const PLAYER_HP: f32 = 100.;
 
 #[derive(Debug, Component)]
 pub struct Player {
     pub role: PlayerRole,
     pub is_grounded: bool,
+    pub hp: f32,
     pub jump_step_timer: u8,
     pub shoot_step_timer: u8,
     pub gun_rotor: f32,
@@ -40,6 +44,7 @@ impl Player {
             jump_step_timer: 0,
             shoot_step_timer: 0,
             gun_rotor: 0.,
+            hp: PLAYER_HP,
         }
     }
 }
@@ -55,10 +60,21 @@ const SHOOT_TIMER: u8 = 60;
 pub const PROJECTILE_RADIUS: f32 = 0.5;
 const PROJECTILE_SPAWN_DISTANCE: f32 = 2.;
 const PROJECTILE_SPEED: f32 = 100.;
+const PROJECTILE_DAMAGE: f32 = 10.;
 
 #[derive(Debug, Component)]
 pub struct Projectile {
     from_player: PlayerRole,
+    damage: f32,
+}
+
+// Explosion
+pub const EXPLOSION_RADIUS: f32 = 2.;
+pub const EXPLOSION_FORCE: f32 = 10.;
+
+#[derive(Debug, Component)]
+pub struct Explosion {
+    pub radius: f32,
 }
 
 //Walls
@@ -230,6 +246,7 @@ fn handle_shoot(
             PhysicPosition(projectile_pos),
             Projectile {
                 from_player: player.role,
+                damage: PROJECTILE_DAMAGE,
             },
             physics.register_rb(
                 RigidBodyBuilder::dynamic()
@@ -245,28 +262,50 @@ fn handle_shoot(
 
 fn projectile_contact(
     q_projectile: Query<(Entity, &RigidBodyComp, &Projectile), Without<Player>>,
-    q_player: Query<(&RigidBodyComp, &Player)>,
+    mut q_player: Query<(&RigidBodyComp, &mut Player)>,
     mut physics_state: ResMut<PhysicsStates>,
     mut commands: Commands,
 ) {
-    for (entity, rb_c, projectile) in q_projectile {
-        let (player_rbc, _) = q_player
-            .iter()
-            .find(|(_, player)| player.role == projectile.from_player)
+    let contact_pairs: Vec<ContactPair> = physics_state
+        .narrow_phase
+        .contact_pairs()
+        .cloned()
+        .collect();
+
+    for (entity, projectile_rbc, projectile) in q_projectile {
+        let mut self_player_coll = ColliderHandle::invalid();
+        let mut other_player_coll = ColliderHandle::invalid();
+        for (player_rbc, player) in q_player.iter() {
+            if player.role == projectile.from_player {
+                self_player_coll = player_rbc.coll_handle;
+            } else {
+                other_player_coll = player_rbc.coll_handle;
+            }
+        }
+
+        let mut other_player = q_player
+            .iter_mut()
+            .find(|(_, player)| player.role != projectile.from_player)
+            .map(|(_, player)| player)
             .unwrap();
 
-        if physics_state
-            .narrow_phase
-            .contact_pairs()
-            .any(|contact_pair| {
-                (contact_pair.collider1 == rb_c.coll_handle
-                    || contact_pair.collider2 == rb_c.coll_handle)
-                    && contact_pair.collider1 != player_rbc.coll_handle
-                    && contact_pair.collider2 != player_rbc.coll_handle
-            })
-        {
-            commands.entity(entity).despawn();
-            physics_state.remove_rb(rb_c.rb_handle);
+        for contact_pair in contact_pairs.iter() {
+            if (contact_pair.collider1 == projectile_rbc.coll_handle
+                || contact_pair.collider2 == projectile_rbc.coll_handle)
+                && contact_pair.collider1 != self_player_coll
+                && contact_pair.collider2 != self_player_coll
+            {
+                commands.entity(entity).despawn();
+                physics_state.remove_rb(projectile_rbc.rb_handle);
+
+                if contact_pair.collider1 == other_player_coll
+                    || contact_pair.collider2 == other_player_coll
+                {
+                    other_player.hp -= projectile.damage;
+                    info!("player {} took damage", projectile.damage);
+                    info!("life {}", other_player.hp);
+                }
+            }
         }
     }
 }
