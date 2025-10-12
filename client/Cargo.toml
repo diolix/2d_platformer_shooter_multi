@@ -7,6 +7,7 @@ edition = "2024"
 shared = { path = "../shared" }
 bevy = { version = "0.17.2" }
 bevy_egui = "0.37"
+bevy-inspector-egui = "0.34"
 
 #physics
 nalgebra = { version = "0.34.1", features = ["convert-glam030"] }

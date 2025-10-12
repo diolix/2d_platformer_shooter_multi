@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
+use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::{PlayerRole, SelfRole, StartConnection, TestGamePlay};
 
@@ -7,7 +8,7 @@ pub struct ConnectionUiPlugin;
 
 impl Plugin for ConnectionUiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(EguiPlugin::default())
+        app.add_plugins((EguiPlugin::default(), WorldInspectorPlugin::new()))
             .insert_resource(ConnectionUiState {
                 cert_digest: "".to_string(),
                 player_role: PlayerRole::Left,

@@ -10,7 +10,7 @@ use crate::{
     network::{NetworkPlugin, NextStepEvent, Step, input::Input},
     physics::{PhysicPosition, PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,
-    ui::connection_ui::ConnectionUiPlugin,
+    ui::{connection_ui::ConnectionUiPlugin, game_ui::GameUiPlugin},
 };
 
 pub mod gameplay;
@@ -27,6 +27,7 @@ fn main() {
             PhysicsPlugin,
             CustomRenderPlugin,
             ConnectionUiPlugin,
+            GameUiPlugin,
         ))
         .init_resource::<IsTestingGameplay>()
         .init_resource::<GameSystems>()

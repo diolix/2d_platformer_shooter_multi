@@ -24,7 +24,7 @@ pub const PLAYER_RADIUS: f32 = 1.;
 pub const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_FORCE: f32 = 100.;
 const JUMP_TIMER: u8 = 10;
-const PLAYER_HP: f32 = 100.;
+pub const PLAYER_MAX_HP: f32 = 100.;
 
 #[derive(Debug, Component)]
 pub struct Player {
@@ -44,7 +44,7 @@ impl Player {
             jump_step_timer: 0,
             shoot_step_timer: 0,
             gun_rotor: 0.,
-            hp: PLAYER_HP,
+            hp: PLAYER_MAX_HP,
         }
     }
 }
