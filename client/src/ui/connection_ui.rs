@@ -64,7 +64,7 @@ fn connection_ui(
 
                     commands.trigger(StartConnection {
                         cert_digest,
-                        url: connection_state.url.clone(),
+                        ip_adress: connection_state.url.clone(),
                     });
                     commands.insert_resource(SelfRole(connection_state.player_role.clone()));
                 }

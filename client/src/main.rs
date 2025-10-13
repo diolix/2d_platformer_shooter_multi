@@ -1,8 +1,4 @@
-use bevy::{
-    ecs::{system::SystemId, world::DeferredWorld},
-    prelude::*,
-    window::PrimaryWindow,
-};
+use bevy::{ecs::system::SystemId, prelude::*, window::PrimaryWindow};
 use nalgebra::Vector2;
 
 use crate::{
@@ -10,7 +6,7 @@ use crate::{
     network::{NetworkPlugin, NextStepEvent, Step, input::Input},
     physics::{PhysicPosition, PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,
-    ui::{connection_ui::ConnectionUiPlugin, game_ui::GameUiPlugin},
+    ui::game_ui::GameUiPlugin,
 };
 
 pub mod gameplay;
@@ -26,20 +22,28 @@ fn main() {
             NetworkPlugin,
             PhysicsPlugin,
             CustomRenderPlugin,
-            ConnectionUiPlugin,
             GameUiPlugin,
         ))
-        .init_resource::<IsTestingGameplay>()
         .init_resource::<GameSystems>()
         .init_resource::<CurrentStepInputs>()
+        .init_state::<GlobalState>()
         .add_systems(Startup, setup_level)
         .add_systems(
             FixedUpdate,
-            test_gameplay.run_if(resource_exists::<SelfRole>),
+            local_gameplay_testing.run_if(in_state(GlobalState::InLocalTesting)),
         )
         .add_observer(on_next_frame)
         .add_observer(on_test_gameplay)
         .run();
+}
+
+#[derive(Debug, States, Hash, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GlobalState {
+    #[default]
+    NotConnected,
+    InLocalTesting,
+    InLobby,
+    InMatch,
 }
 
 #[derive(Resource, Deref, DerefMut)]
@@ -54,17 +58,14 @@ impl FromWorld for GameSystems {
     }
 }
 
-#[derive(Debug, Resource, Deref, DerefMut, Default)]
-struct IsTestingGameplay(bool);
-
 #[derive(Event)]
 pub struct TestGamePlay;
 
-fn on_test_gameplay(_: On<TestGamePlay>, mut is_testing_gameplay: ResMut<IsTestingGameplay>) {
-    **is_testing_gameplay = true;
+fn on_test_gameplay(_: On<TestGamePlay>, mut next_global_state: ResMut<NextState<GlobalState>>) {
+    next_global_state.set(GlobalState::InLocalTesting);
 }
 
-fn test_gameplay(
+fn local_gameplay_testing(
     mut commands: Commands,
     self_role: Res<SelfRole>,
     q_player: Query<(&PhysicPosition, &Player)>,
@@ -72,12 +73,7 @@ fn test_gameplay(
     q_window: Single<&Window, With<PrimaryWindow>>,
     key_input_res: Res<ButtonInput<KeyCode>>,
     mouse_input_res: Res<ButtonInput<MouseButton>>,
-    is_testing: Res<IsTestingGameplay>,
 ) {
-    if !**is_testing {
-        return;
-    }
-
     let mut player_pos = Vector2::new(0., 0.);
     for (pos, player) in q_player {
         if player.role == **self_role {
@@ -131,7 +127,7 @@ pub struct SelfRole(pub PlayerRole);
 #[derive(Debug, Event)]
 pub struct StartConnection {
     pub cert_digest: Vec<u8>,
-    pub url: String,
+    pub ip_adress: String,
 }
 
 fn on_next_frame(

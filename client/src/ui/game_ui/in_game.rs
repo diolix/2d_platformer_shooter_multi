@@ -1,21 +1,28 @@
 use bevy::{color::palettes::tailwind::RED_400, prelude::*};
 
 use crate::{
-    PlayerRole,
+    GlobalState, PlayerRole,
     gameplay::{PLAYER_MAX_HP, Player},
 };
 
-pub struct GameUiPlugin;
+pub struct InMatchUiPlugin;
 
-impl Plugin for GameUiPlugin {
+impl Plugin for InMatchUiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup)
+        app.add_systems(OnEnter(GlobalState::InMatch), spawn_match_ui)
+            .add_systems(OnEnter(GlobalState::InLocalTesting), spawn_match_ui)
+            .add_systems(OnExit(GlobalState::InMatch), despawn_ui)
+            .add_systems(OnExit(GlobalState::InLocalTesting), despawn_ui)
             .add_systems(Update, update_player_hp);
     }
 }
 
-fn setup(mut commands: Commands) {
+#[derive(Debug, Component)]
+struct RootNode;
+
+fn spawn_match_ui(mut commands: Commands) {
     commands.spawn((
+        RootNode,
         Node {
             height: Val::Percent(100.),
             width: Val::Percent(100.),
@@ -88,4 +95,8 @@ fn update_player_hp(
         node.width = px(MAX_HP_WIDTH * percent_hp);
         info!("percent {percent_hp}");
     }
+}
+
+fn despawn_ui(mut commands: Commands, q: Single<Entity, With<RootNode>>) {
+    commands.entity(*q).despawn();
 }

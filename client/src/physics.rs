@@ -151,7 +151,6 @@ pub struct PhysicPosition(pub Vector2<f32>);
 fn sync_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Res<PhysicsStates>) {
     for (mut pos, rb_comp) in q {
         if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
-            //info!("sync_pos");
             **pos = rb.position().translation.vector;
         } else {
             warn!("rb {:?} not registered", rb_comp.rb_handle);

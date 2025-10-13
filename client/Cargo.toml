@@ -8,6 +8,7 @@ shared = { path = "../shared" }
 bevy = { version = "0.17.2" }
 bevy_egui = "0.37"
 bevy-inspector-egui = "0.34"
+bevy_simple_text_input = "0.12"
 
 #physics
 nalgebra = { version = "0.34.1", features = ["convert-glam030"] }

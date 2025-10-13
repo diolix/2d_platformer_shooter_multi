@@ -1,11 +1,6 @@
-use bevy::{
-    ecs::system::{SystemId, command},
-    prelude::*,
-};
+use bevy::{ecs::system::SystemId, prelude::*};
 use nalgebra::{Vector2, vector};
-use rapier2d::prelude::{
-    ColliderBuilder, ColliderHandle, ContactPair, RigidBodyBuilder, RigidBodyHandle,
-};
+use rapier2d::prelude::{ColliderBuilder, ColliderHandle, ContactPair, RigidBodyBuilder};
 
 use crate::{
     CurrentStepInputs, PlayerRole,
@@ -29,6 +24,7 @@ pub const PLAYER_MAX_HP: f32 = 100.;
 #[derive(Debug, Component)]
 pub struct Player {
     pub role: PlayerRole,
+    pub ready: bool,
     pub is_grounded: bool,
     pub hp: f32,
     pub jump_step_timer: u8,
@@ -40,6 +36,7 @@ impl Player {
     fn new(role: PlayerRole) -> Self {
         Self {
             role,
+            ready: false,
             is_grounded: false,
             jump_step_timer: 0,
             shoot_step_timer: 0,

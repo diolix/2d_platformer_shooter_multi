@@ -1,15 +1,17 @@
 use std::collections::HashMap;
 
-use bevy::{prelude::*, window::PrimaryWindow};
+use bevy::{ecs::system::SystemId, prelude::*, window::PrimaryWindow};
 use nalgebra::Vector2;
-use shared::{CustomSerialisation, GAME_START_MSG};
+use shared::{CustomSerialisation, GAME_START_MSG, REMATCH_AGREE_MSG, REMATCH_VALIDATED_MSG};
 
 use crate::{
-    SelfRole,
+    GlobalState, SelfRole,
     gameplay::Player,
     network::{
         input::Input,
-        io_layer::{DatagramToSend, ReceivedDatagrams, ReceivedStreams, WebTransportPlugin},
+        io_layer::{
+            DatagramToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend, WebTransportPlugin,
+        },
         packet::Packet,
     },
     physics::PhysicPosition,
@@ -26,8 +28,8 @@ pub struct NetworkPlugin;
 impl Plugin for NetworkPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(WebTransportPlugin)
-            .init_state::<GameState>()
-            .init_resource::<ProtocolState>()
+            .init_resource::<LockStepProtocolState>()
+            .init_resource::<ServerMessageSystems>()
             .add_systems(
                 FixedPreUpdate,
                 (
@@ -37,37 +39,69 @@ impl Plugin for NetworkPlugin {
                     send_packets,
                 )
                     .in_set(NetworkSystemSet)
-                    .run_if(in_state(GameState::InGame)),
+                    .run_if(in_state(GlobalState::InMatch)),
             );
 
-        app.add_systems(
-            Update,
-            handle_start_game.run_if(in_state(GameState::Waiting)),
-        );
+        app.add_systems(Update, (handle_messages,));
     }
 }
 
-fn handle_start_game(
+#[derive(Debug, Resource, Deref)]
+struct ServerMessageSystems(HashMap<u8, SystemId>);
+
+impl FromWorld for ServerMessageSystems {
+    fn from_world(world: &mut World) -> Self {
+        let mut hash_map = HashMap::<u8, SystemId>::new();
+        hash_map.insert(GAME_START_MSG, world.register_system(handle_start_match));
+        hash_map.insert(
+            REMATCH_VALIDATED_MSG,
+            world.register_system(handle_rematch_start),
+        );
+        Self(hash_map)
+    }
+}
+
+fn handle_messages(
     mut streams_received: ResMut<ReceivedStreams>,
-    mut game_next_state: ResMut<NextState<GameState>>,
+    message_system: Res<ServerMessageSystems>,
+    mut commands: Commands,
 ) {
     streams_received.drain(..).for_each(|bytes| {
-        if bytes.iter().any(|byte| *byte == GAME_START_MSG) {
-            info!("start game");
-            game_next_state.set(GameState::InGame);
+        for byte in bytes {
+            let system_id = message_system.get(&byte).unwrap();
+            commands.run_system(*system_id);
         }
     });
 }
 
+fn handle_start_match(mut game_next_state: ResMut<NextState<GlobalState>>) {
+    game_next_state.set(GlobalState::InMatch);
+}
+
+fn handle_rematch_start(
+    mut game_next_state: ResMut<NextState<GlobalState>>,
+    mut lock_step_state: ResMut<LockStepProtocolState>,
+) {
+    game_next_state.set(GlobalState::InMatch);
+    *lock_step_state = LockStepProtocolState::default();
+}
+
+#[derive(Event)]
+pub struct FinishedMatch;
+
+fn on_finished_match(_: On<FinishedMatch>, mut game_state: ResMut<NextState<GlobalState>>) {
+    game_state.set(GlobalState::InLobby);
+}
+
+#[derive(Event)]
+pub struct AgreeRematch;
+
+fn on_rematch(_: On<AgreeRematch>, mut streams_to_send: ResMut<StreamsToSend>) {
+    streams_to_send.push(REMATCH_AGREE_MSG);
+}
+
 #[derive(SystemSet, Hash, PartialEq, Eq, Clone, Debug)]
 pub struct NetworkSystemSet;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, States, Default)]
-pub enum GameState {
-    #[default]
-    Waiting,
-    InGame,
-}
 
 pub type Step = u32;
 pub fn serialise_step(val: Step) -> Vec<u8> {
@@ -89,7 +123,7 @@ pub struct NextStepEvent {
 }
 
 #[derive(Debug, Resource)]
-struct ProtocolState {
+struct LockStepProtocolState {
     input_step: Step,
     playout_input_buffer: HashMap<Step, Input>,
     other_inputs: HashMap<Step, Input>,
@@ -98,7 +132,7 @@ struct ProtocolState {
     other_ack: Step,
 }
 
-impl Default for ProtocolState {
+impl Default for LockStepProtocolState {
     fn default() -> Self {
         Self {
             input_step: Default::default(),
@@ -114,7 +148,7 @@ impl Default for ProtocolState {
 fn feed_playout_input_buffer(
     key_input_res: Res<ButtonInput<KeyCode>>,
     mouse_input_res: Res<ButtonInput<MouseButton>>,
-    mut state: ResMut<ProtocolState>,
+    mut state: ResMut<LockStepProtocolState>,
     self_role: Res<SelfRole>,
     q_player: Query<(&PhysicPosition, &Player)>,
     q_cam: Single<(&Camera, &GlobalTransform)>,
@@ -148,7 +182,7 @@ fn feed_playout_input_buffer(
 
 fn handle_received_packets(
     mut received_packets: ResMut<ReceivedDatagrams>,
-    mut state: ResMut<ProtocolState>,
+    mut state: ResMut<LockStepProtocolState>,
 ) {
     if received_packets.len() > 0 {
         let mut packets_deserialized: Vec<Packet> = vec![];
@@ -175,7 +209,7 @@ fn handle_received_packets(
     }
 }
 
-fn handle_next_step(mut state: ResMut<ProtocolState>, mut commands: Commands) {
+fn handle_next_step(mut state: ResMut<LockStepProtocolState>, mut commands: Commands) {
     while state.current_step < state.other_ack
         && state.playout_input_buffer.contains_key(&state.current_step)
         && state.other_inputs.contains_key(&state.current_step)
@@ -209,7 +243,10 @@ fn handle_next_step(mut state: ResMut<ProtocolState>, mut commands: Commands) {
     // }
 }
 
-fn send_packets(mut datagram_to_send: ResMut<DatagramToSend>, state: ResMut<ProtocolState>) {
+fn send_packets(
+    mut datagram_to_send: ResMut<DatagramToSend>,
+    state: ResMut<LockStepProtocolState>,
+) {
     if !state.playout_input_buffer.is_empty() {
         let mut inputs_vec: Vec<(&u32, &Input)> = state.playout_input_buffer.iter().collect();
         inputs_vec.sort_by(|(a_step, _), (b_step, _)| b_step.cmp(a_step));

@@ -7,10 +7,8 @@ use tokio::time;
 use wtransport::{ClientConfig, Connection, Endpoint, RecvStream, SendStream};
 
 use crate::{
-    StartConnection,
-    network::io_layer::{
-        ConnectionState, DatagramToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend,
-    },
+    GlobalState, StartConnection,
+    network::io_layer::{DatagramToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend},
 };
 
 pub struct NativeWebtransportPlugin;
@@ -22,12 +20,12 @@ impl Plugin for NativeWebtransportPlugin {
             .add_systems(
                 FixedPreUpdate,
                 (sync_received_datagrams, sync_received_streams)
-                    .run_if(in_state(ConnectionState::ConnectionStarted)),
+                    .run_if(not(in_state(GlobalState::NotConnected))),
             )
             .add_systems(
                 FixedPostUpdate,
                 (sync_datagrams_to_send, sync_streams_to_send)
-                    .run_if(in_state(ConnectionState::ConnectionStarted)),
+                    .run_if(not(in_state(GlobalState::NotConnected))),
             );
     }
 }
@@ -42,7 +40,7 @@ struct DatagramsToSendSender(Sender<Vec<u8>>);
 struct ReceivedStreamsReceiver(Receiver<Vec<u8>>);
 
 #[derive(Debug, Resource, Deref, DerefMut)]
-struct StreamsToSendSender(Sender<Vec<Vec<u8>>>);
+struct StreamsToSendSender(Sender<Vec<u8>>);
 
 #[derive(Debug, Resource, Deref)]
 struct TokioRuntime(tokio::runtime::Handle);
@@ -59,20 +57,19 @@ impl Default for TokioRuntime {
 }
 
 fn on_start_connection(
-    t: Trigger<StartConnection>,
+    t: On<StartConnection>,
     runtime: Res<TokioRuntime>,
     mut commands: Commands,
-    mut connection_next_state: ResMut<NextState<ConnectionState>>,
+    mut connection_next_state: ResMut<NextState<GlobalState>>,
 ) {
     let (received_packets_sender, received_packets_receiver) =
         async_channel::unbounded::<Vec<u8>>();
     let (to_send_packets_sender, to_send_packets_receiver) = async_channel::unbounded::<Vec<u8>>();
     let (received_streams_sender, received_streams_receiver) =
         async_channel::unbounded::<Vec<u8>>();
-    let (to_send_streams_sender, to_send_streams_receiver) =
-        async_channel::unbounded::<Vec<Vec<u8>>>();
+    let (to_send_streams_sender, to_send_streams_receiver) = async_channel::unbounded::<Vec<u8>>();
     let cert_digest = t.cert_digest.clone();
-    let url = t.url.clone();
+    let url = format!("https://{}:4433", t.ip_adress);
     runtime.spawn(async move {
         connect_client(
             received_packets_sender,
@@ -89,14 +86,14 @@ fn on_start_connection(
     commands.insert_resource(DatagramsToSendSender(to_send_packets_sender));
     commands.insert_resource(ReceivedStreamsReceiver(received_streams_receiver));
     commands.insert_resource(StreamsToSendSender(to_send_streams_sender));
-    connection_next_state.set(ConnectionState::ConnectionStarted);
+    connection_next_state.set(GlobalState::InLobby);
 }
 
 async fn connect_client(
     received_datagrams_sender: Sender<Vec<u8>>,
     to_send_datagrams_receiver: Receiver<Vec<u8>>,
     received_streams_sender: Sender<Vec<u8>>,
-    to_send_streams_receiver: Receiver<Vec<Vec<u8>>>,
+    to_send_streams_receiver: Receiver<Vec<u8>>,
     url: &str,
     cert_digest: Vec<u8>,
 ) -> Result<()> {
@@ -168,7 +165,7 @@ async fn receive_datagram(tx: Sender<Vec<u8>>, session: &Connection) {
     }
 }
 
-async fn send_stream(rx: Receiver<Vec<Vec<u8>>>, mut send_streams: SendStream) {
+async fn send_stream(rx: Receiver<Vec<u8>>, mut send_streams: SendStream) {
     let mut interval = time::interval(Duration::from_millis(100));
     loop {
         interval.tick().await;
@@ -180,20 +177,16 @@ async fn send_stream(rx: Receiver<Vec<Vec<u8>>>, mut send_streams: SendStream) {
             }
         };
 
-        for bytes in data_to_send.iter() {
-            if bytes.len() > 0 {
-                match send_streams.write(bytes).await {
-                    Ok(_) => (),
-                    Err(err) => error!("error sending stream {err:?}"),
-                }
-            }
+        match send_streams.write(&data_to_send).await {
+            Ok(_) => (),
+            Err(err) => error!("error sending stream {err:?}"),
         }
     }
 }
 
 async fn receive_streams(tx: Sender<Vec<u8>>, mut received_stream: RecvStream) {
     let mut read_buf = [0u8; 1024];
-    let mut interval = time::interval(Duration::from_millis(50));
+    let mut interval = time::interval(Duration::from_millis(100));
     loop {
         interval.tick().await;
         // Read the message from the chat stream.

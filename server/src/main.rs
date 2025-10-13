@@ -1,6 +1,10 @@
 use anyhow::Result;
-use shared::GAME_START_MSG;
+use shared::Colors;
+use std::collections::HashMap;
 use std::time::Duration;
+use std::vec;
+use tokio::sync::mpsc;
+use tokio::time;
 use tracing::error;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -8,12 +12,43 @@ use tracing_subscriber::filter::LevelFilter;
 use wtransport::Connection;
 use wtransport::Endpoint;
 use wtransport::Identity;
+use wtransport::RecvStream;
 use wtransport::SendStream;
 use wtransport::ServerConfig;
+use wtransport::endpoint::endpoint_side::Server;
 
+type ClientId = usize;
 struct Client {
+    id: ClientId,
+    connection: Connection,
+    in_lobby: Option<InLobby>,
+    tx_send_stream: mpsc::Sender<SendStreamAsyncMsg>,
+}
+
+type LobbyId = usize;
+struct InLobby {
+    ready: bool,
+    color: Colors,
+}
+
+struct Lobby {
+    id: LobbyId,
+    in_match: bool,
+    owner: ClientId,
+    participants: Vec<ClientId>,
+}
+
+struct ReceivedStreamAsyncMsg {
+    client_id: ClientId,
+    value: Vec<u8>,
+}
+
+struct SendStreamAsyncMsg(Vec<u8>);
+
+struct CreateClientAsyncMsg {
     connection: Connection,
     send_stream: SendStream,
+    recv_stream: RecvStream,
 }
 
 #[tokio::main]
@@ -36,11 +71,53 @@ async fn main() -> Result<()> {
         .build();
 
     let server = Endpoint::server(config)?;
+    info!("server running");
 
-    info!("Server ready!");
+    let (tx_received_stream, mut rx_received_stream) = mpsc::channel::<ReceivedStreamAsyncMsg>(64);
+    let (tx_create_client, mut rx_create_client) = mpsc::channel::<CreateClientAsyncMsg>(32);
+    tokio::spawn(handle_new_connection(tx_create_client, server));
 
-    let mut connections: Vec<Client> = vec![];
+    let mut clients: HashMap<ClientId, Client> = HashMap::new();
+    let mut next_client_id: ClientId = 1;
 
+    let mut lobbies: HashMap<LobbyId, Lobby> = HashMap::new();
+    let mut next_lobby_id: LobbyId = 1;
+
+    loop {
+        if let Ok(msg) = rx_create_client.try_recv() {
+            let (tx_send_stream, rx_send_stream) = mpsc::channel::<SendStreamAsyncMsg>(32);
+
+            tokio::spawn(recv_stream_client(
+                next_client_id,
+                msg.recv_stream,
+                tx_received_stream.clone(),
+            ));
+
+            let client = Client {
+                id: next_client_id,
+                connection: msg.connection,
+                in_lobby: None,
+                tx_send_stream,
+            };
+
+            info!("client created");
+            clients.insert(next_client_id, client);
+            next_client_id += 1;
+        }
+
+        if let Ok(msg) = rx_received_stream.try_recv() {
+            info!(
+                "received stream msg from client {:?} msg: {:?}",
+                msg.client_id, msg.value
+            );
+        }
+    }
+}
+
+async fn handle_new_connection(
+    tx: mpsc::Sender<CreateClientAsyncMsg>,
+    server: Endpoint<Server>,
+) -> Result<()> {
     loop {
         let incoming_session = server.accept().await;
         info!("Waiting for session request...");
@@ -49,23 +126,70 @@ async fn main() -> Result<()> {
 
         info!("Accept request, connected");
 
-        let (send_stream, _) = connection.open_bi().await?.await?;
+        let (send_stream, recv_stream) = connection.open_bi().await?.await?;
         info!("Stream oppened");
 
-        connections.push(Client {
+        tx.send(CreateClientAsyncMsg {
             connection,
+            recv_stream,
             send_stream,
-        });
+        })
+        .await?;
+    }
+}
 
-        if connections.len() == 2 {
-            let mut client_1 = connections.pop().unwrap();
-            let mut client_2 = connections.pop().unwrap();
+async fn recv_stream_client(
+    client_id: ClientId,
+    mut recv_stream: RecvStream,
+    tx: mpsc::Sender<ReceivedStreamAsyncMsg>,
+) {
+    let mut buffer = vec![0; 65536].into_boxed_slice();
+    loop {
+        if tx.is_closed() {
+            return;
+        }
 
-            client_1.send_stream.write(&[GAME_START_MSG]).await?;
-            client_2.send_stream.write(&[GAME_START_MSG]).await?;
-            info!("send game start");
+        let option_len = match recv_stream.read(&mut buffer).await {
+            Ok(v) => v,
+            Err(e) => {
+                error!("{e:?}");
+                return;
+            }
+        };
 
-            tokio::spawn(relay_datagrams2(client_1.connection, client_2.connection));
+        let len = match option_len {
+            Some(len) => len,
+            None => continue,
+        };
+
+        let value = buffer[..len].to_vec();
+
+        match tx.send(ReceivedStreamAsyncMsg { client_id, value }).await {
+            Ok(_) => (),
+            Err(e) => {
+                error!("{e:?}");
+                continue;
+            }
+        }
+    }
+}
+
+async fn send_stream_client(mut send_stream: SendStream, mut rx: mpsc::Receiver<Vec<u8>>) {
+    let mut interval = time::interval(Duration::from_millis(100));
+
+    loop {
+        interval.tick().await;
+
+        if rx.is_closed() {
+            return;
+        }
+
+        while let Ok(value) = rx.try_recv() {
+            // Il faut await l'écriture asynchrone
+            if let Err(e) = send_stream.write_all(&value).await {
+                eprintln!("Error sending data: {:?}", e);
+                return;
+            }
         }
     }
 }
