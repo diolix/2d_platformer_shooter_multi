@@ -86,11 +86,19 @@ async fn main() -> Result<()> {
             let client = Client {
                 id: next_client_id,
                 connection: msg.connection,
-                tx_send_stream,
+                tx_send_stream: tx_send_stream.clone(),
             };
 
             info!("client created");
             clients.insert(next_client_id, client);
+
+            tx_send_stream.try_send(SendStreamAsyncMsg(
+                ServerToClientMessage::Connected {
+                    client_id: next_client_id,
+                }
+                .serialise(),
+            ))?;
+
             next_client_id += 1;
         }
 
@@ -110,6 +118,19 @@ async fn main() -> Result<()> {
                     info!("set client ready");
 
                     let all_client_ready = lobby.participants.iter().all(|p| p.ready);
+
+                    if all_client_ready {
+                        let mut connections: Vec<Connection> = lobby
+                            .participants
+                            .iter()
+                            .map(|p| clients.get(&p.client_id).unwrap().connection.clone())
+                            .collect();
+                        tokio::spawn(relay_datagrams2(
+                            connections.pop().unwrap(),
+                            connections.pop().unwrap(),
+                        ));
+                    }
+
                     for participant in &lobby.participants {
                         let participants = lobby.participants.clone();
                         let client = clients.get(&participant.client_id).unwrap();
@@ -255,10 +276,10 @@ async fn send_stream_client(
     mut send_stream: SendStream,
     mut rx: mpsc::Receiver<SendStreamAsyncMsg>,
 ) {
-    let mut interval = time::interval(Duration::from_millis(1000));
+    //let mut interval = time::interval(Duration::from_millis(1000));
 
     loop {
-        interval.tick().await;
+        //interval.tick().await;
 
         if rx.is_closed() {
             return;

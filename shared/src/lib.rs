@@ -9,6 +9,7 @@ pub mod lobby;
 
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
 pub enum ServerToClientMessage {
+    Connected { client_id: ClientId },
     GameStart,
     LobbyJoined { lobby_id: LobbyId, owner: ClientId },
     UpdateLobby { participants: Vec<Participant> },

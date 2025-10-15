@@ -98,11 +98,12 @@ pub fn gameplay_systems(world: &mut World) -> Vec<SystemId> {
 pub fn setup_level(
     mut commands: Commands,
     mut physics_state: ResMut<PhysicsStates>,
-    q: Query<Entity, With<PlayerClient>>,
+    q: Query<(Entity, &PlayerClient)>,
 ) {
     let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
-    for entity in q.iter() {
+    for (entity, player_client) in q.iter() {
         commands.entity(entity).insert((
+            Player::new(player_client.id),
             Transform::from_translation(vec3(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS, 0.)),
             PhysicPosition(position),
             physics_state.register_rb(

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use nalgebra::Vector2;
-use shared::{CustomSerialisation, ServerToClientMessage};
+use shared::{ClientId, CustomSerialisation, ServerToClientMessage};
 
 use crate::{
     GlobalState, ReceivedServerMessage, SelfId, SendMessage,
@@ -41,13 +41,8 @@ impl Plugin for NetworkPlugin {
                     .in_set(NetworkSystemSet)
                     .run_if(in_state(GlobalState::InMatch)),
             )
+            .add_systems(OnEnter(GlobalState::InMatch), refresh_lockstep_state)
             .add_systems(Update, handle_received_messages)
-            .add_systems(
-                OnEnter(ConnectionState::Connected),
-                |mut next_global_state: ResMut<NextState<GlobalState>>| {
-                    next_global_state.set(GlobalState::LobbySelection)
-                },
-            )
             .add_observer(on_send_messages);
     }
 }
@@ -76,11 +71,7 @@ fn on_send_messages(send_message: On<SendMessage>, mut streams_to_send: ResMut<S
     **streams_to_send = send_message.serialise();
 }
 
-fn handle_rematch_start(
-    mut game_next_state: ResMut<NextState<GlobalState>>,
-    mut lock_step_state: ResMut<LockStepProtocolState>,
-) {
-    game_next_state.set(GlobalState::InMatch);
+fn refresh_lockstep_state(mut lock_step_state: ResMut<LockStepProtocolState>) {
     *lock_step_state = LockStepProtocolState::default();
 }
 
@@ -102,6 +93,7 @@ pub fn deserialize_step(bytes: Vec<u8>) -> Step {
 #[derive(Event)]
 pub struct NextStepEvent {
     pub step: Step,
+    pub inputs: HashMap<ClientId, Input>,
     pub self_input: Input,
     pub other_input: Input,
 }
@@ -203,28 +195,13 @@ fn handle_next_step(mut state: ResMut<LockStepProtocolState>, mut commands: Comm
         let other_input = state.other_inputs.remove(&current_state).unwrap();
         commands.trigger(NextStepEvent {
             step: current_state,
+            inputs: HashMap::new(),
             self_input,
             other_input,
         });
 
         state.current_step += 1;
     }
-    // if current_step < state.other_ack
-    //     && state.playout_input_buffer.contains_key(&current_step)
-    //     && state.other_inputs.contains_key(&current_step)
-    // {
-    //     let self_input = state.playout_input_buffer.remove(&current_step).unwrap();
-    //     let other_input = state.other_inputs.remove(&current_step).unwrap();
-    //     commands.trigger(NextStepEvent {
-    //         step: current_step,
-    //         self_input,
-    //         other_input,
-    //     });
-
-    //     state.current_step += 1;
-    // } else {
-    //     //info!("skip frame");
-    // }
 }
 
 fn send_packets(

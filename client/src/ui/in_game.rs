@@ -92,7 +92,6 @@ fn update_player_hp(
 
         let percent_hp = player_hp / PLAYER_MAX_HP;
         node.width = px(MAX_HP_WIDTH * percent_hp);
-        info!("percent {percent_hp}");
     }
 }
 
