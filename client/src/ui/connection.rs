@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::{GlobalState, PlayerRole, SelfRole, StartConnection, TestGamePlay};
+use crate::{GlobalState, StartConnection, TestGamePlay};
 
 pub struct ConnectionUiPlugin;
 
@@ -9,8 +9,7 @@ impl Plugin for ConnectionUiPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ConnectionUiState {
             cert_digest: "".to_string(),
-            player_role: PlayerRole::Left,
-            url: "https://[::1]:4433".to_string(),
+            ip: "[::1]".to_string(),
         })
         .add_systems(
             EguiPrimaryContextPass,
@@ -21,9 +20,8 @@ impl Plugin for ConnectionUiPlugin {
 
 #[derive(Resource)]
 struct ConnectionUiState {
-    player_role: PlayerRole,
     cert_digest: String,
-    url: String,
+    ip: String,
 }
 
 fn connection_ui(
@@ -36,24 +34,8 @@ fn connection_ui(
             egui::Window::new("Connection").show(contexts, |ui| {
                 ui.label("Sélectionnez votre rôle :");
 
-                // Choix entre Left et Right
-                egui::ComboBox::from_label("Role")
-                    .selected_text(format!("{:?}", connection_state.player_role))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut connection_state.player_role,
-                            PlayerRole::Left,
-                            "Gauche",
-                        );
-                        ui.selectable_value(
-                            &mut connection_state.player_role,
-                            PlayerRole::Right,
-                            "Droite",
-                        );
-                    });
-
                 ui.label("Entrer url :");
-                ui.text_edit_singleline(&mut connection_state.url);
+                ui.text_edit_singleline(&mut connection_state.ip);
                 ui.label("Entrer le certificiat digest :");
                 ui.text_edit_singleline(&mut connection_state.cert_digest);
 
@@ -65,12 +47,10 @@ fn connection_ui(
 
                     commands.trigger(StartConnection {
                         cert_digest,
-                        ip_adress: connection_state.url.clone(),
+                        ip_adress: connection_state.ip.clone(),
                     });
-                    commands.insert_resource(SelfRole(connection_state.player_role.clone()));
                 }
                 if ui.button("Test gameplay").clicked() {
-                    commands.insert_resource(SelfRole(connection_state.player_role.clone()));
                     commands.trigger(TestGamePlay);
                 }
             });

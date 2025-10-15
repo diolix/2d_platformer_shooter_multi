@@ -7,8 +7,11 @@ use tokio::time;
 use wtransport::{ClientConfig, Connection, Endpoint, RecvStream, SendStream};
 
 use crate::{
-    GlobalState, StartConnection,
-    network::io_layer::{DatagramToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend},
+    StartConnection,
+    network::{
+        ConnectionState,
+        io_layer::{DatagramToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend},
+    },
 };
 
 pub struct NativeWebtransportPlugin;
@@ -20,12 +23,12 @@ impl Plugin for NativeWebtransportPlugin {
             .add_systems(
                 FixedPreUpdate,
                 (sync_received_datagrams, sync_received_streams)
-                    .run_if(not(in_state(GlobalState::NotConnected))),
+                    .run_if(not(in_state(ConnectionState::NotConnected))),
             )
             .add_systems(
                 FixedPostUpdate,
                 (sync_datagrams_to_send, sync_streams_to_send)
-                    .run_if(not(in_state(GlobalState::NotConnected))),
+                    .run_if(not(in_state(ConnectionState::NotConnected))),
             );
     }
 }
@@ -60,7 +63,7 @@ fn on_start_connection(
     t: On<StartConnection>,
     runtime: Res<TokioRuntime>,
     mut commands: Commands,
-    mut connection_next_state: ResMut<NextState<GlobalState>>,
+    mut connection_next_state: ResMut<NextState<ConnectionState>>,
 ) {
     let (received_packets_sender, received_packets_receiver) =
         async_channel::unbounded::<Vec<u8>>();
@@ -86,7 +89,7 @@ fn on_start_connection(
     commands.insert_resource(DatagramsToSendSender(to_send_packets_sender));
     commands.insert_resource(ReceivedStreamsReceiver(received_streams_receiver));
     commands.insert_resource(StreamsToSendSender(to_send_streams_sender));
-    connection_next_state.set(GlobalState::InLobby);
+    connection_next_state.set(ConnectionState::Connected);
 }
 
 async fn connect_client(
@@ -166,17 +169,20 @@ async fn receive_datagram(tx: Sender<Vec<u8>>, session: &Connection) {
 }
 
 async fn send_stream(rx: Receiver<Vec<u8>>, mut send_streams: SendStream) {
-    let mut interval = time::interval(Duration::from_millis(100));
     loop {
-        interval.tick().await;
-        let data_to_send = match rx.try_recv() {
-            Ok(data) => data,
-            Err(err) => {
-                //error!("error reading bytes from bevy {err:?}");
-                continue;
+        let data_to_send = match rx.recv().await {
+            Ok(v) => v,
+            Err(e) => {
+                error!("{e:?}");
+                panic!();
             }
         };
 
+        if data_to_send.len() == 0 {
+            continue;
+        }
+
+        info!("send stream");
         match send_streams.write(&data_to_send).await {
             Ok(_) => (),
             Err(err) => error!("error sending stream {err:?}"),
@@ -246,7 +252,11 @@ fn sync_received_streams(
     receiver: Res<ReceivedStreamsReceiver>,
 ) {
     match receiver.try_recv() {
-        Ok(bytes) => received_packets.push(bytes),
+        Ok(bytes) => {
+            let len = bytes.len();
+            info!("reveived stream {len}");
+            received_packets.push(bytes)
+        }
         Err(err) => {
             //error!("{err:?}")
         }

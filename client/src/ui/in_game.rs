@@ -1,7 +1,8 @@
 use bevy::{color::palettes::tailwind::RED_400, prelude::*};
+use shared::ClientId;
 
 use crate::{
-    GlobalState, PlayerRole,
+    GlobalState, PlayerClient,
     gameplay::{PLAYER_MAX_HP, Player},
 };
 
@@ -20,7 +21,9 @@ impl Plugin for InMatchUiPlugin {
 #[derive(Debug, Component)]
 struct RootNode;
 
-fn spawn_match_ui(mut commands: Commands) {
+fn spawn_match_ui(mut commands: Commands, q: Query<&PlayerClient>) {
+    let clients_id: Vec<ClientId> = q.iter().map(|player_client| player_client.id).collect();
+
     commands.spawn((
         RootNode,
         Node {
@@ -30,7 +33,7 @@ fn spawn_match_ui(mut commands: Commands) {
             align_items: AlignItems::End,
             ..default()
         },
-        children![(
+        Children::spawn((Spawn((
             Node {
                 width: Val::Percent(80.),
                 height: Val::Px(200.),
@@ -38,24 +41,20 @@ fn spawn_match_ui(mut commands: Commands) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            children![
-                player_hp_ui(PlayerRole::Left),
-                player_hp_ui(PlayerRole::Right),
-            ],
-        ),],
+            Children::spawn(SpawnIter(clients_id.into_iter().map(player_hp_ui))),
+        )),)),
     ));
 }
 
-#[derive(Debug, Component, Deref)]
-struct PlayerHpUi(PlayerRole);
+#[derive(Debug, Component)]
+struct PlayerHpUi {
+    client_id: ClientId,
+}
 
 const MAX_HP_WIDTH: f32 = 140.;
 
-fn player_hp_ui(player: PlayerRole) -> impl Bundle {
-    let text = match player {
-        PlayerRole::Left => "Player 1",
-        PlayerRole::Right => "Player 2",
-    };
+fn player_hp_ui(client_id: ClientId) -> impl Bundle {
+    let text = format!("Player {}", client_id.to_string());
 
     (
         Node {
@@ -68,7 +67,7 @@ fn player_hp_ui(player: PlayerRole) -> impl Bundle {
         children![
             Text::new(text),
             (
-                PlayerHpUi(player),
+                PlayerHpUi { client_id },
                 Node {
                     height: Val::Px(30.),
                     width: Val::Px(MAX_HP_WIDTH),
@@ -87,7 +86,7 @@ fn update_player_hp(
     for (player_hp_ui, mut node) in q_ui {
         let player_hp = q_player
             .iter()
-            .find(|player| player.role == **player_hp_ui)
+            .find(|player| player.id == player_hp_ui.client_id)
             .unwrap()
             .hp;
 

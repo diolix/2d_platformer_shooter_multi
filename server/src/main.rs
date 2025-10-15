@@ -1,5 +1,11 @@
 use anyhow::Result;
-use shared::Colors;
+use shared::ClientId;
+use shared::ClientToServerMessage;
+use shared::CustomSerialisation;
+use shared::LobbyId;
+use shared::ServerToClientMessage;
+use shared::lobby::Lobby;
+use shared::lobby::Participant;
 use std::collections::HashMap;
 use std::time::Duration;
 use std::vec;
@@ -17,26 +23,9 @@ use wtransport::SendStream;
 use wtransport::ServerConfig;
 use wtransport::endpoint::endpoint_side::Server;
 
-type ClientId = usize;
-struct Client {
-    id: ClientId,
-    connection: Connection,
-    in_lobby: Option<InLobby>,
-    tx_send_stream: mpsc::Sender<SendStreamAsyncMsg>,
-}
+use crate::client::Client;
 
-type LobbyId = usize;
-struct InLobby {
-    ready: bool,
-    color: Colors,
-}
-
-struct Lobby {
-    id: LobbyId,
-    in_match: bool,
-    owner: ClientId,
-    participants: Vec<ClientId>,
-}
+mod client;
 
 struct ReceivedStreamAsyncMsg {
     client_id: ClientId,
@@ -92,11 +81,11 @@ async fn main() -> Result<()> {
                 msg.recv_stream,
                 tx_received_stream.clone(),
             ));
+            tokio::spawn(send_stream_client(msg.send_stream, rx_send_stream));
 
             let client = Client {
                 id: next_client_id,
                 connection: msg.connection,
-                in_lobby: None,
                 tx_send_stream,
             };
 
@@ -106,10 +95,98 @@ async fn main() -> Result<()> {
         }
 
         if let Ok(msg) = rx_received_stream.try_recv() {
-            info!(
-                "received stream msg from client {:?} msg: {:?}",
-                msg.client_id, msg.value
-            );
+            match ClientToServerMessage::deserialize(msg.value).0 {
+                ClientToServerMessage::Ready { lobby_id } => {
+                    info!("lobby id {lobby_id}");
+                    let lobby = lobbies.get_mut(&lobby_id).unwrap();
+
+                    lobby
+                        .participants
+                        .iter_mut()
+                        .find(|participant| participant.client_id == msg.client_id)
+                        .unwrap()
+                        .ready = true;
+
+                    info!("set client ready");
+
+                    let all_client_ready = lobby.participants.iter().all(|p| p.ready);
+                    for participant in &lobby.participants {
+                        let participants = lobby.participants.clone();
+                        let client = clients.get(&participant.client_id).unwrap();
+                        if all_client_ready {
+                            client.tx_send_stream.try_send(SendStreamAsyncMsg(
+                                ServerToClientMessage::GameStart.serialise(),
+                            ))?;
+                        } else {
+                            client.tx_send_stream.try_send(SendStreamAsyncMsg(
+                                ServerToClientMessage::UpdateLobby { participants }.serialise(),
+                            ))?;
+                        }
+                    }
+                }
+                ClientToServerMessage::CreateLobby => {
+                    let lobby = Lobby {
+                        id: next_lobby_id,
+                        in_match: false,
+                        owner: msg.client_id,
+                        participants: vec![Participant {
+                            client_id: msg.client_id,
+                            ready: false,
+                        }],
+                    };
+                    info!("create lobby {next_lobby_id}");
+                    let participants = lobby.participants.clone();
+                    lobbies.insert(next_lobby_id, lobby);
+
+                    let client = clients.get(&msg.client_id).unwrap();
+                    client.tx_send_stream.try_send(SendStreamAsyncMsg(
+                        ServerToClientMessage::LobbyJoined {
+                            lobby_id: next_lobby_id,
+                            owner: msg.client_id,
+                        }
+                        .serialise(),
+                    ))?;
+
+                    client.tx_send_stream.try_send(SendStreamAsyncMsg(
+                        ServerToClientMessage::UpdateLobby { participants }.serialise(),
+                    ))?;
+
+                    next_lobby_id += 1;
+                }
+                ClientToServerMessage::JoinLobby { lobby_id } => {
+                    info!("{lobbies:?}");
+                    let lobby = lobbies.get_mut(&lobby_id).unwrap();
+
+                    lobby.participants.push(Participant {
+                        client_id: msg.client_id,
+                        ready: false,
+                    });
+
+                    clients
+                        .get(&msg.client_id)
+                        .unwrap()
+                        .tx_send_stream
+                        .try_send(SendStreamAsyncMsg(
+                            ServerToClientMessage::LobbyJoined {
+                                lobby_id: lobby.id,
+                                owner: msg.client_id,
+                            }
+                            .serialise(),
+                        ))?;
+
+                    for participant in &lobby.participants {
+                        let participants = lobby.participants.clone();
+                        clients
+                            .get(&participant.client_id)
+                            .unwrap()
+                            .tx_send_stream
+                            .try_send(SendStreamAsyncMsg(
+                                ServerToClientMessage::UpdateLobby { participants }.serialise(),
+                            ))?;
+                    }
+                    info!("join lobby");
+                }
+            }
         }
     }
 }
@@ -174,8 +251,11 @@ async fn recv_stream_client(
     }
 }
 
-async fn send_stream_client(mut send_stream: SendStream, mut rx: mpsc::Receiver<Vec<u8>>) {
-    let mut interval = time::interval(Duration::from_millis(100));
+async fn send_stream_client(
+    mut send_stream: SendStream,
+    mut rx: mpsc::Receiver<SendStreamAsyncMsg>,
+) {
+    let mut interval = time::interval(Duration::from_millis(1000));
 
     loop {
         interval.tick().await;
@@ -183,10 +263,9 @@ async fn send_stream_client(mut send_stream: SendStream, mut rx: mpsc::Receiver<
         if rx.is_closed() {
             return;
         }
-
-        while let Ok(value) = rx.try_recv() {
-            // Il faut await l'écriture asynchrone
-            if let Err(e) = send_stream.write_all(&value).await {
+        if let Some(msg) = rx.recv().await {
+            info!("{:?}", msg.0);
+            if let Err(e) = send_stream.write_all(&msg.0).await {
                 eprintln!("Error sending data: {:?}", e);
                 return;
             }

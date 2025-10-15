@@ -26,16 +26,19 @@ impl CustomSerialisation<Input> for Input {
         res
     }
 
-    fn deserialize(bytes: Vec<u8>) -> Self {
+    fn deserialize(bytes: Vec<u8>) -> (Self, usize) {
         let input_byte = bytes[0];
         let gun_rotation_bytes: [u8; 4] = bytes[1..5].try_into().expect("Not enough bytes for f32");
-        Self {
-            left: (input_byte & (1 << 0)) != 0,
-            right: (input_byte & (1 << 1)) != 0,
-            jump: (input_byte & (1 << 2)) != 0,
-            shoot: (input_byte & (1 << 3)) != 0,
-            gun_rotation: f32::from_be_bytes(gun_rotation_bytes),
-        }
+        (
+            Self {
+                left: (input_byte & (1 << 0)) != 0,
+                right: (input_byte & (1 << 1)) != 0,
+                jump: (input_byte & (1 << 2)) != 0,
+                shoot: (input_byte & (1 << 3)) != 0,
+                gun_rotation: f32::from_be_bytes(gun_rotation_bytes),
+            },
+            INPUT_SIZE,
+        )
     }
 }
 

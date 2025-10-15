@@ -1,12 +1,15 @@
-use bevy::{ecs::system::SystemId, prelude::*, window::PrimaryWindow};
+use bevy::{
+    ecs::system::SystemId, platform::collections::HashMap, prelude::*, window::PrimaryWindow,
+};
 use nalgebra::Vector2;
+use shared::{ClientId, ClientToServerMessage, LobbyId, ServerToClientMessage};
 
 use crate::{
     gameplay::{Player, gameplay_systems, setup_level},
     network::{NetworkPlugin, NextStepEvent, Step, input::Input},
     physics::{PhysicPosition, PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,
-    ui::game_ui::GameUiPlugin,
+    ui::GameUiPlugin,
 };
 
 pub mod gameplay;
@@ -27,11 +30,12 @@ fn main() {
         .init_resource::<GameSystems>()
         .init_resource::<CurrentStepInputs>()
         .init_state::<GlobalState>()
-        .add_systems(Startup, setup_level)
+        .add_systems(OnEnter(GlobalState::InMatch), setup_level)
         .add_systems(
             FixedUpdate,
             local_gameplay_testing.run_if(in_state(GlobalState::InLocalTesting)),
         )
+        .add_observer(on_received_server_message)
         .add_observer(on_next_frame)
         .add_observer(on_test_gameplay)
         .run();
@@ -42,8 +46,51 @@ pub enum GlobalState {
     #[default]
     NotConnected,
     InLocalTesting,
+    LobbySelection,
     InLobby,
     InMatch,
+}
+
+#[derive(Resource)]
+struct CurrentLobby {
+    id: LobbyId,
+    owner: ClientId,
+}
+
+fn on_received_server_message(
+    message: On<ReceivedServerMessage>,
+    mut global_state: ResMut<NextState<GlobalState>>,
+    mut commands: Commands,
+    mut q: Query<&mut PlayerClient>,
+) {
+    match &message.0 {
+        ServerToClientMessage::GameStart => global_state.set(GlobalState::InMatch),
+        ServerToClientMessage::LobbyJoined { lobby_id, owner } => {
+            commands.insert_resource(CurrentLobby {
+                id: *lobby_id,
+                owner: *owner,
+            });
+            global_state.set(GlobalState::InLobby);
+        }
+        ServerToClientMessage::RematchValidated => info!("rematch validated"),
+        ServerToClientMessage::UpdateLobby { participants } => {
+            info!("update lobby");
+            for participant in participants {
+                match q
+                    .iter_mut()
+                    .find(|player_client| player_client.id == participant.client_id)
+                {
+                    Some(mut player_client) => player_client.ready = participant.ready,
+                    None => {
+                        commands.spawn(PlayerClient {
+                            id: participant.client_id,
+                            ready: participant.ready,
+                        });
+                    }
+                }
+            }
+        }
+    };
 }
 
 #[derive(Resource, Deref, DerefMut)]
@@ -67,7 +114,7 @@ fn on_test_gameplay(_: On<TestGamePlay>, mut next_global_state: ResMut<NextState
 
 fn local_gameplay_testing(
     mut commands: Commands,
-    self_role: Res<SelfRole>,
+    self_id: Res<SelfId>,
     q_player: Query<(&PhysicPosition, &Player)>,
     q_cam: Single<(&Camera, &GlobalTransform)>,
     q_window: Single<&Window, With<PrimaryWindow>>,
@@ -75,12 +122,12 @@ fn local_gameplay_testing(
     mouse_input_res: Res<ButtonInput<MouseButton>>,
 ) {
     let mut player_pos = Vector2::new(0., 0.);
-    for (pos, player) in q_player {
-        if player.role == **self_role {
-            player_pos = **pos;
-            break;
-        }
-    }
+    // for (pos, player) in q_player {
+    //     if player.role == **self_id {
+    //         player_pos = **pos;
+    //         break;
+    //     }
+    // }
 
     let cursor_pos = match q_window.cursor_position() {
         Some(cursor_viewport) => {
@@ -102,27 +149,23 @@ fn local_gameplay_testing(
 #[derive(Debug, Resource, Default)]
 pub struct CurrentStepInputs {
     pub step: Step,
-    pub left_player_input: Input,
-    pub right_player_input: Input,
+    pub players_input: HashMap<ClientId, Input>,
 }
 
 impl CurrentStepInputs {
-    pub fn get_input(&self, role: &PlayerRole) -> &Input {
-        match role {
-            PlayerRole::Left => &self.left_player_input,
-            PlayerRole::Right => &self.right_player_input,
-        }
+    pub fn get_input(&self, id: &ClientId) -> &Input {
+        self.players_input.get(id).unwrap()
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum PlayerRole {
-    Left,
-    Right,
-}
-
 #[derive(Debug, PartialEq, Eq, Clone, Resource, Deref)]
-pub struct SelfRole(pub PlayerRole);
+pub struct SelfId(pub ClientId);
+
+#[derive(Debug, Component)]
+pub struct PlayerClient {
+    id: ClientId,
+    ready: bool,
+}
 
 #[derive(Debug, Event)]
 pub struct StartConnection {
@@ -130,25 +173,32 @@ pub struct StartConnection {
     pub ip_adress: String,
 }
 
+#[derive(Debug, Event, Deref)]
+pub struct ReceivedServerMessage(pub ServerToClientMessage);
+
+#[derive(Debug, Event, Deref, DerefMut)]
+pub struct SendMessage(pub ClientToServerMessage);
+
 fn on_next_frame(
     next_step: On<NextStepEvent>,
     mut commands: Commands,
-    self_role: Res<SelfRole>,
+    self_id: Res<SelfId>,
     mut current_step_input: ResMut<CurrentStepInputs>,
     game_systems: Res<GameSystems>,
 ) {
-    *current_step_input = match &**self_role {
-        PlayerRole::Left => CurrentStepInputs {
-            step: next_step.step,
-            left_player_input: next_step.self_input.clone(),
-            right_player_input: next_step.other_input.clone(),
-        },
-        PlayerRole::Right => CurrentStepInputs {
-            step: next_step.step,
-            left_player_input: next_step.other_input.clone(),
-            right_player_input: next_step.self_input.clone(),
-        },
-    };
+    // if
+    // *current_step_input = match &**self_id {
+    //     PlayerRole::Left => CurrentStepInputs {
+    //         step: next_step.step,
+    //         left_player_input: next_step.self_input.clone(),
+    //         right_player_input: next_step.other_input.clone(),
+    //     },
+    //     PlayerRole::Right => CurrentStepInputs {
+    //         step: next_step.step,
+    //         left_player_input: next_step.other_input.clone(),
+    //         right_player_input: next_step.self_input.clone(),
+    //     },
+    // };
 
     for id in (**game_systems).clone().iter() {
         commands.run_system(*id);

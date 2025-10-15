@@ -28,7 +28,7 @@ impl CustomSerialisation<Packet> for Packet {
         res
     }
 
-    fn deserialize(bytes: Vec<u8>) -> Packet {
+    fn deserialize(bytes: Vec<u8>) -> (Self, usize) {
         let (ack_bytes, rest) = bytes.split_at(4);
         let ack = deserialize_step(ack_bytes.to_vec());
 
@@ -40,10 +40,10 @@ impl CustomSerialisation<Packet> for Packet {
         // Adapter cette partie à la façon dont Input::deserialize attend les données
         let inputs = inputs_bytes
             .chunks(INPUT_SIZE) // ex : taille d'un input, à définir précisément
-            .map(|chunk| Input::deserialize(chunk.to_vec()))
+            .map(|chunk| Input::deserialize(chunk.to_vec()).0)
             .collect();
 
-        Packet { step, ack, inputs }
+        (Packet { step, ack, inputs }, 0)
     }
 }
 
@@ -71,5 +71,5 @@ fn test_packet_serialization() {
     };
 
     let serialized = packet.serialise();
-    assert_eq!(packet, Packet::deserialize(serialized));
+    assert_eq!(packet, Packet::deserialize(serialized).0);
 }

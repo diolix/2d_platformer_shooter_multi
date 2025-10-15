@@ -1,9 +1,10 @@
 use bevy::{ecs::system::SystemId, prelude::*};
 use nalgebra::{Vector2, vector};
 use rapier2d::prelude::{ColliderBuilder, ColliderHandle, ContactPair, RigidBodyBuilder};
+use shared::ClientId;
 
 use crate::{
-    CurrentStepInputs, PlayerRole,
+    CurrentStepInputs, PlayerClient,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
 };
 
@@ -23,8 +24,7 @@ pub const PLAYER_MAX_HP: f32 = 100.;
 
 #[derive(Debug, Component)]
 pub struct Player {
-    pub role: PlayerRole,
-    pub ready: bool,
+    pub id: ClientId,
     pub is_grounded: bool,
     pub hp: f32,
     pub jump_step_timer: u8,
@@ -33,10 +33,9 @@ pub struct Player {
 }
 
 impl Player {
-    fn new(role: PlayerRole) -> Self {
+    fn new(id: ClientId) -> Self {
         Self {
-            role,
-            ready: false,
+            id,
             is_grounded: false,
             jump_step_timer: 0,
             shoot_step_timer: 0,
@@ -61,7 +60,7 @@ const PROJECTILE_DAMAGE: f32 = 10.;
 
 #[derive(Debug, Component)]
 pub struct Projectile {
-    from_player: PlayerRole,
+    from_player: ClientId,
     damage: f32,
 }
 
@@ -96,37 +95,27 @@ pub fn gameplay_systems(world: &mut World) -> Vec<SystemId> {
     ]
 }
 
-pub fn setup_level(mut commands: Commands, mut physics_state: ResMut<PhysicsStates>) {
-    //spawn player
-    let position_left = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
-    commands.spawn((
-        Transform::from_translation(vec3(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS, 0.)),
-        PhysicPosition(position_left),
-        Player::new(PlayerRole::Left),
-        physics_state.register_rb(
-            RigidBodyBuilder::dynamic()
-                .translation(position_left)
-                .lock_rotations()
-                .can_sleep(false)
-                .build(),
-            ColliderBuilder::capsule_y(PLAYER_HEIGHT / 2., PLAYER_RADIUS).build(),
-        ),
-    ));
-
-    let position_right = Vector2::new(SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
-    commands.spawn((
-        Transform::from_translation(vec3(SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS, 0.)),
-        PhysicPosition(position_right),
-        Player::new(PlayerRole::Right),
-        physics_state.register_rb(
-            RigidBodyBuilder::dynamic()
-                .translation(position_right)
-                .lock_rotations()
-                .can_sleep(false)
-                .build(),
-            ColliderBuilder::capsule_y(PLAYER_HEIGHT / 2., PLAYER_RADIUS).build(),
-        ),
-    ));
+pub fn setup_level(
+    mut commands: Commands,
+    mut physics_state: ResMut<PhysicsStates>,
+    q: Query<Entity, With<PlayerClient>>,
+) {
+    let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
+    for entity in q.iter() {
+        commands.entity(entity).insert((
+            Transform::from_translation(vec3(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS, 0.)),
+            PhysicPosition(position),
+            physics_state.register_rb(
+                RigidBodyBuilder::dynamic()
+                    .translation(position)
+                    .lock_rotations()
+                    .can_sleep(false)
+                    .build(),
+                ColliderBuilder::capsule_y(PLAYER_HEIGHT / 2., PLAYER_RADIUS).build(),
+            ),
+        ));
+        position.x += SPACE_BETWEEN_PLAYERS;
+    }
 
     //spawn wall
     commands.spawn((
@@ -165,7 +154,7 @@ fn handle_player_jump(
             continue;
         }
 
-        let input = step_inputs.get_input(&player.role);
+        let input = step_inputs.get_input(&player.id);
         if !input.jump || !player.is_grounded {
             continue;
         }
@@ -176,12 +165,12 @@ fn handle_player_jump(
 }
 
 fn handle_player_movement(
-    q: Query<(&Player, &RigidBodyComp)>,
+    q: Query<(&RigidBodyComp, &Player)>,
     mut physics: ResMut<PhysicsStates>,
     step_inputs: Res<CurrentStepInputs>,
 ) {
-    for (player, rb_c) in q {
-        let input = step_inputs.get_input(&player.role);
+    for (rb_c, player) in q {
+        let input = step_inputs.get_input(&player.id);
         // 1. == right -1. == left
         let player_vel = &physics.bodies[rb_c.rb_handle].linvel();
         let input_dir = if input.left {
@@ -210,7 +199,7 @@ fn handle_player_movement(
 
 fn apply_gun_rotation(q_player: Query<&mut Player>, inputs: Res<CurrentStepInputs>) {
     for mut player in q_player {
-        let input = inputs.get_input(&player.role);
+        let input = inputs.get_input(&player.id);
         player.gun_rotor = input.gun_rotation;
     }
 }
@@ -227,7 +216,7 @@ fn handle_shoot(
             continue;
         }
 
-        let input = inputs.get_input(&player.role);
+        let input = inputs.get_input(&player.id);
         if !input.shoot {
             continue;
         }
@@ -242,7 +231,7 @@ fn handle_shoot(
             Transform::from_translation(vec3(projectile_pos.x, projectile_pos.y, 2.)),
             PhysicPosition(projectile_pos),
             Projectile {
-                from_player: player.role,
+                from_player: player.id,
                 damage: PROJECTILE_DAMAGE,
             },
             physics.register_rb(
@@ -273,7 +262,7 @@ fn projectile_contact(
         let mut self_player_coll = ColliderHandle::invalid();
         let mut other_player_coll = ColliderHandle::invalid();
         for (player_rbc, player) in q_player.iter() {
-            if player.role == projectile.from_player {
+            if player.id == projectile.from_player {
                 self_player_coll = player_rbc.coll_handle;
             } else {
                 other_player_coll = player_rbc.coll_handle;
@@ -282,7 +271,7 @@ fn projectile_contact(
 
         let mut other_player = q_player
             .iter_mut()
-            .find(|(_, player)| player.role != projectile.from_player)
+            .find(|(_, player)| player.id != projectile.from_player)
             .map(|(_, player)| player)
             .unwrap();
 
