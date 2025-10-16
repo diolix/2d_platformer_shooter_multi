@@ -139,7 +139,7 @@ fn do_physics_step(mut physics_state: ResMut<PhysicsStates>) {
     physics_state.do_step();
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct RigidBodyComp {
     pub rb_handle: RigidBodyHandle,
     pub coll_handle: ColliderHandle,

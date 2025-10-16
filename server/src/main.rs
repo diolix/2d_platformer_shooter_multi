@@ -314,10 +314,6 @@ async fn broad_cast_datagram(
                 inputs: packet_received.inputs,
             };
             let other_client = other_clients.get(&packet_received.to_client).unwrap();
-            info!(
-                "to client {} packet: {:?}",
-                packet_received.to_client, packet_to_send
-            );
             other_client.send_datagram(packet_to_send.serialise())?;
             slice = &slice[bytes_read..];
         }

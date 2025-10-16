@@ -63,8 +63,6 @@ fn handle_received_messages(mut streams_received: ResMut<ReceivedStreams>, mut c
         let mut slice = bytes.as_slice();
         while !slice.is_empty() {
             let (message, bytes_read) = ServerToClientMessage::deserialize(slice.to_vec());
-            info!("{message:?}");
-            info!("trigger received server message");
             commands.trigger(ReceivedServerMessage(message));
             slice = &slice[bytes_read..];
         }
@@ -211,7 +209,6 @@ fn handle_received_packets(
         let other_client_state = state.other_clients.get_mut(&other_client_id).unwrap();
 
         if packet.step > other_client_state.self_ack {
-            info!("self ack {} for client {}", packet.step, packet.from_client);
             other_client_state.self_ack = packet.step;
         }
 
@@ -262,7 +259,6 @@ fn handle_next_step(
         });
 
         state.current_step += 1;
-        info!("increment current step {}", state.current_step);
     }
 }
 

@@ -1,6 +1,6 @@
 use bevy::{ecs::system::SystemId, prelude::*};
 use nalgebra::{Vector2, vector};
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle, ContactPair, RigidBodyBuilder};
+use rapier2d::prelude::{ColliderBuilder, ContactPair, RigidBodyBuilder};
 use shared::ClientId;
 
 use crate::{
@@ -22,7 +22,7 @@ const PLAYER_JUMP_FORCE: f32 = 100.;
 const JUMP_TIMER: u8 = 10;
 pub const PLAYER_MAX_HP: f32 = 100.;
 
-#[derive(Debug, Component)]
+#[derive(Debug, Component, Clone)]
 pub struct Player {
     pub id: ClientId,
     pub is_grounded: bool,
@@ -102,6 +102,7 @@ pub fn setup_level(
 ) {
     let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
     for (entity, player_client) in q.iter() {
+        info!("spawn player {}", player_client.id);
         commands.entity(entity).insert((
             Player::new(player_client.id),
             Transform::from_translation(vec3(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS, 0.)),
@@ -259,38 +260,42 @@ fn projectile_contact(
         .cloned()
         .collect();
 
-    for (entity, projectile_rbc, projectile) in q_projectile {
-        let mut self_player_coll = ColliderHandle::invalid();
-        let mut other_player_coll = ColliderHandle::invalid();
-        for (player_rbc, player) in q_player.iter() {
-            if player.id == projectile.from_player {
-                self_player_coll = player_rbc.coll_handle;
-            } else {
-                other_player_coll = player_rbc.coll_handle;
-            }
+    for contact_pair in contact_pairs.iter() {
+        if !contact_pair.has_any_active_contact {
+            return;
         }
-
-        let mut other_player = q_player
-            .iter_mut()
-            .find(|(_, player)| player.id != projectile.from_player)
-            .map(|(_, player)| player)
-            .unwrap();
-
-        for contact_pair in contact_pairs.iter() {
-            if (contact_pair.collider1 == projectile_rbc.coll_handle
-                || contact_pair.collider2 == projectile_rbc.coll_handle)
-                && contact_pair.collider1 != self_player_coll
-                && contact_pair.collider2 != self_player_coll
+        for (projectile_entity, projectile_rbc, projectile) in q_projectile {
+            if contact_pair.collider1 != projectile_rbc.coll_handle
+                && contact_pair.collider2 != projectile_rbc.coll_handle
             {
-                commands.entity(entity).despawn();
-                physics_state.remove_rb(projectile_rbc.rb_handle);
+                continue;
+            }
 
-                if contact_pair.collider1 == other_player_coll
-                    || contact_pair.collider2 == other_player_coll
+            let rbc_owner = q_player
+                .iter()
+                .find(|(_, player)| player.id == projectile.from_player)
+                .map(|(rbc, _)| rbc.clone())
+                .unwrap();
+
+            if contact_pair.collider1 == rbc_owner.coll_handle
+                || contact_pair.collider2 == rbc_owner.coll_handle
+            {
+                continue;
+            }
+
+            commands.entity(projectile_entity).despawn();
+            physics_state.remove_rb(projectile_rbc.rb_handle);
+
+            for (rbc_player, mut player) in q_player.iter_mut() {
+                if rbc_player.rb_handle == rbc_owner.rb_handle {
+                    continue;
+                }
+
+                if contact_pair.collider1 == rbc_player.coll_handle
+                    || contact_pair.collider2 == rbc_player.coll_handle
                 {
-                    other_player.hp -= projectile.damage;
-                    info!("player {} took damage", projectile.damage);
-                    info!("life {}", other_player.hp);
+                    player.hp -= projectile.damage;
+                    break;
                 }
             }
         }

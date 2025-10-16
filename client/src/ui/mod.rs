@@ -1,13 +1,13 @@
 mod connection;
-mod in_game;
 mod in_lobby;
+mod in_match;
 mod lobbies_selection;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
 use crate::ui::{
-    connection::ConnectionUiPlugin, in_game::InMatchUiPlugin, in_lobby::InLobbyUiPlugin,
+    connection::ConnectionUiPlugin, in_lobby::InLobbyUiPlugin, in_match::InMatchUiPlugin,
     lobbies_selection::LobbySelectionUiPlugin,
 };
 
