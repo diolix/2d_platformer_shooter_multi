@@ -4,7 +4,7 @@ use rapier2d::prelude::{ColliderBuilder, ContactPair, RigidBodyBuilder};
 use shared::ClientId;
 
 use crate::{
-    CurrentStepInputs, PlayerClient,
+    CurrentLobby, CurrentStepInputs, PlayerClient, SendMessage,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
 };
 
@@ -20,7 +20,7 @@ pub const PLAYER_RADIUS: f32 = 1.;
 pub const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_FORCE: f32 = 100.;
 const JUMP_TIMER: u8 = 10;
-pub const PLAYER_MAX_HP: f32 = 100.;
+pub const PLAYER_MAX_HP: f32 = 20.;
 
 #[derive(Debug, Component, Clone)]
 pub struct Player {
@@ -44,6 +44,9 @@ impl Player {
         }
     }
 }
+
+#[derive(Component)]
+pub struct PlayerDead;
 
 // Gun
 pub const GUN_WIDTH: f32 = 1.5;
@@ -92,18 +95,30 @@ pub fn gameplay_systems(world: &mut World) -> Vec<SystemId> {
         world.register_system(update_players_grounded),
         world.register_system(handle_player_jump),
         world.register_system(handle_player_movement),
+        world.register_system(handle_dead_players),
     ]
+}
+
+pub fn despawn_level(
+    mut commands: Commands,
+    mut physics_state: ResMut<PhysicsStates>,
+    q_rb: Query<(Entity, &RigidBodyComp)>,
+) {
+    for (entity, rbc) in q_rb {
+        commands.entity(entity).despawn();
+        physics_state.remove_rb(rbc.rb_handle);
+    }
 }
 
 pub fn setup_level(
     mut commands: Commands,
     mut physics_state: ResMut<PhysicsStates>,
-    q: Query<(Entity, &PlayerClient)>,
+    q: Query<&PlayerClient>,
 ) {
     let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
-    for (entity, player_client) in q.iter() {
+    for player_client in q.iter() {
         info!("spawn player {}", player_client.id);
-        commands.entity(entity).insert((
+        commands.spawn((
             Player::new(player_client.id),
             Transform::from_translation(vec3(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS, 0.)),
             PhysicPosition(position),
@@ -299,5 +314,24 @@ fn projectile_contact(
                 }
             }
         }
+    }
+}
+
+fn handle_dead_players(
+    mut commands: Commands,
+    mut physic: ResMut<PhysicsStates>,
+    q: Query<(Entity, &Player, &RigidBodyComp)>,
+    lobby: Res<CurrentLobby>,
+) {
+    for (entity, player, rbc) in q {
+        if player.hp <= 0. {
+            commands.entity(entity).despawn();
+            physic.remove_rb(rbc.rb_handle);
+        }
+    }
+    if q.iter().filter(|(_, player, _)| player.hp > 0.).count() <= 1 {
+        commands.trigger(SendMessage(shared::ClientToServerMessage::MatchFinished {
+            lobby_id: lobby.id,
+        }));
     }
 }

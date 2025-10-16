@@ -83,15 +83,17 @@ fn update_player_hp(
     q_ui: Query<(&PlayerHpUi, &mut Node), Without<Player>>,
     q_player: Query<&Player>,
 ) {
-    for (player_hp_ui, mut node) in q_ui {
-        let player_hp = q_player
+    for (player_ui, mut node) in q_ui {
+        match q_player
             .iter()
-            .find(|player| player.id == player_hp_ui.client_id)
-            .unwrap()
-            .hp;
-
-        let percent_hp = player_hp / PLAYER_MAX_HP;
-        node.width = px(MAX_HP_WIDTH * percent_hp);
+            .find(|player| player.id == player_ui.client_id)
+        {
+            Some(player) => {
+                let percent_hp = player.hp / PLAYER_MAX_HP;
+                node.width = px(MAX_HP_WIDTH * percent_hp);
+            }
+            None => node.width = px(0.),
+        }
     }
 }
 

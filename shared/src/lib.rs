@@ -10,7 +10,8 @@ pub mod lobby;
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
 pub enum ServerToClientMessage {
     Connected { client_id: ClientId },
-    GameStart,
+    MatchStart,
+    MatchFinished,
     LobbyJoined { lobby_id: LobbyId, owner: ClientId },
     UpdateLobby { participants: Vec<Participant> },
     RematchValidated,
@@ -31,6 +32,7 @@ pub enum ClientToServerMessage {
     Ready { lobby_id: LobbyId },
     CreateLobby,
     JoinLobby { lobby_id: LobbyId },
+    MatchFinished { lobby_id: LobbyId },
 }
 
 impl CustomSerialisation<Self> for ClientToServerMessage {

@@ -89,6 +89,7 @@ async fn main() -> Result<()> {
                 id: next_client_id,
                 connection: msg.connection,
                 tx_send_stream: tx_send_stream.clone(),
+                has_datagram_connection: false,
             };
 
             info!("client created");
@@ -123,23 +124,25 @@ async fn main() -> Result<()> {
 
                     for participant in &lobby.participants {
                         let participants = lobby.participants.clone();
-                        let client = clients.get(&participant.client_id).unwrap();
+                        let other_clients: HashMap<ClientId, Connection> = participants
+                            .iter()
+                            .filter(|p| p.client_id != participant.client_id)
+                            .map(|p| {
+                                (
+                                    p.client_id.clone(),
+                                    clients.get(&p.client_id).unwrap().connection.clone(),
+                                )
+                            })
+                            .collect();
+                        let client = clients.get_mut(&participant.client_id).unwrap();
                         if all_client_ready {
                             client.tx_send_stream.try_send(SendStreamAsyncMsg(
-                                ServerToClientMessage::GameStart.serialise(),
+                                ServerToClientMessage::MatchStart.serialise(),
                             ))?;
-
-                            let other_clients = participants
-                                .iter()
-                                .filter(|p| p.client_id != participant.client_id)
-                                .map(|p| {
-                                    (
-                                        p.client_id,
-                                        clients.get(&p.client_id).unwrap().connection.clone(),
-                                    )
-                                })
-                                .collect();
-
+                            if client.has_datagram_connection {
+                                continue;
+                            }
+                            client.has_datagram_connection = true;
                             tokio::spawn(broad_cast_datagram(
                                 participant.client_id,
                                 client.connection.clone(),
@@ -155,7 +158,7 @@ async fn main() -> Result<()> {
                 ClientToServerMessage::CreateLobby => {
                     let lobby = Lobby {
                         id: next_lobby_id,
-                        in_match: false,
+                        first_match: false,
                         owner: msg.client_id,
                         participants: vec![Participant {
                             client_id: msg.client_id,
@@ -213,6 +216,17 @@ async fn main() -> Result<()> {
                             ))?;
                     }
                     info!("join lobby");
+                }
+
+                ClientToServerMessage::MatchFinished { lobby_id } => {
+                    let lobby = lobbies.get_mut(&lobby_id).unwrap();
+                    for participant in lobby.participants.iter_mut() {
+                        participant.ready = false;
+                        let client = clients.get(&participant.client_id).unwrap();
+                        client.tx_send_stream.try_send(SendStreamAsyncMsg(
+                            ServerToClientMessage::MatchFinished.serialise(),
+                        ))?;
+                    }
                 }
             }
         }

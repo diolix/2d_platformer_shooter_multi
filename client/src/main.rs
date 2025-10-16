@@ -5,7 +5,7 @@ use nalgebra::Vector2;
 use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage, Step};
 
 use crate::{
-    gameplay::{Player, gameplay_systems, setup_level},
+    gameplay::{Player, despawn_level, gameplay_systems, setup_level},
     network::{NetworkPlugin, NextStepEvent, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,
@@ -32,6 +32,7 @@ fn main() {
         .init_state::<GlobalState>()
         .add_systems(OnEnter(GlobalState::InMatch), setup_level)
         .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
+        .add_systems(OnExit(GlobalState::InMatch), despawn_level)
         .add_systems(
             FixedUpdate,
             local_gameplay_testing.run_if(
@@ -62,22 +63,23 @@ struct CurrentLobby {
 
 fn on_received_server_message(
     message: On<ReceivedServerMessage>,
-    mut global_state: ResMut<NextState<GlobalState>>,
+    global_state: Res<State<GlobalState>>,
+    mut next_global_state: ResMut<NextState<GlobalState>>,
     mut commands: Commands,
     mut q: Query<&mut PlayerClient>,
 ) {
     match &message.0 {
         ServerToClientMessage::Connected { client_id } => {
-            global_state.set(GlobalState::LobbySelection);
+            next_global_state.set(GlobalState::LobbySelection);
             commands.insert_resource(SelfId(*client_id));
         }
-        ServerToClientMessage::GameStart => global_state.set(GlobalState::InMatch),
+        ServerToClientMessage::MatchStart => next_global_state.set(GlobalState::InMatch),
         ServerToClientMessage::LobbyJoined { lobby_id, owner } => {
             commands.insert_resource(CurrentLobby {
                 id: *lobby_id,
                 owner: *owner,
             });
-            global_state.set(GlobalState::InLobby);
+            next_global_state.set(GlobalState::InLobby);
         }
         ServerToClientMessage::RematchValidated => info!("rematch validated"),
         ServerToClientMessage::UpdateLobby { participants } => {
@@ -96,6 +98,13 @@ fn on_received_server_message(
                     }
                 }
             }
+        }
+        ServerToClientMessage::MatchFinished => {
+            if *global_state.get() == GlobalState::InLobby {
+                return;
+            }
+
+            next_global_state.set(GlobalState::InLobby);
         }
     };
 }

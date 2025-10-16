@@ -5,7 +5,7 @@ use crate::{ClientId, LobbyId};
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
 pub struct Lobby {
     pub id: LobbyId,
-    pub in_match: bool,
+    pub first_match: bool,
     pub owner: ClientId,
     pub participants: Vec<Participant>,
 }
