@@ -2,6 +2,8 @@ use anyhow::Result;
 use shared::ClientId;
 use shared::ClientToServerMessage;
 use shared::CustomSerialisation;
+use shared::DatagramPacketClientReceived;
+use shared::DatagramsPacketClientSend;
 use shared::LobbyId;
 use shared::ServerToClientMessage;
 use shared::lobby::Lobby;
@@ -10,7 +12,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 use std::vec;
 use tokio::sync::mpsc;
-use tokio::time;
+use tokio::time::sleep;
 use tracing::error;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -119,18 +121,6 @@ async fn main() -> Result<()> {
 
                     let all_client_ready = lobby.participants.iter().all(|p| p.ready);
 
-                    if all_client_ready {
-                        let mut connections: Vec<Connection> = lobby
-                            .participants
-                            .iter()
-                            .map(|p| clients.get(&p.client_id).unwrap().connection.clone())
-                            .collect();
-                        tokio::spawn(relay_datagrams2(
-                            connections.pop().unwrap(),
-                            connections.pop().unwrap(),
-                        ));
-                    }
-
                     for participant in &lobby.participants {
                         let participants = lobby.participants.clone();
                         let client = clients.get(&participant.client_id).unwrap();
@@ -138,6 +128,23 @@ async fn main() -> Result<()> {
                             client.tx_send_stream.try_send(SendStreamAsyncMsg(
                                 ServerToClientMessage::GameStart.serialise(),
                             ))?;
+
+                            let other_clients = participants
+                                .iter()
+                                .filter(|p| p.client_id != participant.client_id)
+                                .map(|p| {
+                                    (
+                                        p.client_id,
+                                        clients.get(&p.client_id).unwrap().connection.clone(),
+                                    )
+                                })
+                                .collect();
+
+                            tokio::spawn(broad_cast_datagram(
+                                participant.client_id,
+                                client.connection.clone(),
+                                other_clients,
+                            ));
                         } else {
                             client.tx_send_stream.try_send(SendStreamAsyncMsg(
                                 ServerToClientMessage::UpdateLobby { participants }.serialise(),
@@ -276,16 +283,11 @@ async fn send_stream_client(
     mut send_stream: SendStream,
     mut rx: mpsc::Receiver<SendStreamAsyncMsg>,
 ) {
-    //let mut interval = time::interval(Duration::from_millis(1000));
-
     loop {
-        //interval.tick().await;
-
         if rx.is_closed() {
             return;
         }
         if let Some(msg) = rx.recv().await {
-            info!("{:?}", msg.0);
             if let Err(e) = send_stream.write_all(&msg.0).await {
                 eprintln!("Error sending data: {:?}", e);
                 return;
@@ -294,40 +296,32 @@ async fn send_stream_client(
     }
 }
 
-async fn relay_datagrams2(client_1: Connection, client_2: Connection) {
-    let relay_1_to_2 = async || {
-        loop {
-            match client_1.receive_datagram().await {
-                Ok(datagram) => {
-                    if let Err(e) = client_2.send_datagram(datagram.as_ref()) {
-                        error!("Error relaying datagram from client 1 to 2: {:?}", e);
-                    }
-                }
-                Err(e) => {
-                    error!("Error receiving datagram from client 1: {:?}", e);
-                    break;
-                }
-            }
+async fn broad_cast_datagram(
+    client_id: ClientId,
+    client: Connection,
+    other_clients: HashMap<ClientId, Connection>,
+) -> Result<()> {
+    loop {
+        let datagram = client.receive_datagram().await?;
+        let mut slice = datagram.as_ref();
+        while !slice.is_empty() {
+            let (packet_received, bytes_read) =
+                DatagramsPacketClientSend::deserialize(slice.to_vec());
+            let packet_to_send = DatagramPacketClientReceived {
+                from_client: client_id,
+                ack: packet_received.ack,
+                step: packet_received.step,
+                inputs: packet_received.inputs,
+            };
+            let other_client = other_clients.get(&packet_received.to_client).unwrap();
+            info!(
+                "to client {} packet: {:?}",
+                packet_received.to_client, packet_to_send
+            );
+            other_client.send_datagram(packet_to_send.serialise())?;
+            slice = &slice[bytes_read..];
         }
-    };
-
-    let relay_2_to_1 = async || {
-        loop {
-            match client_2.receive_datagram().await {
-                Ok(datagram) => {
-                    if let Err(e) = client_1.send_datagram(datagram.as_ref()) {
-                        error!("Error relaying datagram from client 2 to 1: {:?}", e);
-                    }
-                }
-                Err(e) => {
-                    error!("Error receiving datagram from client 2: {:?}", e);
-                    break;
-                }
-            }
-        }
-    };
-
-    tokio::join!(relay_1_to_2(), relay_2_to_1());
+    }
 }
 
 fn init_logging() {

@@ -43,11 +43,61 @@ impl CustomSerialisation<Self> for ClientToServerMessage {
     }
 }
 
-pub enum Colors {
-    Red,
-    Blue,
-    Green,
-    Yellow,
+pub type Step = u32;
+
+#[derive(Debug, Encode, Decode)]
+pub struct DatagramsPacketClientSend {
+    pub to_client: ClientId,
+    pub ack: Step,
+    pub step: Step,
+    pub inputs: Vec<Input>,
+}
+
+impl CustomSerialisation<DatagramsPacketClientSend> for DatagramsPacketClientSend {
+    fn serialise(&self) -> Vec<u8> {
+        bincode::encode_to_vec(self, config::standard()).unwrap()
+    }
+
+    fn deserialize(bytes: Vec<u8>) -> (Self, usize) {
+        bincode::decode_from_slice(&bytes, config::standard()).unwrap()
+    }
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct DatagramPacketClientReceived {
+    pub from_client: ClientId,
+    pub ack: Step,
+    pub step: Step,
+    pub inputs: Vec<Input>,
+}
+
+impl CustomSerialisation<DatagramPacketClientReceived> for DatagramPacketClientReceived {
+    fn serialise(&self) -> Vec<u8> {
+        bincode::encode_to_vec(self, config::standard()).unwrap()
+    }
+
+    fn deserialize(bytes: Vec<u8>) -> (Self, usize) {
+        bincode::decode_from_slice(&bytes, config::standard()).unwrap()
+    }
+}
+
+#[derive(Debug, Default, Decode, Encode, Clone, PartialEq)]
+pub struct Input {
+    pub left: bool,
+    pub right: bool,
+    pub jump: bool,
+    pub shoot: bool,
+    pub gun_rotation: f32,
+}
+
+impl CustomSerialisation<Input> for Input {
+    fn serialise(&self) -> Vec<u8> {
+        bincode::encode_to_vec(self, config::standard()).unwrap()
+    }
+
+    fn deserialize(bytes: Vec<u8>) -> (Self, usize) {
+        bincode::decode_from_slice(&bytes, config::standard()).unwrap()
+    }
 }
 
 pub trait CustomSerialisation<T> {

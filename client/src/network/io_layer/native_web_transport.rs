@@ -241,10 +241,13 @@ fn sync_datagrams_to_send(
     if datagrams_to_send.len() == 0 {
         return;
     }
-    match sender.try_send(datagrams_to_send.0.clone()) {
-        Ok(_) => (),
-        Err(err) => error!("{err:?}"),
+    for datagram in datagrams_to_send.iter() {
+        match sender.try_send(datagram.clone()) {
+            Ok(_) => (),
+            Err(err) => error!("{err:?}"),
+        }
     }
+
     **datagrams_to_send = vec![];
 }
 

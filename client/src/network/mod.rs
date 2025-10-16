@@ -2,24 +2,25 @@ use std::collections::HashMap;
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use nalgebra::Vector2;
-use shared::{ClientId, CustomSerialisation, ServerToClientMessage};
+use shared::{
+    ClientId, CustomSerialisation, DatagramPacketClientReceived, DatagramsPacketClientSend, Input,
+    ServerToClientMessage, Step,
+};
 
 use crate::{
     GlobalState, PlayerClient, ReceivedServerMessage, SelfId, SendMessage,
     gameplay::Player,
     network::{
-        input::Input,
+        input::create_input_for_local_player,
         io_layer::{
             DatagramToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend, WebTransportPlugin,
         },
-        packet::Packet,
     },
     physics::PhysicPosition,
 };
 
 pub mod input;
 mod io_layer;
-mod packet;
 
 pub const PLAYOUT_INPUT_BUFFER_SIZE: usize = 5;
 
@@ -99,8 +100,6 @@ fn setup_lockstep_state(
 #[derive(SystemSet, Hash, PartialEq, Eq, Clone, Debug)]
 pub struct NetworkSystemSet;
 
-pub type Step = u32;
-
 #[derive(Event)]
 pub struct NextStepEvent {
     pub step: Step,
@@ -164,7 +163,12 @@ fn feed_playout_input_buffer(
             None => Vector2::new(0., 0.),
         };
 
-        let input = Input::new(&key_input_res, &mouse_input_res, &cursor_pos, &player_pos);
+        let input = create_input_for_local_player(
+            &key_input_res,
+            &mouse_input_res,
+            &cursor_pos,
+            &player_pos,
+        );
         let input_step = state.input_step;
         state.playout_input_buffer.insert(input_step, input);
     }
@@ -174,18 +178,40 @@ fn handle_received_packets(
     mut received_packets: ResMut<ReceivedDatagrams>,
     mut state: ResMut<LockStepProtocolState>,
 ) {
-    if received_packets.len() > 0 {
-        let mut packets_deserialized: Vec<Packet> = vec![];
-        for packet_bytes in received_packets.drain(..) {
-            packets_deserialized.push(Packet::deserialize(packet_bytes).0);
-        }
+    if received_packets.len() == 0 {
+        return;
+    }
 
-        packets_deserialized.sort_by(|a, b| a.step.cmp(&b.step));
-        let packet = packets_deserialized.get(0).unwrap();
-        info!("received packet {packet:?}");
-        let other_client_state = state.other_clients.get_mut(&packet.client_id).unwrap();
+    let mut packets_deserialized: HashMap<ClientId, Vec<DatagramPacketClientReceived>> =
+        HashMap::new();
+
+    for other_client_id in state.other_clients.keys() {
+        packets_deserialized.insert(*other_client_id, vec![]);
+    }
+
+    for packet_bytes in received_packets.drain(..) {
+        let mut slice = packet_bytes.as_slice();
+        while !slice.is_empty() {
+            let (packet, bytes_read) = DatagramPacketClientReceived::deserialize(slice.to_vec());
+            packets_deserialized
+                .get_mut(&packet.from_client)
+                .unwrap()
+                .push(packet);
+            slice = &slice[bytes_read..];
+        }
+    }
+
+    for (other_client_id, mut packets) in packets_deserialized {
+        if packets.is_empty() {
+            continue;
+        }
+        packets.sort_by(|a, b| a.step.cmp(&b.step));
+        let packet = packets.get(0).unwrap();
+
+        let other_client_state = state.other_clients.get_mut(&other_client_id).unwrap();
 
         if packet.step > other_client_state.self_ack {
+            info!("self ack {} for client {}", packet.step, packet.from_client);
             other_client_state.self_ack = packet.step;
         }
 
@@ -206,8 +232,6 @@ fn handle_received_packets(
         .map(|(_, other_client)| other_client.other_ack)
         .min()
         .unwrap();
-
-    //info!("validated step {}", state.validated_step);
 }
 
 fn handle_next_step(
@@ -243,7 +267,6 @@ fn handle_next_step(
 }
 
 fn send_packets(
-    self_id: Res<SelfId>,
     mut datagram_to_send: ResMut<DatagramToSend>,
     state: ResMut<LockStepProtocolState>,
 ) {
@@ -257,14 +280,14 @@ fn send_packets(
             .map(|(_, input)| (*input).clone())
             .collect();
 
-        for (_, client_state) in &state.other_clients {
-            let packet = Packet {
-                client_id: **self_id,
+        for (client_id, client_state) in &state.other_clients {
+            let packet = DatagramsPacketClientSend {
+                to_client: *client_id,
                 ack: client_state.self_ack,
                 step: *most_recent_input_step,
                 inputs: inputs_vec.clone(),
             };
-            **datagram_to_send = packet.serialise();
+            datagram_to_send.push(packet.serialise());
         }
     }
 }

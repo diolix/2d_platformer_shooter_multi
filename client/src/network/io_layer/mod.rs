@@ -33,7 +33,7 @@ impl Plugin for WebTransportPlugin {
 }
 
 #[derive(Debug, Default, Resource, Clone, Deref, DerefMut)]
-pub struct DatagramToSend(pub Vec<u8>);
+pub struct DatagramToSend(pub Vec<Vec<u8>>);
 
 #[derive(Debug, Default, Resource, Clone, Deref, DerefMut)]
 pub struct ReceivedDatagrams(pub Vec<Vec<u8>>);

@@ -2,11 +2,11 @@ use std::collections::HashMap;
 
 use bevy::{ecs::system::SystemId, prelude::*, window::PrimaryWindow};
 use nalgebra::Vector2;
-use shared::{ClientId, ClientToServerMessage, LobbyId, ServerToClientMessage};
+use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage, Step};
 
 use crate::{
     gameplay::{Player, gameplay_systems, setup_level},
-    network::{NetworkPlugin, NextStepEvent, Step, input::Input},
+    network::{NetworkPlugin, NextStepEvent, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin, physics_systems},
     rendering::CustomRenderPlugin,
     ui::GameUiPlugin,
@@ -145,7 +145,8 @@ fn local_gameplay_testing(
         None => Vector2::new(0., 0.),
     };
 
-    let input_p_1 = Input::new(&key_input_res, &mouse_input_res, &cursor_pos, player_pos);
+    let input_p_1 =
+        create_input_for_local_player(&key_input_res, &mouse_input_res, &cursor_pos, player_pos);
     let input_p_2 = Input::default();
     let mut inputs: HashMap<ClientId, Input> = HashMap::new();
     inputs.insert(1, input_p_1);
