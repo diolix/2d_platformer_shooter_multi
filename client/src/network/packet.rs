@@ -1,12 +1,11 @@
-use shared::CustomSerialisation;
+use bincode::{Decode, Encode, config};
+use shared::{ClientId, CustomSerialisation};
 
-use crate::network::{
-    input::{INPUT_SIZE, Input},
-    {Step, deserialize_step, serialise_step},
-};
+use crate::network::{Step, input::Input};
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Encode, Decode)]
 pub struct Packet {
+    pub client_id: ClientId,
     pub ack: Step,
     pub step: Step,
     pub inputs: Vec<Input>,
@@ -17,39 +16,18 @@ pub struct Packet {
 // then the rest is inputs, most left is for step specified in packet, then it's for step - 1 etc...
 impl CustomSerialisation<Packet> for Packet {
     fn serialise(&self) -> Vec<u8> {
-        let mut res = serialise_step(self.ack);
-        res.append(&mut serialise_step(self.step));
-        let mut inputs: Vec<u8> = self
-            .inputs
-            .iter()
-            .flat_map(|input| input.serialise())
-            .collect();
-        res.append(&mut inputs);
-        res
+        bincode::encode_to_vec(self, config::standard()).unwrap()
     }
 
     fn deserialize(bytes: Vec<u8>) -> (Self, usize) {
-        let (ack_bytes, rest) = bytes.split_at(4);
-        let ack = deserialize_step(ack_bytes.to_vec());
-
-        // Les 4 octets suivants pour step, puis le reste pour inputs
-        let (step_bytes, inputs_bytes) = rest.split_at(4);
-        let step = deserialize_step(step_bytes.to_vec());
-
-        // Désérialiser inputs depuis les octets restants.
-        // Adapter cette partie à la façon dont Input::deserialize attend les données
-        let inputs = inputs_bytes
-            .chunks(INPUT_SIZE) // ex : taille d'un input, à définir précisément
-            .map(|chunk| Input::deserialize(chunk.to_vec()).0)
-            .collect();
-
-        (Packet { step, ack, inputs }, 0)
+        bincode::decode_from_slice(&bytes, config::standard()).unwrap()
     }
 }
 
 #[test]
 fn test_packet_serialization() {
     let packet = Packet {
+        client_id: 4,
         step: 28,
         ack: 13,
         inputs: vec![

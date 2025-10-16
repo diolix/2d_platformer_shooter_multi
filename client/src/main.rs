@@ -152,12 +152,7 @@ fn local_gameplay_testing(
     inputs.insert(2, input_p_2);
 
     info!("trigger next step event");
-    commands.trigger(NextStepEvent {
-        step: 0,
-        inputs,
-        self_input: Input::default(),
-        other_input: Input::default(),
-    });
+    commands.trigger(NextStepEvent { step: 0, inputs });
 }
 
 #[derive(Debug, Resource, Default)]

@@ -1982,6 +1982,7 @@ dependencies = [
  "bevy-inspector-egui",
  "bevy_egui",
  "bevy_simple_text_input",
+ "bincode",
  "futures-util",
  "nalgebra",
  "rapier2d",

@@ -17,6 +17,8 @@ rapier2d = { version = "0.29.0", features = ["enhanced-determinism"] }
 #network
 anyhow = "1.0.100"
 async-channel = "2.5.0"
+bincode = "2.0.1"
+
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1.47.1", features = ["full"] }

@@ -5,7 +5,7 @@ use nalgebra::Vector2;
 use shared::{ClientId, CustomSerialisation, ServerToClientMessage};
 
 use crate::{
-    GlobalState, ReceivedServerMessage, SelfId, SendMessage,
+    GlobalState, PlayerClient, ReceivedServerMessage, SelfId, SendMessage,
     gameplay::Player,
     network::{
         input::Input,
@@ -41,8 +41,11 @@ impl Plugin for NetworkPlugin {
                     .in_set(NetworkSystemSet)
                     .run_if(in_state(GlobalState::InMatch)),
             )
-            .add_systems(OnEnter(GlobalState::InMatch), refresh_lockstep_state)
-            .add_systems(Update, handle_received_messages)
+            .add_systems(OnEnter(GlobalState::InMatch), setup_lockstep_state)
+            .add_systems(
+                Update,
+                handle_received_messages.run_if(in_state(ConnectionState::Connected)),
+            )
             .add_observer(on_send_messages);
     }
 }
@@ -71,39 +74,51 @@ fn on_send_messages(send_message: On<SendMessage>, mut streams_to_send: ResMut<S
     **streams_to_send = send_message.serialise();
 }
 
-fn refresh_lockstep_state(mut lock_step_state: ResMut<LockStepProtocolState>) {
-    *lock_step_state = LockStepProtocolState::default();
+fn setup_lockstep_state(
+    mut lock_step_state: ResMut<LockStepProtocolState>,
+    q: Query<&PlayerClient>,
+    self_id: Res<SelfId>,
+) {
+    info!("setup lock step state");
+    let mut other_clients: HashMap<ClientId, OtherClientState> = HashMap::new();
+
+    for client in q {
+        if client.id == **self_id {
+            continue;
+        }
+        info!("create input buffer for client {}", client.id);
+        other_clients.insert(client.id, OtherClientState::default());
+    }
+
+    *lock_step_state = LockStepProtocolState {
+        other_clients,
+        ..Default::default()
+    };
 }
 
 #[derive(SystemSet, Hash, PartialEq, Eq, Clone, Debug)]
 pub struct NetworkSystemSet;
 
 pub type Step = u32;
-pub fn serialise_step(val: Step) -> Vec<u8> {
-    val.to_be_bytes().to_vec()
-}
-pub fn deserialize_step(bytes: Vec<u8>) -> Step {
-    let arr: [u8; 4] = bytes
-        .as_slice()
-        .try_into()
-        .expect("slice with incorrect length");
-    u32::from_be_bytes(arr)
-}
 
 #[derive(Event)]
 pub struct NextStepEvent {
     pub step: Step,
     pub inputs: HashMap<ClientId, Input>,
-    pub self_input: Input,
-    pub other_input: Input,
 }
 
 #[derive(Debug, Resource)]
 struct LockStepProtocolState {
     input_step: Step,
     playout_input_buffer: HashMap<Step, Input>,
-    other_inputs: HashMap<Step, Input>,
     current_step: Step,
+    validated_step: Step,
+    other_clients: HashMap<ClientId, OtherClientState>,
+}
+
+#[derive(Debug, Default)]
+struct OtherClientState {
+    inputs: HashMap<Step, Input>,
     self_ack: Step,
     other_ack: Step,
 }
@@ -111,12 +126,11 @@ struct LockStepProtocolState {
 impl Default for LockStepProtocolState {
     fn default() -> Self {
         Self {
-            input_step: Default::default(),
-            playout_input_buffer: Default::default(),
-            other_inputs: Default::default(),
+            input_step: Step::default(),
+            playout_input_buffer: HashMap::default(),
             current_step: 1,
-            self_ack: Default::default(),
-            other_ack: Default::default(),
+            validated_step: Step::default(),
+            other_clients: HashMap::default(),
         }
     }
 }
@@ -168,43 +182,68 @@ fn handle_received_packets(
 
         packets_deserialized.sort_by(|a, b| a.step.cmp(&b.step));
         let packet = packets_deserialized.get(0).unwrap();
+        info!("received packet {packet:?}");
+        let other_client_state = state.other_clients.get_mut(&packet.client_id).unwrap();
 
-        if packet.step > state.self_ack {
-            state.self_ack = packet.step;
+        if packet.step > other_client_state.self_ack {
+            other_client_state.self_ack = packet.step;
         }
 
-        if packet.ack > state.other_ack {
-            state.other_ack = packet.ack
+        if packet.ack > other_client_state.other_ack {
+            other_client_state.other_ack = packet.ack
         }
 
         for (index, input) in packet.inputs.iter().enumerate() {
-            state
-                .other_inputs
+            other_client_state
+                .inputs
                 .insert(packet.step - (index as u32), input.clone());
         }
     }
+
+    state.validated_step = state
+        .other_clients
+        .iter()
+        .map(|(_, other_client)| other_client.other_ack)
+        .min()
+        .unwrap();
+
+    //info!("validated step {}", state.validated_step);
 }
 
-fn handle_next_step(mut state: ResMut<LockStepProtocolState>, mut commands: Commands) {
-    while state.current_step < state.other_ack
+fn handle_next_step(
+    mut state: ResMut<LockStepProtocolState>,
+    mut commands: Commands,
+    self_id: Res<SelfId>,
+) {
+    while state.current_step < state.validated_step
         && state.playout_input_buffer.contains_key(&state.current_step)
-        && state.other_inputs.contains_key(&state.current_step)
+        && state.other_clients.iter().all(|(_, other_client_state)| {
+            other_client_state.inputs.contains_key(&state.current_step)
+        })
     {
         let current_state = state.current_step;
+
+        let mut step_inputs: HashMap<ClientId, Input> = HashMap::new();
         let self_input = state.playout_input_buffer.remove(&current_state).unwrap();
-        let other_input = state.other_inputs.remove(&current_state).unwrap();
+        step_inputs.insert(**self_id, self_input);
+
+        for (client_id, other_client) in state.other_clients.iter_mut() {
+            let input = other_client.inputs.remove(&current_state).unwrap();
+            step_inputs.insert(*client_id, input);
+        }
+
         commands.trigger(NextStepEvent {
             step: current_state,
-            inputs: HashMap::new(),
-            self_input,
-            other_input,
+            inputs: step_inputs,
         });
 
         state.current_step += 1;
+        info!("increment current step {}", state.current_step);
     }
 }
 
 fn send_packets(
+    self_id: Res<SelfId>,
     mut datagram_to_send: ResMut<DatagramToSend>,
     state: ResMut<LockStepProtocolState>,
 ) {
@@ -218,12 +257,14 @@ fn send_packets(
             .map(|(_, input)| (*input).clone())
             .collect();
 
-        let packet_to_send = Packet {
-            ack: state.self_ack,
-            step: *most_recent_input_step,
-            inputs: inputs_vec,
-        };
-
-        **datagram_to_send = packet_to_send.serialise();
+        for (_, client_state) in &state.other_clients {
+            let packet = Packet {
+                client_id: **self_id,
+                ack: client_state.self_ack,
+                step: *most_recent_input_step,
+                inputs: inputs_vec.clone(),
+            };
+            **datagram_to_send = packet.serialise();
+        }
     }
 }

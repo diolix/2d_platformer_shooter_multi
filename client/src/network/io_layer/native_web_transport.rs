@@ -23,12 +23,12 @@ impl Plugin for NativeWebtransportPlugin {
             .add_systems(
                 FixedPreUpdate,
                 (sync_received_datagrams, sync_received_streams)
-                    .run_if(not(in_state(ConnectionState::NotConnected))),
+                    .run_if(in_state(ConnectionState::Connected)),
             )
             .add_systems(
                 FixedPostUpdate,
                 (sync_datagrams_to_send, sync_streams_to_send)
-                    .run_if(not(in_state(ConnectionState::NotConnected))),
+                    .run_if(in_state(ConnectionState::Connected)),
             );
     }
 }
@@ -73,6 +73,7 @@ fn on_start_connection(
     let (to_send_streams_sender, to_send_streams_receiver) = async_channel::unbounded::<Vec<u8>>();
     let cert_digest = t.cert_digest.clone();
     let url = format!("https://{}:4433", t.ip_adress);
+
     runtime.spawn(async move {
         connect_client(
             received_packets_sender,
