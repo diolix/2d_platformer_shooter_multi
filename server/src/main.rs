@@ -4,15 +4,12 @@ use shared::ClientToServerMessage;
 use shared::CustomSerialisation;
 use shared::DatagramPacketClientReceived;
 use shared::DatagramsPacketClientSend;
-use shared::LobbyId;
+use shared::Participant;
 use shared::ServerToClientMessage;
-use shared::lobby::Lobby;
-use shared::lobby::Participant;
 use std::collections::HashMap;
 use std::time::Duration;
 use std::vec;
 use tokio::sync::mpsc;
-use tokio::time::sleep;
 use tracing::error;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -26,8 +23,12 @@ use wtransport::ServerConfig;
 use wtransport::endpoint::endpoint_side::Server;
 
 use crate::client::Client;
+use crate::client::Clients;
+use crate::lobby::Lobbies;
+use crate::lobby::Lobby;
 
 mod client;
+mod lobby;
 
 struct ReceivedStreamAsyncMsg {
     client_id: ClientId,
@@ -68,169 +69,60 @@ async fn main() -> Result<()> {
     let (tx_create_client, mut rx_create_client) = mpsc::channel::<CreateClientAsyncMsg>(32);
     tokio::spawn(handle_new_connection(tx_create_client, server));
 
-    let mut clients: HashMap<ClientId, Client> = HashMap::new();
-    let mut next_client_id: ClientId = 1;
-
-    let mut lobbies: HashMap<LobbyId, Lobby> = HashMap::new();
-    let mut next_lobby_id: LobbyId = 1;
+    let mut clients: Clients = Clients::default();
+    let mut lobbies: Lobbies = Lobbies::default();
 
     loop {
         if let Ok(msg) = rx_create_client.try_recv() {
-            let (tx_send_stream, rx_send_stream) = mpsc::channel::<SendStreamAsyncMsg>(32);
-
-            tokio::spawn(recv_stream_client(
-                next_client_id,
-                msg.recv_stream,
-                tx_received_stream.clone(),
-            ));
-            tokio::spawn(send_stream_client(msg.send_stream, rx_send_stream));
-
-            let client = Client {
-                id: next_client_id,
-                connection: msg.connection,
-                tx_send_stream: tx_send_stream.clone(),
-                has_datagram_connection: false,
-            };
-
-            info!("client created");
-            clients.insert(next_client_id, client);
-
-            tx_send_stream.try_send(SendStreamAsyncMsg(
-                ServerToClientMessage::Connected {
-                    client_id: next_client_id,
-                }
-                .serialise(),
-            ))?;
-
-            next_client_id += 1;
+            create_client(msg, &mut clients, tx_received_stream.clone())?;
         }
 
         if let Ok(msg) = rx_received_stream.try_recv() {
             match ClientToServerMessage::deserialize(msg.value).0 {
-                ClientToServerMessage::Ready { lobby_id } => {
-                    info!("lobby id {lobby_id}");
-                    let lobby = lobbies.get_mut(&lobby_id).unwrap();
-
-                    lobby
-                        .participants
-                        .iter_mut()
-                        .find(|participant| participant.client_id == msg.client_id)
-                        .unwrap()
-                        .ready = true;
-
-                    info!("set client ready");
-
-                    let all_client_ready = lobby.participants.iter().all(|p| p.ready);
-
-                    for participant in &lobby.participants {
-                        let participants = lobby.participants.clone();
-                        let other_clients: HashMap<ClientId, Connection> = participants
-                            .iter()
-                            .filter(|p| p.client_id != participant.client_id)
-                            .map(|p| {
-                                (
-                                    p.client_id.clone(),
-                                    clients.get(&p.client_id).unwrap().connection.clone(),
-                                )
-                            })
-                            .collect();
-                        let client = clients.get_mut(&participant.client_id).unwrap();
-                        if all_client_ready {
-                            client.tx_send_stream.try_send(SendStreamAsyncMsg(
-                                ServerToClientMessage::MatchStart.serialise(),
-                            ))?;
-                            if client.has_datagram_connection {
-                                continue;
-                            }
-                            client.has_datagram_connection = true;
-                            tokio::spawn(broad_cast_datagram(
-                                participant.client_id,
-                                client.connection.clone(),
-                                other_clients,
-                            ));
-                        } else {
-                            client.tx_send_stream.try_send(SendStreamAsyncMsg(
-                                ServerToClientMessage::UpdateLobby { participants }.serialise(),
-                            ))?;
-                        }
-                    }
+                ClientToServerMessage::Ready => {
+                    on_client_ready(&msg.client_id, &mut clients, &mut lobbies)?;
                 }
                 ClientToServerMessage::CreateLobby => {
-                    let lobby = Lobby {
-                        id: next_lobby_id,
-                        first_match: false,
-                        owner: msg.client_id,
-                        participants: vec![Participant {
-                            client_id: msg.client_id,
-                            ready: false,
-                        }],
-                    };
-                    info!("create lobby {next_lobby_id}");
-                    let participants = lobby.participants.clone();
-                    lobbies.insert(next_lobby_id, lobby);
-
-                    let client = clients.get(&msg.client_id).unwrap();
-                    client.tx_send_stream.try_send(SendStreamAsyncMsg(
-                        ServerToClientMessage::LobbyJoined {
-                            lobby_id: next_lobby_id,
-                            owner: msg.client_id,
-                        }
-                        .serialise(),
-                    ))?;
-
-                    client.tx_send_stream.try_send(SendStreamAsyncMsg(
-                        ServerToClientMessage::UpdateLobby { participants }.serialise(),
-                    ))?;
-
-                    next_lobby_id += 1;
+                    on_create_lobby(&msg.client_id, &mut clients, &mut lobbies)?;
                 }
                 ClientToServerMessage::JoinLobby { lobby_id } => {
-                    info!("{lobbies:?}");
-                    let lobby = lobbies.get_mut(&lobby_id).unwrap();
-
-                    lobby.participants.push(Participant {
-                        client_id: msg.client_id,
-                        ready: false,
-                    });
-
-                    clients
-                        .get(&msg.client_id)
-                        .unwrap()
-                        .tx_send_stream
-                        .try_send(SendStreamAsyncMsg(
-                            ServerToClientMessage::LobbyJoined {
-                                lobby_id: lobby.id,
-                                owner: msg.client_id,
-                            }
-                            .serialise(),
-                        ))?;
-
-                    for participant in &lobby.participants {
-                        let participants = lobby.participants.clone();
-                        clients
-                            .get(&participant.client_id)
-                            .unwrap()
-                            .tx_send_stream
-                            .try_send(SendStreamAsyncMsg(
-                                ServerToClientMessage::UpdateLobby { participants }.serialise(),
-                            ))?;
-                    }
-                    info!("join lobby");
+                    on_joined_lobby(&msg.client_id, &lobby_id, &mut clients, &mut lobbies)?;
                 }
-
-                ClientToServerMessage::MatchFinished { lobby_id } => {
-                    let lobby = lobbies.get_mut(&lobby_id).unwrap();
-                    for participant in lobby.participants.iter_mut() {
-                        participant.ready = false;
-                        let client = clients.get(&participant.client_id).unwrap();
-                        client.tx_send_stream.try_send(SendStreamAsyncMsg(
-                            ServerToClientMessage::MatchFinished.serialise(),
-                        ))?;
-                    }
+                ClientToServerMessage::MatchFinished => {
+                    on_match_finished(&msg.client_id, &mut clients, &mut lobbies)?;
                 }
             }
         }
     }
+}
+
+fn create_client(
+    msg: CreateClientAsyncMsg,
+    clients: &mut Clients,
+    tx_received_stream: mpsc::Sender<ReceivedStreamAsyncMsg>,
+) -> Result<()> {
+    let (tx_send_stream, rx_send_stream) = mpsc::channel::<SendStreamAsyncMsg>(32);
+
+    let client_id = clients.insert(Client {
+        connection: msg.connection,
+        tx_send_stream: tx_send_stream.clone(),
+        in_lobby: None,
+        has_datagram_connection: false,
+    });
+
+    tokio::spawn(recv_stream_client(
+        client_id,
+        msg.recv_stream,
+        tx_received_stream,
+    ));
+
+    tokio::spawn(send_stream_client(msg.send_stream, rx_send_stream));
+
+    tx_send_stream.try_send(SendStreamAsyncMsg(
+        ServerToClientMessage::Connected { client_id }.serialise(),
+    ))?;
+
+    Ok(())
 }
 
 async fn handle_new_connection(
@@ -255,6 +147,154 @@ async fn handle_new_connection(
         })
         .await?;
     }
+}
+
+fn on_client_ready(
+    client_id: &ClientId,
+    clients: &mut Clients,
+    lobbies: &mut Lobbies,
+) -> Result<()> {
+    let lobby_id = clients
+        .get(&client_id)
+        .in_lobby
+        .expect(&format!("client {client_id} is not in a lobby"));
+
+    let lobby = lobbies.get_mut(&lobby_id);
+
+    lobby
+        .participants
+        .iter_mut()
+        .find(|participant| participant.client_id == *client_id)
+        .unwrap()
+        .ready = true;
+
+    info!("set client ready");
+
+    lobby.update_clients_participants(clients)?;
+
+    let all_client_ready = lobby.participants.iter().all(|p| p.ready);
+
+    for participant in &lobby.participants {
+        let participants = lobby.participants.clone();
+        let other_clients: HashMap<ClientId, Connection> = participants
+            .iter()
+            .filter(|p| p.client_id != participant.client_id)
+            .map(|p| {
+                (
+                    p.client_id.clone(),
+                    clients.get(&p.client_id).connection.clone(),
+                )
+            })
+            .collect();
+        let client = clients.get_mut(&participant.client_id);
+        if all_client_ready {
+            client.tx_send_stream.try_send(SendStreamAsyncMsg(
+                ServerToClientMessage::MatchStart.serialise(),
+            ))?;
+            if client.has_datagram_connection {
+                continue;
+            }
+            client.has_datagram_connection = true;
+            tokio::spawn(broad_cast_datagram(
+                participant.client_id,
+                client.connection.clone(),
+                other_clients,
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn on_create_lobby(
+    client_id: &ClientId,
+    clients: &mut Clients,
+    lobbies: &mut Lobbies,
+) -> Result<()> {
+    let lobby = Lobby::new(client_id);
+    let participants = lobby.participants.clone();
+    let lobby_id_created = lobbies.insert(Lobby::new(client_id));
+
+    let client = clients.get_mut(&client_id);
+    client.in_lobby = Some(lobby_id_created);
+    client.tx_send_stream.try_send(SendStreamAsyncMsg(
+        ServerToClientMessage::LobbyJoined {
+            lobby_id: lobby_id_created,
+            owner: *client_id,
+        }
+        .serialise(),
+    ))?;
+
+    client.tx_send_stream.try_send(SendStreamAsyncMsg(
+        ServerToClientMessage::UpdateLobby { participants }.serialise(),
+    ))?;
+
+    Ok(())
+}
+
+fn on_joined_lobby(
+    client_id: &ClientId,
+    lobby_id: &ClientId,
+    clients: &mut Clients,
+    lobbies: &mut Lobbies,
+) -> Result<()> {
+    let client = clients.get_mut(client_id);
+    let lobby = lobbies.get_mut(lobby_id);
+
+    client.in_lobby = Some(*lobby_id);
+    lobby.participants.push(Participant {
+        client_id: *client_id,
+        ready: false,
+    });
+
+    client.tx_send_stream.try_send(SendStreamAsyncMsg(
+        ServerToClientMessage::LobbyJoined {
+            lobby_id: *lobby_id,
+            owner: lobby.owner,
+        }
+        .serialise(),
+    ))?;
+
+    clients
+        .get(&client_id)
+        .tx_send_stream
+        .try_send(SendStreamAsyncMsg(
+            ServerToClientMessage::LobbyJoined {
+                lobby_id: *lobby_id,
+                owner: lobby.owner,
+            }
+            .serialise(),
+        ))?;
+
+    lobby.update_clients_participants(clients)?;
+
+    info!("join lobby");
+    Ok(())
+}
+
+fn on_match_finished(
+    client_id: &ClientId,
+    clients: &mut Clients,
+    lobbies: &mut Lobbies,
+) -> Result<()> {
+    let client = clients.get(&client_id);
+    if let Some(lobby_id) = client.in_lobby {
+        let lobby = lobbies.get_mut(&lobby_id);
+
+        for participant in lobby.participants.iter_mut() {
+            participant.ready = false;
+        }
+
+        for participant in lobby.participants.iter() {
+            let client = clients.get(&participant.client_id);
+            client.tx_send_stream.try_send(SendStreamAsyncMsg(
+                ServerToClientMessage::MatchFinished.serialise(),
+            ))?;
+        }
+
+        lobby.update_clients_participants(clients)?;
+    }
+    Ok(())
 }
 
 async fn recv_stream_client(

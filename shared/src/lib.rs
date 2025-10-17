@@ -1,11 +1,13 @@
 use bincode::{Decode, Encode, config, decode_from_slice};
 
-use crate::lobby::Participant;
-
 pub type ClientId = u8;
 pub type LobbyId = u8;
 
-pub mod lobby;
+#[derive(Debug, PartialEq, Encode, Decode, Clone)]
+pub struct Participant {
+    pub client_id: ClientId,
+    pub ready: bool,
+}
 
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
 pub enum ServerToClientMessage {
@@ -29,10 +31,10 @@ impl CustomSerialisation<Self> for ServerToClientMessage {
 
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
 pub enum ClientToServerMessage {
-    Ready { lobby_id: LobbyId },
+    Ready,
     CreateLobby,
     JoinLobby { lobby_id: LobbyId },
-    MatchFinished { lobby_id: LobbyId },
+    MatchFinished,
 }
 
 impl CustomSerialisation<Self> for ClientToServerMessage {

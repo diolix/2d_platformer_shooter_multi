@@ -38,9 +38,7 @@ fn ui(
                 }
 
                 if ui.button("Ready").clicked() {
-                    commands.trigger(SendMessage(ClientToServerMessage::Ready {
-                        lobby_id: current_lobby.id,
-                    }));
+                    commands.trigger(SendMessage(ClientToServerMessage::Ready));
                 }
             });
         }

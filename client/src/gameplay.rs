@@ -338,8 +338,6 @@ fn handle_dead_players(
         }
     }
     if q.iter().filter(|(_, player, _)| player.hp > 0.).count() <= 1 {
-        commands.trigger(SendMessage(shared::ClientToServerMessage::MatchFinished {
-            lobby_id: lobby.id,
-        }));
+        commands.trigger(SendMessage(shared::ClientToServerMessage::MatchFinished));
     }
 }
