@@ -5,13 +5,15 @@ use nalgebra::Vector2;
 use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage, Step};
 
 use crate::{
+    audio::GameAudioPlugin,
     gameplay::{Player, despawn_level, gameplay_systems, setup_level},
     network::{NetworkPlugin, NextStepEvent, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin, physics_systems},
-    rendering::CustomRenderPlugin,
+    rendering::GameRenderPlugin,
     ui::GameUiPlugin,
 };
 
+mod audio;
 pub mod gameplay;
 mod network;
 mod physics;
@@ -24,8 +26,9 @@ fn main() {
             DefaultPlugins,
             NetworkPlugin,
             PhysicsPlugin,
-            CustomRenderPlugin,
+            GameRenderPlugin,
             GameUiPlugin,
+            GameAudioPlugin,
         ))
         .init_resource::<GameSystems>()
         .init_resource::<CurrentStepInputs>()

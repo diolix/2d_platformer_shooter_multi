@@ -14,8 +14,8 @@ use crate::{
     physics::PhysicPosition,
 };
 
-pub struct CustomRenderPlugin;
-impl Plugin for CustomRenderPlugin {
+pub struct GameRenderPlugin;
+impl Plugin for GameRenderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RenderAssets>()
             .add_systems(Startup, setup_cam)

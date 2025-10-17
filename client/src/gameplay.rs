@@ -5,6 +5,7 @@ use shared::ClientId;
 
 use crate::{
     CurrentLobby, CurrentStepInputs, PlayerClient, SendMessage,
+    audio::{PlaySound, Sounds},
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
 };
 
@@ -164,6 +165,7 @@ fn handle_player_jump(
     q: Query<(&mut Player, &RigidBodyComp)>,
     mut physics: ResMut<PhysicsStates>,
     step_inputs: Res<CurrentStepInputs>,
+    mut commands: Commands,
 ) {
     for (mut player, rb_c) in q {
         if player.jump_step_timer > 0 {
@@ -178,6 +180,7 @@ fn handle_player_jump(
 
         physics.apply_impulse(rb_c.rb_handle, Vector2::new(0., PLAYER_JUMP_FORCE));
         player.jump_step_timer = JUMP_TIMER;
+        commands.trigger(PlaySound(Sounds::Jump));
     }
 }
 
