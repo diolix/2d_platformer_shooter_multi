@@ -247,6 +247,7 @@ fn handle_shoot(
         let direction = Vector2::new(player.gun_rotor.cos(), player.gun_rotor.sin());
         let projectile_pos = rotor_pos + direction * PROJECTILE_SPAWN_DISTANCE;
         let lin_vel = direction * PROJECTILE_SPEED;
+
         commands.spawn((
             Transform::from_translation(vec3(projectile_pos.x, projectile_pos.y, 2.)),
             PhysicPosition(projectile_pos),
@@ -263,6 +264,8 @@ fn handle_shoot(
                 ColliderBuilder::ball(PROJECTILE_RADIUS).build(),
             ),
         ));
+
+        commands.trigger(PlaySound(Sounds::GunShot));
     }
 }
 
@@ -313,6 +316,7 @@ fn projectile_contact(
                     || contact_pair.collider2 == rbc_player.coll_handle
                 {
                     player.hp -= projectile.damage;
+                    commands.trigger(PlaySound(Sounds::PlayerHit));
                     break;
                 }
             }
@@ -330,6 +334,7 @@ fn handle_dead_players(
         if player.hp <= 0. {
             commands.entity(entity).despawn();
             physic.remove_rb(rbc.rb_handle);
+            commands.trigger(PlaySound(Sounds::PlayerDeath));
         }
     }
     if q.iter().filter(|(_, player, _)| player.hp > 0.).count() <= 1 {
