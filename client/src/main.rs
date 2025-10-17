@@ -30,6 +30,7 @@ fn main() {
             GameUiPlugin,
             GameAudioPlugin,
         ))
+        .insert_resource(Time::<Fixed>::from_seconds(0.01))
         .init_resource::<GameSystems>()
         .init_resource::<CurrentStepInputs>()
         .init_state::<GlobalState>()
