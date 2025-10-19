@@ -5,6 +5,7 @@ use bevy::{
     },
     prelude::*,
 };
+use bevy_svg::prelude::{Origin, Svg, Svg2d};
 
 use crate::{
     gameplay::{
@@ -17,7 +18,8 @@ use crate::{
 pub struct GameRenderPlugin;
 impl Plugin for GameRenderPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<RenderAssets>()
+        app.add_plugins(bevy_svg::prelude::SvgPlugin)
+            .init_resource::<RenderAssets>()
             .add_systems(Startup, setup_cam)
             .add_systems(
                 Update,
@@ -87,13 +89,14 @@ impl FromWorld for RenderAssets {
 #[derive(Debug, Component)]
 struct GunRotor;
 
-fn setup_cam(mut commands: Commands) {
+fn setup_cam(mut commands: Commands, res: Res<RenderAssets>) {
     let mut projection = OrthographicProjection::default_2d();
-    projection.scale = 0.07;
+    projection.scale = 0.1;
     commands.spawn((
         Camera2d,
         Projection::Orthographic(projection),
-        Transform::from_xyz(0., 0., -1.),
+        Msaa::Sample4,
+        Transform::from_xyz(0., 0., 0.),
     ));
 }
 

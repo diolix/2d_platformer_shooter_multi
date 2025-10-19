@@ -21,7 +21,7 @@ pub const PLAYER_RADIUS: f32 = 1.;
 pub const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_FORCE: f32 = 100.;
 const JUMP_TIMER: u8 = 10;
-pub const PLAYER_MAX_HP: f32 = 20.;
+pub const PLAYER_MAX_HP: f32 = 120.;
 
 #[derive(Debug, Component, Clone)]
 pub struct Player {
@@ -97,6 +97,7 @@ pub fn gameplay_systems(world: &mut World) -> Vec<SystemId> {
         world.register_system(handle_player_jump),
         world.register_system(handle_player_movement),
         world.register_system(handle_dead_players),
+        world.register_system(print_fps),
     ]
 }
 
@@ -328,7 +329,6 @@ fn handle_dead_players(
     mut commands: Commands,
     mut physic: ResMut<PhysicsStates>,
     q: Query<(Entity, &Player, &RigidBodyComp)>,
-    lobby: Res<CurrentLobby>,
 ) {
     for (entity, player, rbc) in q {
         if player.hp <= 0. {
@@ -339,5 +339,39 @@ fn handle_dead_players(
     }
     if q.iter().filter(|(_, player, _)| player.hp > 0.).count() <= 1 {
         commands.trigger(SendMessage(shared::ClientToServerMessage::MatchFinished));
+    }
+}
+
+#[derive(Debug, Resource)]
+pub struct FpsRes {
+    last_time: f32,
+    all_fps: Vec<f32>,
+    print_each_nb_tick: u64,
+    frame_count: u64,
+}
+
+impl Default for FpsRes {
+    fn default() -> Self {
+        Self {
+            last_time: Default::default(),
+            all_fps: Default::default(),
+            print_each_nb_tick: 100,
+            frame_count: Default::default(),
+        }
+    }
+}
+
+fn print_fps(time: Res<Time>, mut state: ResMut<FpsRes>) {
+    let now = time.elapsed_secs();
+    let delta = now - state.last_time;
+    state.last_time = now;
+    state.frame_count += 1;
+    if delta > 0.00001 {
+        state.all_fps.push(1. / delta);
+    }
+    if state.frame_count % state.print_each_nb_tick == 0 {
+        let mean = state.all_fps.iter().copied().sum::<f32>() / state.all_fps.len() as f32;
+        state.all_fps.clear();
+        info!("sum fps for {} frames: {}", state.print_each_nb_tick, mean);
     }
 }

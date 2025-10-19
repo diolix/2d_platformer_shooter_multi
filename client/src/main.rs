@@ -6,7 +6,7 @@ use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMess
 
 use crate::{
     audio::GameAudioPlugin,
-    gameplay::{Player, despawn_level, gameplay_systems, setup_level},
+    gameplay::{FpsRes, Player, despawn_level, gameplay_systems, setup_level},
     network::{NetworkPlugin, NextStepEvent, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin, physics_systems},
     rendering::GameRenderPlugin,
@@ -19,6 +19,7 @@ mod network;
 mod physics;
 mod rendering;
 mod ui;
+mod weapons;
 
 fn main() {
     App::new()
@@ -30,7 +31,8 @@ fn main() {
             GameUiPlugin,
             GameAudioPlugin,
         ))
-        .insert_resource(Time::<Fixed>::from_seconds(0.01))
+        .insert_resource(Time::<Fixed>::from_seconds(1. / 100.))
+        .init_resource::<FpsRes>()
         .init_resource::<GameSystems>()
         .init_resource::<CurrentStepInputs>()
         .init_state::<GlobalState>()
@@ -119,7 +121,6 @@ struct GameSystems(Vec<SystemId>);
 impl FromWorld for GameSystems {
     fn from_world(world: &mut World) -> Self {
         let mut systems = gameplay_systems(world);
-        systems.push(world.register_system(print_fps));
         systems.append(&mut physics_systems(world));
         Self(systems)
     }
@@ -165,7 +166,6 @@ fn local_gameplay_testing(
     inputs.insert(1, input_p_1);
     inputs.insert(2, input_p_2);
 
-    info!("trigger next step event");
     commands.trigger(NextStepEvent { step: 0, inputs });
 }
 
@@ -215,22 +215,4 @@ fn on_next_frame(
     for id in (**game_systems).clone().iter() {
         commands.run_system(*id);
     }
-}
-
-fn print_fps(
-    mut nb_lock_step: Local<u32>,
-    mut delta_timer: Local<f32>,
-    mut prev_time: Local<f32>,
-    time: Res<Time>,
-) {
-    let delta_s = time.elapsed_secs() - *prev_time;
-    *delta_timer -= delta_s;
-    if delta_s > 0.016 {
-        *nb_lock_step += 1;
-    }
-    if *delta_timer < 0. {
-        *delta_timer = 1.;
-        *nb_lock_step = 0;
-    }
-    *prev_time = time.elapsed_secs();
 }

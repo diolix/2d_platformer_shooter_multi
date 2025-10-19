@@ -15,12 +15,7 @@ impl Plugin for InLobbyUiPlugin {
     }
 }
 
-fn ui(
-    mut contexts: EguiContexts,
-    q_player: Query<&PlayerClient>,
-    mut commands: Commands,
-    current_lobby: Res<CurrentLobby>,
-) {
+fn ui(mut contexts: EguiContexts, q_player: Query<&PlayerClient>, mut commands: Commands) {
     match contexts.ctx_mut() {
         Ok(contexts) => {
             egui::Window::new("Lobby").show(contexts, |ui| {
