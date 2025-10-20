@@ -1,12 +1,16 @@
 use std::collections::HashMap;
 
-use bevy::{prelude::*, window::PrimaryWindow};
+use bevy::{
+    ecs::schedule::{ExecutorKind, ScheduleLabel},
+    prelude::*,
+    window::PrimaryWindow,
+};
 use nalgebra::Vector2;
 use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage};
 
 use crate::{
     audio::GameAudioPlugin,
-    game_logic::{FpsRes, GameLogicPlugin, GameLogicSet, Player},
+    game::{GamePlugin, Player},
     network::{CurrentStepInputs, NetworkPlugin, StepInputs, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin},
     rendering::GameRenderPlugin,
@@ -14,15 +18,18 @@ use crate::{
 };
 
 mod audio;
-pub mod game_logic;
+pub mod game;
 mod network;
 mod physics;
 mod rendering;
 mod ui;
-mod weapon;
 
 fn main() {
+    let mut valid_input_schedule = Schedule::new(ValidInputSchedule);
+    valid_input_schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+
     App::new()
+        .add_schedule(valid_input_schedule)
         .add_plugins((
             DefaultPlugins,
             NetworkPlugin,
@@ -30,11 +37,16 @@ fn main() {
             GameRenderPlugin,
             GameUiPlugin,
             GameAudioPlugin,
-            GameLogicPlugin,
+            GamePlugin,
         ))
         .insert_resource(Time::<Fixed>::from_seconds(1. / 100.))
         .init_resource::<FpsRes>()
         .init_state::<GlobalState>()
+        .add_systems(
+            FixedUpdate,
+            valid_input_schedule_runner
+                .run_if(in_state(GlobalState::InMatch).or(in_state(GlobalState::InLocalTesting))),
+        )
         .add_systems(
             FixedPreUpdate,
             local_gameplay_testing.run_if(in_state(GlobalState::InLocalTesting)),
@@ -43,6 +55,9 @@ fn main() {
         .add_observer(on_test_gameplay)
         .run();
 }
+
+#[derive(ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
+pub struct ValidInputSchedule;
 
 #[derive(Debug, States, Hash, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GlobalState {
@@ -58,6 +73,12 @@ pub enum GlobalState {
 struct CurrentLobby {
     id: LobbyId,
     owner: ClientId,
+}
+
+fn valid_input_schedule_runner(world: &mut World) {
+    if world.resource::<CurrentStepInputs>().is_valid {
+        world.run_schedule(ValidInputSchedule);
+    }
 }
 
 pub fn current_step_inputs_valid(current_step_inputs: Res<CurrentStepInputs>) -> bool {
@@ -179,3 +200,37 @@ pub struct ReceivedServerMessage(pub ServerToClientMessage);
 
 #[derive(Debug, Event, Deref, DerefMut)]
 pub struct SendMessage(pub ClientToServerMessage);
+
+fn print_fps(time: Res<Time>, mut state: ResMut<FpsRes>) {
+    let now = time.elapsed_secs();
+    let delta = now - state.last_time;
+    state.last_time = now;
+    state.frame_count += 1;
+    if delta > 0.00001 {
+        state.all_fps.push(1. / delta);
+    }
+    if state.frame_count % state.print_each_nb_tick == 0 {
+        let mean = state.all_fps.iter().copied().sum::<f32>() / state.all_fps.len() as f32;
+        state.all_fps.clear();
+        info!("sum fps for {} frames: {}", state.print_each_nb_tick, mean);
+    }
+}
+
+#[derive(Debug, Resource)]
+pub struct FpsRes {
+    last_time: f32,
+    all_fps: Vec<f32>,
+    print_each_nb_tick: u64,
+    frame_count: u64,
+}
+
+impl Default for FpsRes {
+    fn default() -> Self {
+        Self {
+            last_time: Default::default(),
+            all_fps: Default::default(),
+            print_each_nb_tick: 100,
+            frame_count: Default::default(),
+        }
+    }
+}

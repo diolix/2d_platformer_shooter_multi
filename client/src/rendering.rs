@@ -5,10 +5,9 @@ use bevy::{
     },
     prelude::*,
 };
-use bevy_svg::prelude::{Origin, Svg, Svg2d};
 
 use crate::{
-    game_logic::{
+    game::{
         GUN_HEIGHT, GUN_LOCAL_X, GUN_LOCAL_Y, GUN_WIDTH, PLAYER_HEIGHT, PLAYER_RADIUS,
         PROJECTILE_RADIUS, Player, Projectile, WALL_HEIGHT, WALL_WIDTH, Wall,
     },
@@ -89,7 +88,7 @@ impl FromWorld for RenderAssets {
 #[derive(Debug, Component)]
 struct GunRotor;
 
-fn setup_cam(mut commands: Commands, res: Res<RenderAssets>) {
+fn setup_cam(mut commands: Commands) {
     let mut projection = OrthographicProjection::default_2d();
     projection.scale = 0.1;
     commands.spawn((

@@ -4,21 +4,23 @@ use rapier2d::prelude::{ColliderBuilder, ContactPair, RigidBodyBuilder};
 use shared::ClientId;
 
 use crate::{
-    CurrentStepInputs, GlobalState, PlayerClient, SendMessage,
+    CurrentStepInputs, GlobalState, PlayerClient, SendMessage, ValidInputSchedule,
     audio::{PlaySound, Sounds},
-    current_step_inputs_valid,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
 };
 
-pub struct GameLogicPlugin;
+mod projectile;
+mod weapon;
 
-impl Plugin for GameLogicPlugin {
+pub struct GamePlugin;
+
+impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(GlobalState::InMatch), setup_level)
             .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
             .add_systems(OnExit(GlobalState::InMatch), despawn_level)
             .add_systems(
-                FixedUpdate,
+                ValidInputSchedule,
                 (
                     apply_gun_rotation,
                     handle_shoot,
@@ -27,15 +29,8 @@ impl Plugin for GameLogicPlugin {
                     handle_player_jump,
                     handle_player_movement,
                     handle_dead_players,
-                    print_fps,
                 )
-                    .in_set(GameLogicSet)
-                    .chain()
-                    .run_if(
-                        in_state(GlobalState::InMatch)
-                            .or(in_state(GlobalState::InLocalTesting))
-                            .and(current_step_inputs_valid),
-                    ),
+                    .in_set(GameLogicSet),
             );
     }
 }
@@ -55,7 +50,7 @@ pub const PLAYER_RADIUS: f32 = 1.;
 pub const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_FORCE: f32 = 100.;
 const JUMP_TIMER: u8 = 10;
-pub const PLAYER_MAX_HP: f32 = 120.;
+pub const PLAYER_MAX_HP: f32 = 20.;
 
 #[derive(Debug, Component, Clone)]
 pub struct Player {
@@ -173,14 +168,18 @@ pub fn setup_level(
 }
 
 fn update_players_grounded(
-    q: Query<(&PhysicPosition, &mut Player)>,
+    q: Query<(&PhysicPosition, &RigidBodyComp, &mut Player)>,
     physics_state: Res<PhysicsStates>,
 ) {
-    for (player_pos, mut player_state) in q {
+    for (player_pos, rb_c, mut player_state) in q {
         let ball = rapier2d::prelude::Ball::new(PLAYER_RADIUS);
         player_state.is_grounded = physics_state
-            .cast_shape(&ball, **player_pos, &vector![0., -1.], vec![])
+            .cast_shape(&ball, **player_pos, &vector![0., -1.], vec![rb_c.rb_handle])
             .is_some();
+
+        if player_state.id == 1 {
+            info!("grounded {}", player_state.is_grounded);
+        }
     }
 }
 
@@ -354,46 +353,12 @@ fn handle_dead_players(
 ) {
     for (entity, player, rbc) in q {
         if player.hp <= 0. {
+            info!("despawn player entity");
             commands.entity(entity).despawn();
-            physic.remove_rb(rbc.rb_handle);
             commands.trigger(PlaySound(Sounds::PlayerDeath));
         }
     }
     if q.iter().filter(|(_, player, _)| player.hp > 0.).count() <= 1 {
         commands.trigger(SendMessage(shared::ClientToServerMessage::MatchFinished));
-    }
-}
-
-#[derive(Debug, Resource)]
-pub struct FpsRes {
-    last_time: f32,
-    all_fps: Vec<f32>,
-    print_each_nb_tick: u64,
-    frame_count: u64,
-}
-
-impl Default for FpsRes {
-    fn default() -> Self {
-        Self {
-            last_time: Default::default(),
-            all_fps: Default::default(),
-            print_each_nb_tick: 100,
-            frame_count: Default::default(),
-        }
-    }
-}
-
-fn print_fps(time: Res<Time>, mut state: ResMut<FpsRes>) {
-    let now = time.elapsed_secs();
-    let delta = now - state.last_time;
-    state.last_time = now;
-    state.frame_count += 1;
-    if delta > 0.00001 {
-        state.all_fps.push(1. / delta);
-    }
-    if state.frame_count % state.print_each_nb_tick == 0 {
-        let mean = state.all_fps.iter().copied().sum::<f32>() / state.all_fps.len() as f32;
-        state.all_fps.clear();
-        info!("sum fps for {} frames: {}", state.print_each_nb_tick, mean);
     }
 }

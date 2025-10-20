@@ -9,7 +9,7 @@ use shared::{
 
 use crate::{
     GlobalState, PlayerClient, ReceivedServerMessage, SelfId, SendMessage,
-    game_logic::Player,
+    game::Player,
     network::{
         input::create_input_for_local_player,
         io_layer::{
@@ -114,7 +114,6 @@ impl CurrentStepInputs {
         if !self.is_valid {
             panic!("try to get for {client_id} input when CurrentStepInputs is not valid");
         }
-        info!("inputs {:?}", self.step_inputs);
         self.step_inputs
             .inputs
             .get(&*client_id)
@@ -277,7 +276,6 @@ fn handle_next_step(
             step_inputs.insert(*client_id, input);
         }
 
-        info!("set current step input {step_inputs:?}");
         current_step_inputs.step_inputs = StepInputs {
             step: current_step,
             inputs: step_inputs,

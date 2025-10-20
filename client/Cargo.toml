@@ -10,6 +10,8 @@ bevy_svg = { version = "0.17.0" }
 bevy_egui = "0.37"
 bevy-inspector-egui = "0.34"
 bevy_simple_text_input = "0.12"
+strum = "0.27.2"
+strum_macros = "0.27"
 
 #physics
 nalgebra = { version = "0.34.1", features = ["convert-glam030"] }
@@ -19,7 +21,6 @@ rapier2d = { version = "0.29.0", features = ["enhanced-determinism"] }
 anyhow = "1.0.100"
 async-channel = "2.5.0"
 bincode = "2.0.1"
-
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1.47.1", features = ["full"] }
