@@ -1,13 +1,47 @@
-use bevy::{ecs::system::SystemId, prelude::*};
+use bevy::prelude::*;
 use nalgebra::{Vector2, vector};
 use rapier2d::prelude::{ColliderBuilder, ContactPair, RigidBodyBuilder};
 use shared::ClientId;
 
 use crate::{
-    CurrentLobby, CurrentStepInputs, PlayerClient, SendMessage,
+    CurrentStepInputs, GlobalState, PlayerClient, SendMessage,
     audio::{PlaySound, Sounds},
+    current_step_inputs_valid,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
 };
+
+pub struct GameLogicPlugin;
+
+impl Plugin for GameLogicPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(GlobalState::InMatch), setup_level)
+            .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
+            .add_systems(OnExit(GlobalState::InMatch), despawn_level)
+            .add_systems(
+                FixedUpdate,
+                (
+                    apply_gun_rotation,
+                    handle_shoot,
+                    projectile_contact,
+                    update_players_grounded,
+                    handle_player_jump,
+                    handle_player_movement,
+                    handle_dead_players,
+                    print_fps,
+                )
+                    .in_set(GameLogicSet)
+                    .chain()
+                    .run_if(
+                        in_state(GlobalState::InMatch)
+                            .or(in_state(GlobalState::InLocalTesting))
+                            .and(current_step_inputs_valid),
+                    ),
+            );
+    }
+}
+
+#[derive(Debug, SystemSet, Hash, Clone, PartialEq, Eq)]
+pub struct GameLogicSet;
 
 pub const GRAVITY: Vector2<f32> = Vector2::new(0., -9.81);
 
@@ -59,7 +93,7 @@ const SHOOT_TIMER: u8 = 60;
 // Projectile
 pub const PROJECTILE_RADIUS: f32 = 0.5;
 const PROJECTILE_SPAWN_DISTANCE: f32 = 2.;
-const PROJECTILE_SPEED: f32 = 100.;
+const PROJECTILE_SPEED: f32 = 50.;
 const PROJECTILE_DAMAGE: f32 = 10.;
 
 #[derive(Debug, Component)]
@@ -88,19 +122,6 @@ pub struct Wall {
     pub height: f32,
 }
 
-pub fn gameplay_systems(world: &mut World) -> Vec<SystemId> {
-    vec![
-        world.register_system(apply_gun_rotation),
-        world.register_system(handle_shoot),
-        world.register_system(projectile_contact),
-        world.register_system(update_players_grounded),
-        world.register_system(handle_player_jump),
-        world.register_system(handle_player_movement),
-        world.register_system(handle_dead_players),
-        world.register_system(print_fps),
-    ]
-}
-
 pub fn despawn_level(
     mut commands: Commands,
     mut physics_state: ResMut<PhysicsStates>,
@@ -117,6 +138,7 @@ pub fn setup_level(
     mut physics_state: ResMut<PhysicsStates>,
     q: Query<&PlayerClient>,
 ) {
+    info!("setup level");
     let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
     for player_client in q.iter() {
         info!("spawn player {}", player_client.id);

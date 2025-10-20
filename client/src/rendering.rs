@@ -8,7 +8,7 @@ use bevy::{
 use bevy_svg::prelude::{Origin, Svg, Svg2d};
 
 use crate::{
-    gameplay::{
+    game_logic::{
         GUN_HEIGHT, GUN_LOCAL_X, GUN_LOCAL_Y, GUN_WIDTH, PLAYER_HEIGHT, PLAYER_RADIUS,
         PROJECTILE_RADIUS, Player, Projectile, WALL_HEIGHT, WALL_WIDTH, Wall,
     },

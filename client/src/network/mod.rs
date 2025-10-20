@@ -9,7 +9,7 @@ use shared::{
 
 use crate::{
     GlobalState, PlayerClient, ReceivedServerMessage, SelfId, SendMessage,
-    gameplay::Player,
+    game_logic::Player,
     network::{
         input::create_input_for_local_player,
         io_layer::{
@@ -30,6 +30,7 @@ impl Plugin for NetworkPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(WebTransportPlugin)
             .init_resource::<LockStepProtocolState>()
+            .init_resource::<CurrentStepInputs>()
             .init_state::<ConnectionState>()
             .add_systems(
                 FixedPreUpdate,
@@ -75,6 +76,7 @@ fn on_send_messages(send_message: On<SendMessage>, mut streams_to_send: ResMut<S
 
 fn setup_lockstep_state(
     mut lock_step_state: ResMut<LockStepProtocolState>,
+    mut current_step_input: ResMut<CurrentStepInputs>,
     q: Query<&PlayerClient>,
     self_id: Res<SelfId>,
 ) {
@@ -93,13 +95,35 @@ fn setup_lockstep_state(
         other_clients,
         ..Default::default()
     };
+
+    info!("set current_step_input_valid to false");
+    current_step_input.is_valid = false;
 }
 
 #[derive(SystemSet, Hash, PartialEq, Eq, Clone, Debug)]
 pub struct NetworkSystemSet;
 
-#[derive(Event)]
-pub struct NextStepEvent {
+#[derive(Default, Debug, Resource)]
+pub struct CurrentStepInputs {
+    pub is_valid: bool,
+    pub step_inputs: StepInputs,
+}
+
+impl CurrentStepInputs {
+    pub fn get_input(&self, client_id: &ClientId) -> &Input {
+        if !self.is_valid {
+            panic!("try to get for {client_id} input when CurrentStepInputs is not valid");
+        }
+        info!("inputs {:?}", self.step_inputs);
+        self.step_inputs
+            .inputs
+            .get(&*client_id)
+            .expect(&format!("try to get input for unknown client {client_id}"))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct StepInputs {
     pub step: Step,
     pub inputs: HashMap<ClientId, Input>,
 }
@@ -233,32 +257,36 @@ fn handle_received_packets(
 
 fn handle_next_step(
     mut state: ResMut<LockStepProtocolState>,
-    mut commands: Commands,
+    mut current_step_inputs: ResMut<CurrentStepInputs>,
     self_id: Res<SelfId>,
 ) {
-    while state.current_step < state.validated_step
+    if state.current_step < state.validated_step
         && state.playout_input_buffer.contains_key(&state.current_step)
         && state.other_clients.iter().all(|(_, other_client_state)| {
             other_client_state.inputs.contains_key(&state.current_step)
         })
     {
-        let current_state = state.current_step;
+        let current_step = state.current_step;
 
         let mut step_inputs: HashMap<ClientId, Input> = HashMap::new();
-        let self_input = state.playout_input_buffer.remove(&current_state).unwrap();
+        let self_input = state.playout_input_buffer.remove(&current_step).unwrap();
         step_inputs.insert(**self_id, self_input);
 
         for (client_id, other_client) in state.other_clients.iter_mut() {
-            let input = other_client.inputs.remove(&current_state).unwrap();
+            let input = other_client.inputs.remove(&current_step).unwrap();
             step_inputs.insert(*client_id, input);
         }
 
-        commands.trigger(NextStepEvent {
-            step: current_state,
+        info!("set current step input {step_inputs:?}");
+        current_step_inputs.step_inputs = StepInputs {
+            step: current_step,
             inputs: step_inputs,
-        });
+        };
+        current_step_inputs.is_valid = true;
 
         state.current_step += 1;
+    } else {
+        current_step_inputs.is_valid = false;
     }
 }
 

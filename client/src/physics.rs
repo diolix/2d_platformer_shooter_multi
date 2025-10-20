@@ -1,22 +1,22 @@
-use bevy::{ecs::system::SystemId, prelude::*};
+use bevy::prelude::*;
 use nalgebra::Vector2;
 use rapier2d::{parry::query::ShapeCastOptions, prelude::*};
 
-use crate::gameplay::GRAVITY;
+use crate::{GlobalState, current_step_inputs_valid, game_logic::GRAVITY};
 
 pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PhysicsStates>();
+        app.init_resource::<PhysicsStates>().add_systems(
+            FixedPostUpdate,
+            (do_physics_step, sync_pos).chain().run_if(
+                in_state(GlobalState::InMatch)
+                    .or(in_state(GlobalState::InLocalTesting))
+                    .and(current_step_inputs_valid),
+            ),
+        );
     }
-}
-
-pub fn physics_systems(world: &mut World) -> Vec<SystemId> {
-    vec![
-        world.register_system(do_physics_step),
-        world.register_system(sync_pos),
-    ]
 }
 
 #[derive(Resource)]

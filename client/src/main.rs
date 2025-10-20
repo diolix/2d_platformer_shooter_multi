@@ -1,25 +1,25 @@
 use std::collections::HashMap;
 
-use bevy::{ecs::system::SystemId, prelude::*, window::PrimaryWindow};
+use bevy::{prelude::*, window::PrimaryWindow};
 use nalgebra::Vector2;
-use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage, Step};
+use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage};
 
 use crate::{
     audio::GameAudioPlugin,
-    gameplay::{FpsRes, Player, despawn_level, gameplay_systems, setup_level},
-    network::{NetworkPlugin, NextStepEvent, input::create_input_for_local_player},
-    physics::{PhysicPosition, PhysicsPlugin, physics_systems},
+    game_logic::{FpsRes, GameLogicPlugin, GameLogicSet, Player},
+    network::{CurrentStepInputs, NetworkPlugin, StepInputs, input::create_input_for_local_player},
+    physics::{PhysicPosition, PhysicsPlugin},
     rendering::GameRenderPlugin,
     ui::GameUiPlugin,
 };
 
 mod audio;
-pub mod gameplay;
+pub mod game_logic;
 mod network;
 mod physics;
 mod rendering;
 mod ui;
-mod weapons;
+mod weapon;
 
 fn main() {
     App::new()
@@ -30,23 +30,16 @@ fn main() {
             GameRenderPlugin,
             GameUiPlugin,
             GameAudioPlugin,
+            GameLogicPlugin,
         ))
         .insert_resource(Time::<Fixed>::from_seconds(1. / 100.))
         .init_resource::<FpsRes>()
-        .init_resource::<GameSystems>()
-        .init_resource::<CurrentStepInputs>()
         .init_state::<GlobalState>()
-        .add_systems(OnEnter(GlobalState::InMatch), setup_level)
-        .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
-        .add_systems(OnExit(GlobalState::InMatch), despawn_level)
         .add_systems(
-            FixedUpdate,
-            local_gameplay_testing.run_if(
-                in_state(GlobalState::InLocalTesting).or(in_state(GlobalState::InLocalTesting)),
-            ),
+            FixedPreUpdate,
+            local_gameplay_testing.run_if(in_state(GlobalState::InLocalTesting)),
         )
         .add_observer(on_received_server_message)
-        .add_observer(on_next_frame)
         .add_observer(on_test_gameplay)
         .run();
 }
@@ -65,6 +58,14 @@ pub enum GlobalState {
 struct CurrentLobby {
     id: LobbyId,
     owner: ClientId,
+}
+
+pub fn current_step_inputs_valid(current_step_inputs: Res<CurrentStepInputs>) -> bool {
+    info!(
+        "current_step_inputs_valid  {}",
+        current_step_inputs.is_valid
+    );
+    current_step_inputs.is_valid
 }
 
 fn on_received_server_message(
@@ -115,17 +116,6 @@ fn on_received_server_message(
     };
 }
 
-#[derive(Resource, Deref, DerefMut)]
-struct GameSystems(Vec<SystemId>);
-
-impl FromWorld for GameSystems {
-    fn from_world(world: &mut World) -> Self {
-        let mut systems = gameplay_systems(world);
-        systems.append(&mut physics_systems(world));
-        Self(systems)
-    }
-}
-
 #[derive(Event)]
 pub struct TestGamePlay;
 
@@ -141,13 +131,12 @@ fn on_test_gameplay(
 }
 
 fn local_gameplay_testing(
-    mut commands: Commands,
     q_player: Query<(&PhysicPosition, &Player)>,
-    self_id: Res<SelfId>,
     q_cam: Single<(&Camera, &GlobalTransform)>,
     q_window: Single<&Window, With<PrimaryWindow>>,
     key_input_res: Res<ButtonInput<KeyCode>>,
     mouse_input_res: Res<ButtonInput<MouseButton>>,
+    mut current_step_input: ResMut<CurrentStepInputs>,
 ) {
     let (player_pos, _) = q_player.iter().next().unwrap();
     let cursor_pos = match q_window.cursor_position() {
@@ -166,19 +155,8 @@ fn local_gameplay_testing(
     inputs.insert(1, input_p_1);
     inputs.insert(2, input_p_2);
 
-    commands.trigger(NextStepEvent { step: 0, inputs });
-}
-
-#[derive(Debug, Resource, Default)]
-pub struct CurrentStepInputs {
-    pub step: Step,
-    pub players_input: HashMap<ClientId, Input>,
-}
-
-impl CurrentStepInputs {
-    pub fn get_input(&self, id: &ClientId) -> &Input {
-        self.players_input.get(id).unwrap()
-    }
+    current_step_input.step_inputs = StepInputs { step: 0, inputs };
+    current_step_input.is_valid = true;
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Resource, Deref)]
@@ -201,18 +179,3 @@ pub struct ReceivedServerMessage(pub ServerToClientMessage);
 
 #[derive(Debug, Event, Deref, DerefMut)]
 pub struct SendMessage(pub ClientToServerMessage);
-
-fn on_next_frame(
-    next_step: On<NextStepEvent>,
-    mut commands: Commands,
-    mut current_step_input: ResMut<CurrentStepInputs>,
-    game_systems: Res<GameSystems>,
-) {
-    *current_step_input = CurrentStepInputs {
-        step: next_step.step,
-        players_input: next_step.inputs.clone(),
-    };
-    for id in (**game_systems).clone().iter() {
-        commands.run_system(*id);
-    }
-}
