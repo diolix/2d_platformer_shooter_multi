@@ -45,7 +45,7 @@ impl Default for PhysicsStates {
             multibody_joints: Default::default(),
             ccd_solver: Default::default(),
             integration_parameters: IntegrationParameters {
-                dt: 1. / 60.,
+                dt: 1. / 25.,
                 ..default()
             },
             gravity: GRAVITY,
