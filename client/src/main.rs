@@ -145,6 +145,7 @@ fn on_test_gameplay(
     mut next_global_state: ResMut<NextState<GlobalState>>,
     mut commands: Commands,
 ) {
+    info!("set in local testing");
     next_global_state.set(GlobalState::InLocalTesting);
     commands.insert_resource(SelfId(1));
     commands.spawn(PlayerClient { id: 1, ready: true });
@@ -159,6 +160,7 @@ fn local_gameplay_testing(
     mouse_input_res: Res<ButtonInput<MouseButton>>,
     mut current_step_input: ResMut<CurrentStepInputs>,
 ) {
+    info!("local_gameplay_testing");
     let (player_pos, _) = q_player.iter().next().unwrap();
     let cursor_pos = match q_window.cursor_position() {
         Some(cursor_viewport) => {

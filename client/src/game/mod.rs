@@ -1,11 +1,12 @@
 use bevy::prelude::*;
 use nalgebra::{Vector2, vector};
-use rapier2d::prelude::{ColliderBuilder, ContactPair, RigidBodyBuilder};
+use rapier2d::prelude::{ColliderBuilder, RigidBodyBuilder};
 use shared::ClientId;
 
 use crate::{
     CurrentStepInputs, GlobalState, PlayerClient, SendMessage, ValidInputSchedule,
     audio::{PlaySound, Sounds},
+    game::{projectile::ProjectilePlugin, weapon::WeaponPlugin},
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
 };
 
@@ -16,15 +17,13 @@ pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(GlobalState::InMatch), setup_level)
+        app.add_plugins((WeaponPlugin, ProjectilePlugin))
+            .add_systems(OnEnter(GlobalState::InMatch), setup_level)
             .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
             .add_systems(OnExit(GlobalState::InMatch), despawn_level)
             .add_systems(
                 ValidInputSchedule,
                 (
-                    apply_gun_rotation,
-                    handle_shoot,
-                    projectile_contact,
                     update_players_grounded,
                     handle_player_jump,
                     handle_player_movement,
@@ -58,8 +57,6 @@ pub struct Player {
     pub is_grounded: bool,
     pub hp: f32,
     pub jump_step_timer: u8,
-    pub shoot_step_timer: u8,
-    pub gun_rotor: f32,
 }
 
 impl Player {
@@ -68,8 +65,6 @@ impl Player {
             id,
             is_grounded: false,
             jump_step_timer: 0,
-            shoot_step_timer: 0,
-            gun_rotor: 0.,
             hp: PLAYER_MAX_HP,
         }
     }
@@ -77,25 +72,6 @@ impl Player {
 
 #[derive(Component)]
 pub struct PlayerDead;
-
-// Gun
-pub const GUN_WIDTH: f32 = 1.5;
-pub const GUN_HEIGHT: f32 = 0.5;
-pub const GUN_LOCAL_Y: f32 = 0.5;
-pub const GUN_LOCAL_X: f32 = 1.;
-const SHOOT_TIMER: u8 = 60;
-
-// Projectile
-pub const PROJECTILE_RADIUS: f32 = 0.5;
-const PROJECTILE_SPAWN_DISTANCE: f32 = 2.;
-const PROJECTILE_SPEED: f32 = 50.;
-const PROJECTILE_DAMAGE: f32 = 10.;
-
-#[derive(Debug, Component)]
-pub struct Projectile {
-    from_player: ClientId,
-    damage: f32,
-}
 
 // Explosion
 pub const EXPLOSION_RADIUS: f32 = 2.;
@@ -176,10 +152,6 @@ fn update_players_grounded(
         player_state.is_grounded = physics_state
             .cast_shape(&ball, **player_pos, &vector![0., -1.], vec![rb_c.rb_handle])
             .is_some();
-
-        if player_state.id == 1 {
-            info!("grounded {}", player_state.is_grounded);
-        }
     }
 }
 
@@ -239,126 +211,15 @@ fn handle_player_movement(
     }
 }
 
-fn apply_gun_rotation(q_player: Query<&mut Player>, inputs: Res<CurrentStepInputs>) {
-    for mut player in q_player {
-        let input = inputs.get_input(&player.id);
-        player.gun_rotor = input.gun_rotation;
-    }
-}
-
-fn handle_shoot(
-    inputs: Res<CurrentStepInputs>,
-    q_player: Query<(&mut Player, &PhysicPosition)>,
-    mut physics: ResMut<PhysicsStates>,
-    mut commands: Commands,
-) {
-    for (mut player, physic_pos) in q_player {
-        if player.shoot_step_timer > 0 {
-            player.shoot_step_timer -= 1;
-            continue;
-        }
-
-        let input = inputs.get_input(&player.id);
-        if !input.shoot {
-            continue;
-        }
-
-        player.shoot_step_timer = SHOOT_TIMER;
-
-        let rotor_pos = Vector2::new(physic_pos.x, physic_pos.y + GUN_LOCAL_Y);
-        let direction = Vector2::new(player.gun_rotor.cos(), player.gun_rotor.sin());
-        let projectile_pos = rotor_pos + direction * PROJECTILE_SPAWN_DISTANCE;
-        let lin_vel = direction * PROJECTILE_SPEED;
-
-        commands.spawn((
-            Transform::from_translation(vec3(projectile_pos.x, projectile_pos.y, 2.)),
-            PhysicPosition(projectile_pos),
-            Projectile {
-                from_player: player.id,
-                damage: PROJECTILE_DAMAGE,
-            },
-            physics.register_rb(
-                RigidBodyBuilder::dynamic()
-                    .translation(projectile_pos)
-                    .linvel(lin_vel)
-                    .lock_rotations()
-                    .build(),
-                ColliderBuilder::ball(PROJECTILE_RADIUS).build(),
-            ),
-        ));
-
-        commands.trigger(PlaySound(Sounds::GunShot));
-    }
-}
-
-fn projectile_contact(
-    q_projectile: Query<(Entity, &RigidBodyComp, &Projectile), Without<Player>>,
-    mut q_player: Query<(&RigidBodyComp, &mut Player)>,
-    mut physics_state: ResMut<PhysicsStates>,
-    mut commands: Commands,
-) {
-    let contact_pairs: Vec<ContactPair> = physics_state
-        .narrow_phase
-        .contact_pairs()
-        .cloned()
-        .collect();
-
-    for contact_pair in contact_pairs.iter() {
-        if !contact_pair.has_any_active_contact {
-            return;
-        }
-        for (projectile_entity, projectile_rbc, projectile) in q_projectile {
-            if contact_pair.collider1 != projectile_rbc.coll_handle
-                && contact_pair.collider2 != projectile_rbc.coll_handle
-            {
-                continue;
-            }
-
-            let rbc_owner = q_player
-                .iter()
-                .find(|(_, player)| player.id == projectile.from_player)
-                .map(|(rbc, _)| rbc.clone())
-                .unwrap();
-
-            if contact_pair.collider1 == rbc_owner.coll_handle
-                || contact_pair.collider2 == rbc_owner.coll_handle
-            {
-                continue;
-            }
-
-            commands.entity(projectile_entity).despawn();
-            physics_state.remove_rb(projectile_rbc.rb_handle);
-
-            for (rbc_player, mut player) in q_player.iter_mut() {
-                if rbc_player.rb_handle == rbc_owner.rb_handle {
-                    continue;
-                }
-
-                if contact_pair.collider1 == rbc_player.coll_handle
-                    || contact_pair.collider2 == rbc_player.coll_handle
-                {
-                    player.hp -= projectile.damage;
-                    commands.trigger(PlaySound(Sounds::PlayerHit));
-                    break;
-                }
-            }
-        }
-    }
-}
-
-fn handle_dead_players(
-    mut commands: Commands,
-    mut physic: ResMut<PhysicsStates>,
-    q: Query<(Entity, &Player, &RigidBodyComp)>,
-) {
-    for (entity, player, rbc) in q {
+fn handle_dead_players(mut commands: Commands, q: Query<(Entity, &Player)>) {
+    for (entity, player) in q {
         if player.hp <= 0. {
             info!("despawn player entity");
             commands.entity(entity).despawn();
             commands.trigger(PlaySound(Sounds::PlayerDeath));
         }
     }
-    if q.iter().filter(|(_, player, _)| player.hp > 0.).count() <= 1 {
+    if q.iter().filter(|(_, player)| player.hp > 0.).count() <= 1 {
         commands.trigger(SendMessage(shared::ClientToServerMessage::MatchFinished));
     }
 }

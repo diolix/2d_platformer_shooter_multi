@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use nalgebra::Vector2;
 use rapier2d::{parry::query::ShapeCastOptions, prelude::*};
 
-use crate::{ValidInputSchedule, game::GRAVITY, physics};
+use crate::{ValidInputSchedule, game::GRAVITY};
 
 pub struct PhysicsPlugin;
 
