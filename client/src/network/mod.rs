@@ -9,7 +9,7 @@ use shared::{
 
 use crate::{
     GlobalState, PlayerClient, ReceivedServerMessage, SelfId, SendMessage,
-    game::Player,
+    game::player::Player,
     network::{
         input::create_input_for_local_player,
         io_layer::{

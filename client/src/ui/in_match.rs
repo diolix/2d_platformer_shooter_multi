@@ -3,7 +3,7 @@ use shared::ClientId;
 
 use crate::{
     GlobalState, PlayerClient,
-    game::{PLAYER_MAX_HP, Player},
+    game::player::{PLAYER_MAX_HP, Player},
 };
 
 pub struct InMatchUiPlugin;

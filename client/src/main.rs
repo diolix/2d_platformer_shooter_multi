@@ -5,15 +5,15 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
+use bevy_svg::SvgPlugin;
 use nalgebra::Vector2;
 use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage};
 
 use crate::{
     audio::GameAudioPlugin,
-    game::{GamePlugin, Player},
+    game::{GamePlugin, player::Player},
     network::{CurrentStepInputs, NetworkPlugin, StepInputs, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin},
-    rendering::GameRenderPlugin,
     ui::GameUiPlugin,
 };
 
@@ -21,7 +21,6 @@ mod audio;
 pub mod game;
 mod network;
 mod physics;
-mod rendering;
 mod ui;
 
 fn main() {
@@ -34,14 +33,15 @@ fn main() {
             DefaultPlugins,
             NetworkPlugin,
             PhysicsPlugin,
-            GameRenderPlugin,
             GameUiPlugin,
             GameAudioPlugin,
+            SvgPlugin,
             GamePlugin,
         ))
         .insert_resource(Time::<Fixed>::from_seconds(1. / 100.))
         .init_resource::<FpsRes>()
         .init_state::<GlobalState>()
+        .add_systems(Startup, setup_cam)
         .add_systems(
             FixedUpdate,
             valid_input_schedule_runner
@@ -73,6 +73,17 @@ pub enum GlobalState {
 struct CurrentLobby {
     id: LobbyId,
     owner: ClientId,
+}
+
+fn setup_cam(mut commands: Commands) {
+    let mut projection = OrthographicProjection::default_2d();
+    projection.scale = 0.1;
+    commands.spawn((
+        Camera2d,
+        Projection::Orthographic(projection),
+        Msaa::Sample4,
+        Transform::from_xyz(0., 0., 0.),
+    ));
 }
 
 fn valid_input_schedule_runner(world: &mut World) {

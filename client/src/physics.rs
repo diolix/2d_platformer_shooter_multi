@@ -9,7 +9,8 @@ pub struct PhysicsPlugin;
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PhysicsStates>()
-            .add_systems(ValidInputSchedule, (do_physics_step, sync_pos))
+            .add_systems(ValidInputSchedule, (do_physics_step, update_pos))
+            .add_systems(Update, sync_pos_with_transform)
             .add_observer(on_rigid_body_comp_despawn);
     }
 }
@@ -152,12 +153,19 @@ fn on_rigid_body_comp_despawn(
     physics.remove_rb(rb_c.rb_handle);
 }
 
-fn sync_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Res<PhysicsStates>) {
+fn update_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Res<PhysicsStates>) {
     for (mut pos, rb_comp) in q {
         if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
             **pos = rb.position().translation.vector;
         } else {
             warn!("rb {:?} not registered", rb_comp.rb_handle);
         }
+    }
+}
+
+fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>) {
+    for (mut transform, pos) in q {
+        let pos_as_vec2: Vec2 = (**pos).into();
+        transform.translation = pos_as_vec2.extend(0.);
     }
 }
