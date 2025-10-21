@@ -10,10 +10,11 @@ pub struct Lobby {
     pub first_match: bool,
     pub owner: ClientId,
     pub participants: Vec<Participant>,
+    pub rand_seed: u64,
 }
 
 impl Lobby {
-    pub fn new(owner_client_id: &ClientId) -> Self {
+    pub fn new(owner_client_id: &ClientId, rand_seed: u64) -> Self {
         Lobby {
             first_match: false,
             owner: *owner_client_id,
@@ -21,6 +22,7 @@ impl Lobby {
                 client_id: *owner_client_id,
                 ready: false,
             }],
+            rand_seed,
         }
     }
 }

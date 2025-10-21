@@ -21,6 +21,7 @@ use wtransport::RecvStream;
 use wtransport::SendStream;
 use wtransport::ServerConfig;
 use wtransport::endpoint::endpoint_side::Server;
+use wyrand::WyRand;
 
 use crate::client::Client;
 use crate::client::Clients;
@@ -72,6 +73,8 @@ async fn main() -> Result<()> {
     let mut clients: Clients = Clients::default();
     let mut lobbies: Lobbies = Lobbies::default();
 
+    let mut rng = WyRand::new(Default::default());
+
     loop {
         if let Ok(msg) = rx_create_client.try_recv() {
             create_client(msg, &mut clients, tx_received_stream.clone())?;
@@ -83,7 +86,7 @@ async fn main() -> Result<()> {
                     on_client_ready(&msg.client_id, &mut clients, &mut lobbies)?;
                 }
                 ClientToServerMessage::CreateLobby => {
-                    on_create_lobby(&msg.client_id, &mut clients, &mut lobbies)?;
+                    on_create_lobby(&msg.client_id, &mut clients, &mut lobbies, rng.rand())?;
                 }
                 ClientToServerMessage::JoinLobby { lobby_id } => {
                     on_joined_lobby(&msg.client_id, &lobby_id, &mut clients, &mut lobbies)?;
@@ -210,10 +213,11 @@ fn on_create_lobby(
     client_id: &ClientId,
     clients: &mut Clients,
     lobbies: &mut Lobbies,
+    seed: u64,
 ) -> Result<()> {
-    let lobby = Lobby::new(client_id);
+    let lobby = Lobby::new(client_id, seed);
     let participants = lobby.participants.clone();
-    let lobby_id_created = lobbies.insert(Lobby::new(client_id));
+    let lobby_id_created = lobbies.insert(lobby);
 
     let client = clients.get_mut(&client_id);
     client.in_lobby = Some(lobby_id_created);
@@ -221,6 +225,7 @@ fn on_create_lobby(
         ServerToClientMessage::LobbyJoined {
             lobby_id: lobby_id_created,
             owner: *client_id,
+            seed,
         }
         .serialise(),
     ))?;
@@ -251,6 +256,7 @@ fn on_joined_lobby(
         ServerToClientMessage::LobbyJoined {
             lobby_id: *lobby_id,
             owner: lobby.owner,
+            seed: lobby.rand_seed,
         }
         .serialise(),
     ))?;
@@ -262,6 +268,7 @@ fn on_joined_lobby(
             ServerToClientMessage::LobbyJoined {
                 lobby_id: *lobby_id,
                 owner: lobby.owner,
+                seed: lobby.rand_seed,
             }
             .serialise(),
         ))?;

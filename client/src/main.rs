@@ -5,8 +5,10 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
+use bevy_rand::{global::GlobalRng, plugin::EntropyPlugin, prelude::WyRand};
 use bevy_svg::SvgPlugin;
 use nalgebra::Vector2;
+use rand_core::SeedableRng;
 use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage};
 
 use crate::{
@@ -33,6 +35,7 @@ fn main() {
         .add_schedule(valid_input_schedule)
         .add_plugins((
             DefaultPlugins,
+            EntropyPlugin::<WyRand>::default(),
             NetworkPlugin,
             PhysicsPlugin,
             GameUiPlugin,
@@ -105,6 +108,7 @@ pub fn current_step_inputs_valid(current_step_inputs: Res<CurrentStepInputs>) ->
 fn on_received_server_message(
     message: On<ReceivedServerMessage>,
     global_state: Res<State<GlobalState>>,
+    mut global_rand: Single<&mut WyRand, With<GlobalRng>>,
     mut next_global_state: ResMut<NextState<GlobalState>>,
     mut commands: Commands,
     mut q: Query<&mut PlayerClient>,
@@ -115,12 +119,17 @@ fn on_received_server_message(
             commands.insert_resource(SelfId(*client_id));
         }
         ServerToClientMessage::MatchStart => next_global_state.set(GlobalState::InMatch),
-        ServerToClientMessage::LobbyJoined { lobby_id, owner } => {
+        ServerToClientMessage::LobbyJoined {
+            lobby_id,
+            seed,
+            owner,
+        } => {
             commands.insert_resource(CurrentLobby {
                 id: *lobby_id,
                 owner: *owner,
             });
             next_global_state.set(GlobalState::InLobby);
+            **global_rand = WyRand::seed_from_u64(*seed);
         }
         ServerToClientMessage::RematchValidated => info!("rematch validated"),
         ServerToClientMessage::UpdateLobby { participants } => {

@@ -11,11 +11,19 @@ pub struct Participant {
 
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
 pub enum ServerToClientMessage {
-    Connected { client_id: ClientId },
+    Connected {
+        client_id: ClientId,
+    },
     MatchStart,
     MatchFinished,
-    LobbyJoined { lobby_id: LobbyId, owner: ClientId },
-    UpdateLobby { participants: Vec<Participant> },
+    LobbyJoined {
+        lobby_id: LobbyId,
+        seed: u64,
+        owner: ClientId,
+    },
+    UpdateLobby {
+        participants: Vec<Participant>,
+    },
     RematchValidated,
 }
 

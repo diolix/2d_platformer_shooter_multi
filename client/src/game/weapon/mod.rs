@@ -1,5 +1,7 @@
 use bevy::{color::palettes::tailwind::BLUE_400, prelude::*};
+use bevy_rand::prelude::WyRand;
 use nalgebra::Vector2;
+use rand_core::RngCore;
 
 use crate::{
     ValidInputSchedule,
@@ -104,6 +106,7 @@ fn handle_shoot(
     inputs: Res<CurrentStepInputs>,
     q_player: Query<(&Player, &mut PlayerWeapon, &PhysicPosition, &RigidBodyComp)>,
     mut commands: Commands,
+    mut rand: Single<&mut WyRand>,
 ) {
     for (player, mut weapon, physic_pos, rbc) in q_player {
         if weapon.shoot_step_timer > 0 {
@@ -115,6 +118,8 @@ fn handle_shoot(
         if !input.shoot {
             continue;
         }
+
+        info!("rand number {}", rand.next_u64());
 
         weapon.shoot_step_timer = SHOOT_TIMER;
 
