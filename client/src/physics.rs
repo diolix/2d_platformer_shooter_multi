@@ -50,7 +50,7 @@ impl Default for PhysicsStates {
 }
 
 impl PhysicsStates {
-    fn do_step(&mut self) {
+    pub fn do_step(&mut self) {
         let physics_hooks = ();
         let event_handler = ();
 

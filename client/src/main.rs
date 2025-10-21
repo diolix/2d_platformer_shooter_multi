@@ -23,6 +23,8 @@ mod network;
 mod physics;
 mod ui;
 
+pub const SVG_SCALE: f32 = 0.0052;
+
 fn main() {
     let mut valid_input_schedule = Schedule::new(ValidInputSchedule);
     valid_input_schedule.set_executor_kind(ExecutorKind::SingleThreaded);
@@ -77,7 +79,7 @@ struct CurrentLobby {
 
 fn setup_cam(mut commands: Commands) {
     let mut projection = OrthographicProjection::default_2d();
-    projection.scale = 0.1;
+    projection.scale = 0.05;
     commands.spawn((
         Camera2d,
         Projection::Orthographic(projection),
@@ -156,7 +158,6 @@ fn on_test_gameplay(
     mut next_global_state: ResMut<NextState<GlobalState>>,
     mut commands: Commands,
 ) {
-    info!("set in local testing");
     next_global_state.set(GlobalState::InLocalTesting);
     commands.insert_resource(SelfId(1));
     commands.spawn(PlayerClient { id: 1, ready: true });
@@ -171,7 +172,6 @@ fn local_gameplay_testing(
     mouse_input_res: Res<ButtonInput<MouseButton>>,
     mut current_step_input: ResMut<CurrentStepInputs>,
 ) {
-    info!("local_gameplay_testing");
     let (player_pos, _) = q_player.iter().next().unwrap();
     let cursor_pos = match q_window.cursor_position() {
         Some(cursor_viewport) => {

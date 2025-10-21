@@ -1,22 +1,27 @@
 use bevy::prelude::*;
-use nalgebra::Vector2;
 use rapier2d::prelude::ColliderHandle;
 
 use crate::{
     ValidInputSchedule,
     audio::{PlaySound, Sounds},
-    game::{Player, projectile::bullet::BulletPlugin},
+    game::{
+        Player,
+        projectile::{bullet::BulletPlugin, laser::LaserPlugin},
+    },
     physics::{PhysicsStates, RigidBodyComp},
 };
 
-mod bullet;
+pub mod bullet;
+pub mod laser;
 
 pub struct ProjectilePlugin;
 
 impl Plugin for ProjectilePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(BulletPlugin)
-            .add_systems(ValidInputSchedule, projectile_contact);
+        app.add_plugins((BulletPlugin, LaserPlugin)).add_systems(
+            ValidInputSchedule,
+            (projectile_contact, handle_projectile_lifetime),
+        );
     }
 }
 
@@ -24,13 +29,7 @@ impl Plugin for ProjectilePlugin {
 struct Projectile {
     ignore_coll: Vec<ColliderHandle>,
     damage: u8,
-}
-
-#[derive(Debug, Event)]
-pub struct ShootProjectile {
-    pub translation: Vector2<f32>,
-    pub lin_vel: Vector2<f32>,
-    pub ignore: Vec<ColliderHandle>,
+    lifetime: u8,
 }
 
 fn projectile_contact(
@@ -65,6 +64,17 @@ fn projectile_contact(
                     commands.trigger(PlaySound(Sounds::PlayerHit));
                 }
             }
+        }
+    }
+}
+
+fn handle_projectile_lifetime(q: Query<(Entity, &mut Projectile)>, mut commands: Commands) {
+    for (entity, mut projectile) in q {
+        projectile.lifetime -= 1;
+
+        if projectile.lifetime <= 0 {
+            info!("despawn projectile");
+            commands.entity(entity).despawn();
         }
     }
 }

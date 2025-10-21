@@ -3,7 +3,7 @@ use nalgebra::Vector2;
 
 use crate::{
     ValidInputSchedule,
-    game::{Player, projectile::ShootProjectile},
+    game::{Player, projectile::laser::ShootLaser},
     network::CurrentStepInputs,
     physics::{PhysicPosition, RigidBodyComp},
 };
@@ -123,7 +123,7 @@ fn handle_shoot(
         let projectile_translation = rotor_pos + direction * PROJECTILE_SPAWN_DISTANCE;
         let lin_vel = direction * PROJECTILE_SPEED;
 
-        commands.trigger(ShootProjectile {
+        commands.trigger(ShootLaser {
             translation: projectile_translation,
             lin_vel,
             ignore: vec![rbc.coll_handle],
