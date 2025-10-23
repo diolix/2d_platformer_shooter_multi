@@ -7,9 +7,9 @@ use crate::{
     game::{
         player::{Player, PlayerPlugin, SpawnPlayer},
         projectile::ProjectilePlugin,
-        weapon::WeaponPlugin,
+        weapon::{SpawnWeaponPickup, WeaponPlugin},
     },
-    physics::{PhysicsStates, RigidBodyComp},
+    physics::{PhysicsStates, RigidBodyComp, SensorComp},
 };
 
 pub mod player;
@@ -61,10 +61,16 @@ fn despawn_level(
     mut commands: Commands,
     mut physics_state: ResMut<PhysicsStates>,
     q_rb: Query<(Entity, &RigidBodyComp)>,
+    q_sensor: Query<(Entity, &SensorComp), Without<RigidBodyComp>>,
 ) {
     for (entity, rbc) in q_rb {
         commands.entity(entity).despawn();
         physics_state.remove_rb(rbc.rb_handle);
+    }
+
+    for (entity, sensor) in q_sensor {
+        commands.entity(entity).despawn();
+        physics_state.remove_sensor(sensor.coll_handle);
     }
 }
 
@@ -95,4 +101,9 @@ fn setup_level(
             ColliderBuilder::cuboid(WALL_WIDTH / 2., WALL_HEIGHT / 2.).build(),
         ),
     ));
+
+    //spawn weapon pick up
+    commands.trigger(SpawnWeaponPickup {
+        pos: Vector2::new(0., -5.),
+    });
 }

@@ -25,7 +25,7 @@ mod network;
 mod physics;
 mod ui;
 
-pub const SVG_SCALE: f32 = 0.0052;
+pub const SVG_SCALE: f32 = 0.05;
 
 fn main() {
     let mut valid_input_schedule = Schedule::new(ValidInputSchedule);

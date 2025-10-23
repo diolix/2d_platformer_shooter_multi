@@ -81,6 +81,12 @@ impl PhysicsStates {
         }
     }
 
+    pub fn register_sensor(&mut self, mut collider: Collider) -> SensorComp {
+        collider.set_sensor(true);
+        let coll_handle = self.colliders.insert(collider);
+        SensorComp { coll_handle }
+    }
+
     pub fn remove_rb(&mut self, rb_handle: RigidBodyHandle) {
         self.bodies.remove(
             rb_handle,
@@ -90,6 +96,11 @@ impl PhysicsStates {
             &mut self.multibody_joints,
             true,
         );
+    }
+
+    pub fn remove_sensor(&mut self, coll_handle: ColliderHandle) {
+        self.colliders
+            .remove(coll_handle, &mut self.islands, &mut self.bodies, true);
     }
 
     pub fn cast_shape(
@@ -138,6 +149,11 @@ fn do_physics_step(mut physics_state: ResMut<PhysicsStates>) {
 #[derive(Component, Clone)]
 pub struct RigidBodyComp {
     pub rb_handle: RigidBodyHandle,
+    pub coll_handle: ColliderHandle,
+}
+
+#[derive(Component, Clone)]
+pub struct SensorComp {
     pub coll_handle: ColliderHandle,
 }
 
