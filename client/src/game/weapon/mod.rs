@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy_rand::prelude::WyRand;
-use bevy_svg::prelude::{Origin, Svg2d};
+use bevy_svg::prelude::{Origin, Svg, Svg2d};
 use nalgebra::Vector2;
 use rand_core::RngCore;
 use rapier2d::prelude::{ColliderBuilder, ColliderHandle};
@@ -10,7 +10,10 @@ use shared::ClientId;
 
 use crate::{
     SVG_SCALE, ValidInputSchedule,
-    game::{Player, weapon::normal_gun::NormalGunPlugin},
+    game::{
+        Player,
+        weapon::{laser_gun::register_laser_gun, normal_gun::register_normal_gun},
+    },
     network::CurrentStepInputs,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp, SensorComp},
 };
@@ -20,13 +23,15 @@ mod normal_gun;
 
 const SHOOT_TIMER: u8 = 60;
 const ROTOR_LOCAL_Y: f32 = 0.5;
+const WEAPON_PICKUP_TIMER: u64 = 400;
 
 pub struct WeaponPlugin;
 
 impl Plugin for WeaponPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(NormalGunPlugin)
+        app.add_systems(Startup, (register_laser_gun, register_normal_gun))
             .init_resource::<WeaponsManager>()
+            .init_resource::<WeaponPickupAsset>()
             .add_systems(
                 ValidInputSchedule,
                 (
@@ -60,11 +65,34 @@ impl WeaponsManager {
     }
 }
 
+#[derive(Debug, Resource)]
+struct WeaponPickupAsset {
+    available_visual: Handle<Svg>,
+    loading_visual: Handle<Svg>,
+}
+
+impl FromWorld for WeaponPickupAsset {
+    fn from_world(world: &mut World) -> Self {
+        let asset_server = world.resource_mut::<AssetServer>();
+        let available_visual = asset_server.load("sprite/weapon_pickup.svg");
+        let loading_visual = asset_server.load("sprite/weapon_pickup_loading.svg");
+        Self {
+            available_visual,
+            loading_visual,
+        }
+    }
+}
+
 #[derive(Debug, Component, Default)]
 struct PlayerWeapon {
     id: WeaponId,
     rotor: f32,
     shoot_step_timer: u8,
+}
+
+#[derive(Debug, Component)]
+pub struct WeaponVisual {
+    client_id: ClientId,
 }
 
 #[derive(Component)]
@@ -76,7 +104,7 @@ struct WeaponRotor {
 pub struct SpawnWeapon {
     #[event_target]
     pub entity: Entity,
-    pub weapon_rotor_entity: Entity,
+    pub client_id: ClientId,
 }
 
 #[derive(Debug, EntityEvent)]
@@ -87,17 +115,34 @@ pub struct Shoot {
     pub player_coll: ColliderHandle,
 }
 
-fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, q: Query<&Player>) {
+fn on_player_spawn(
+    event: On<Add, Player>,
+    mut commands: Commands,
+    q: Query<&Player>,
+    asset_server: Res<AssetServer>,
+) {
     commands
         .entity(event.entity)
         .insert(PlayerWeapon::default());
 
     let player_client_id = q.get(event.entity).unwrap().id;
 
+    let rotor_id = commands
+        .spawn((
+            Transform::from_translation(vec3(0., ROTOR_LOCAL_Y, 0.)),
+            WeaponRotor { player_client_id },
+            ChildOf(event.entity),
+        ))
+        .id();
+
     commands.spawn((
-        Transform::from_translation(vec3(0., ROTOR_LOCAL_Y, 0.)),
-        WeaponRotor { player_client_id },
-        ChildOf(event.entity),
+        WeaponVisual {
+            client_id: player_client_id,
+        },
+        Transform::from_scale(vec3(SVG_SCALE, SVG_SCALE, 1.)),
+        Svg2d(asset_server.load("sprite/empty.svg")),
+        Origin::Center,
+        ChildOf(rotor_id),
     ));
 }
 
@@ -130,7 +175,6 @@ fn handle_shoot(
     q_player: Query<(&Player, &mut PlayerWeapon, &PhysicPosition, &RigidBodyComp)>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
-    mut rand: Single<&mut WyRand>,
 ) {
     for (player, mut weapon, physic_pos, rbc) in q_player {
         if weapon.shoot_step_timer > 0 {
@@ -143,35 +187,31 @@ fn handle_shoot(
             continue;
         }
 
-        let shoot_event_entity = manager.weapons.get(&weapon.id).unwrap().on_shoot;
-        info!("rand number {}", rand.next_u64());
+        if let Some(shoot_events) = manager.weapons.get(&weapon.id) {
+            let shoot_event_entity = shoot_events.on_shoot;
+            weapon.shoot_step_timer = SHOOT_TIMER;
 
-        weapon.shoot_step_timer = SHOOT_TIMER;
+            let rotor_pos = Vector2::new(physic_pos.x, physic_pos.y + ROTOR_LOCAL_Y);
+            let direction = Vector2::new(weapon.rotor.cos(), weapon.rotor.sin());
 
-        let rotor_pos = Vector2::new(physic_pos.x, physic_pos.y + ROTOR_LOCAL_Y);
-        let direction = Vector2::new(weapon.rotor.cos(), weapon.rotor.sin());
-
-        commands.trigger(Shoot {
-            entity: shoot_event_entity,
-            rotor_pos,
-            direction,
-            player_coll: rbc.coll_handle,
-        });
+            commands.trigger(Shoot {
+                entity: shoot_event_entity,
+                rotor_pos,
+                direction,
+                player_coll: rbc.coll_handle,
+            });
+        }
     }
 }
 
 #[derive(Debug, Component, Default)]
 struct WeaponPickUp {
     timer: u64,
-    weapon_id: WeaponId,
 }
 
 impl WeaponPickUp {
-    fn new(id: WeaponId) -> Self {
-        Self {
-            timer: 0,
-            weapon_id: id,
-        }
+    fn new() -> Self {
+        Self { timer: 0 }
     }
 }
 
@@ -183,17 +223,15 @@ pub struct SpawnWeaponPickup {
 fn on_spawn_weapon_pickup(
     event: On<SpawnWeaponPickup>,
     mut commands: Commands,
-    manager: Res<WeaponsManager>,
     asset_server: Res<AssetServer>,
     mut physics: ResMut<PhysicsStates>,
 ) {
-    let id: &String = manager.weapons.iter().next().unwrap().0;
     commands.spawn((
-        Svg2d(asset_server.load("sprite/bullet.svg")),
+        Svg2d(asset_server.load("sprite/weapon_pickup.svg")),
         Origin::Center,
-        WeaponPickUp::new(id.to_string()),
+        WeaponPickUp::new(),
         Transform {
-            translation: vec3(event.pos.x, event.pos.y, 0.),
+            translation: vec3(event.pos.x, event.pos.y, -1.),
             scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
             ..default()
         },
@@ -208,17 +246,22 @@ fn on_spawn_weapon_pickup(
 }
 
 fn handle_weapon_pickup_by_player(
-    q_pickup: Query<(&mut WeaponPickUp, &SensorComp)>,
+    q_pickup: Query<(&mut WeaponPickUp, &SensorComp, &mut Svg2d)>,
     mut q_player: Query<(&Player, &RigidBodyComp, &mut PlayerWeapon)>,
-    q_rotor: Query<(Entity, &WeaponRotor)>,
     physics: Res<PhysicsStates>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
+    weapon_pickup_asset: Res<WeaponPickupAsset>,
+    mut rand: Single<&mut WyRand>,
 ) {
-    for (mut weapon_pick_up, pickup_sensor) in q_pickup {
+    for (mut weapon_pick_up, pickup_sensor, mut svg_2d) in q_pickup {
         if weapon_pick_up.timer > 0 {
+            svg_2d.0 = weapon_pickup_asset.loading_visual.clone();
             weapon_pick_up.timer -= 1;
+            continue;
         }
+
+        svg_2d.0 = weapon_pickup_asset.available_visual.clone();
 
         let narrow_phase = &physics.narrow_phase;
 
@@ -234,18 +277,18 @@ fn handle_weapon_pickup_by_player(
             });
 
             if let Some((player, _, mut weapon)) = opt_player {
-                let (weapon_rotor_entity, _) = q_rotor
-                    .iter()
-                    .find(|(_, rotor)| rotor.player_client_id == player.id)
-                    .unwrap();
-
-                if let Some(events_handler) = manager.weapons.get(&weapon_pick_up.weapon_id) {
-                    weapon.id = weapon_pick_up.weapon_id.clone();
+                let mut weapon_id_vec: Vec<&WeaponId> = manager.weapons.keys().collect();
+                weapon_id_vec.sort_by(|a, b| a.cmp(b));
+                let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
+                let weapon_id = weapon_id_vec.get(weapon_id_index).unwrap();
+                if let Some(events_handler) = manager.weapons.get(*weapon_id) {
+                    weapon.id = weapon_id.to_string();
                     commands.trigger(SpawnWeapon {
                         entity: events_handler.on_spawn,
-                        weapon_rotor_entity,
+                        client_id: player.id,
                     });
                 }
+                weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
             }
         }
     }
