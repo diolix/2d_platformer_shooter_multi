@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
+use bevy_hanabi::HanabiPlugin;
 use bevy_rand::{global::GlobalRng, plugin::EntropyPlugin, prelude::WyRand};
 use bevy_svg::SvgPlugin;
 use nalgebra::Vector2;
@@ -35,6 +36,7 @@ fn main() {
         .add_schedule(valid_input_schedule)
         .add_plugins((
             DefaultPlugins,
+            HanabiPlugin,
             EntropyPlugin::<WyRand>::default(),
             NetworkPlugin,
             PhysicsPlugin,
@@ -85,6 +87,10 @@ fn setup_cam(mut commands: Commands) {
     projection.scale = 0.05;
     commands.spawn((
         Camera2d,
+        Camera {
+            clear_color: Color::BLACK.into(),
+            ..default()
+        },
         Projection::Orthographic(projection),
         Msaa::Sample4,
         Transform::from_xyz(0., 0., 0.),

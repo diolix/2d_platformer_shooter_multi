@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy_svg::prelude::{Origin, Svg, Svg2d};
 
 use crate::game::{
-    projectile::bullet::ShootBullet,
+    projectile::grenade::ShootGrenade,
     weapon::{Shoot, SpawnWeapon, WeaponEventHandler, WeaponVisual, WeaponsManager},
 };
 
@@ -18,7 +18,7 @@ pub fn register_normal_gun(mut commands: Commands, mut manager: ResMut<WeaponsMa
     commands.entity(on_shoot).observe(shoot);
 
     manager.register_weapon(
-        "normal gun".to_string(),
+        "grenade launcher".to_string(),
         WeaponEventHandler { on_spawn, on_shoot },
     );
 
@@ -47,7 +47,6 @@ fn spawn_visual(
         if weapon_visual.client_id != event.client_id {
             continue;
         }
-        info!("spawn normal gun visual");
         *svg = Svg2d(asset.visual.clone());
         *origin = Origin::Center;
         transform.translation = vec3(GUN_LOCAL_X, GUN_LOCAL_Y, 1.);
@@ -58,7 +57,7 @@ fn shoot(event: On<Shoot>, mut commands: Commands) {
     let projectile_translation = event.rotor_pos + event.direction * PROJECTILE_SPAWN_DISTANCE;
     let lin_vel = event.direction * PROJECTILE_SPEED;
 
-    commands.trigger(ShootBullet {
+    commands.trigger(ShootGrenade {
         translation: projectile_translation,
         lin_vel,
         ignore: vec![event.player_coll],

@@ -5,7 +5,10 @@ use rapier2d::prelude::{ColliderBuilder, ColliderHandle, RigidBodyBuilder};
 
 use crate::{
     SVG_SCALE, ValidInputSchedule,
-    game::projectile::Projectile,
+    game::{
+        player::Player,
+        projectile::{Projectile, ProjectileHit},
+    },
     physics::{PhysicPosition, PhysicsStates},
 };
 
@@ -13,7 +16,7 @@ pub struct LaserPlugin;
 
 const LASER_DAMAGE: u8 = 10;
 const LASER_RADIUS: f32 = 0.5;
-const BULLET_LIFETIME: u8 = 120;
+const LASER_LIFETIME: u32 = 120;
 
 impl Plugin for LaserPlugin {
     fn build(&self, app: &mut App) {
@@ -26,15 +29,13 @@ impl Plugin for LaserPlugin {
 #[derive(Debug, Resource)]
 struct LaserAsset {
     visual: Handle<Svg>,
-    sound: Handle<AudioSource>,
 }
 
 impl FromWorld for LaserAsset {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource_mut::<AssetServer>();
         let visual = asset_server.load("sprite/laser.svg");
-        let sound = asset_server.load("sound/laser.mp3");
-        Self { visual, sound }
+        Self { visual }
     }
 }
 
@@ -45,10 +46,8 @@ pub struct ShootLaser {
     pub ignore: Vec<ColliderHandle>,
 }
 
-#[derive(Debug, Component)]
-struct LaserLifeTime {
-    time: u8,
-}
+#[derive(Debug, Component, Deref, DerefMut)]
+struct LaserLifeTime(u32);
 
 fn spawn_laser(
     shoot_projectile: On<ShootLaser>,
@@ -56,46 +55,55 @@ fn spawn_laser(
     mut commands: Commands,
     mut physics: ResMut<PhysicsStates>,
 ) {
-    commands.spawn((
-        Svg2d(asset.visual.clone()),
-        Origin::Center,
-        PhysicPosition(shoot_projectile.translation),
-        Transform {
-            translation: vec3(
-                shoot_projectile.translation.x,
-                shoot_projectile.translation.y,
-                2.,
+    let projectile_entity = commands
+        .spawn((
+            Svg2d(asset.visual.clone()),
+            Origin::Center,
+            PhysicPosition(shoot_projectile.translation),
+            Transform {
+                translation: vec3(
+                    shoot_projectile.translation.x,
+                    shoot_projectile.translation.y,
+                    2.,
+                ),
+                scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
+                ..default()
+            },
+            Projectile {
+                ignore_coll: shoot_projectile.ignore.clone(),
+            },
+            LaserLifeTime(LASER_LIFETIME),
+            physics.register_rb(
+                RigidBodyBuilder::dynamic()
+                    .translation(shoot_projectile.translation)
+                    .linvel(shoot_projectile.lin_vel)
+                    .gravity_scale(0.)
+                    .lock_rotations()
+                    .build(),
+                ColliderBuilder::ball(LASER_RADIUS).build(),
             ),
-            scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
-            ..default()
-        },
-        Projectile {
-            ignore_coll: shoot_projectile.ignore.clone(),
-            damage: LASER_DAMAGE,
-            lifetime: BULLET_LIFETIME,
-        },
-        physics.register_rb(
-            RigidBodyBuilder::dynamic()
-                .translation(shoot_projectile.translation)
-                .linvel(shoot_projectile.lin_vel)
-                .gravity_scale(0.)
-                .lock_rotations()
-                .build(),
-            ColliderBuilder::ball(LASER_RADIUS).build(),
-        ),
-    ));
+        ))
+        .id();
 
-    commands.spawn((
-        AudioPlayer::new(asset.sound.clone()),
-        PlaybackSettings::DESPAWN,
-    ));
+    commands.entity(projectile_entity).observe(on_hit);
+}
+
+fn on_hit(event: On<ProjectileHit>, mut commands: Commands, mut q_player: Query<&mut Player>) {
+    commands.entity(event.entity).despawn();
+    if let Some(client_id) = event.opt_player_hit {
+        let mut player = q_player
+            .iter_mut()
+            .find(|player| player.id == client_id)
+            .unwrap();
+        player.hp -= LASER_DAMAGE as f32;
+    }
 }
 
 fn handle_laser_lifetime(q: Query<(Entity, &mut LaserLifeTime)>, mut commands: Commands) {
     for (entity, mut laser_life_time) in q {
-        laser_life_time.time -= 1;
+        **laser_life_time -= 1;
 
-        if laser_life_time.time <= 0 {
+        if **laser_life_time <= 0 {
             commands.entity(entity).despawn();
         }
     }

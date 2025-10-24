@@ -5,6 +5,7 @@ use rapier2d::prelude::{ColliderBuilder, RigidBodyBuilder};
 use crate::{
     GlobalState, PlayerClient,
     game::{
+        explosion::ExplosionPlugin,
         player::{Player, PlayerPlugin, SpawnPlayer},
         projectile::ProjectilePlugin,
         weapon::{SpawnWeaponPickup, WeaponPlugin},
@@ -12,6 +13,7 @@ use crate::{
     physics::{PhysicsStates, RigidBodyComp, SensorComp},
 };
 
+mod explosion;
 pub mod player;
 mod projectile;
 mod weapon;
@@ -20,11 +22,16 @@ pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((WeaponPlugin, ProjectilePlugin, PlayerPlugin))
-            .init_resource::<WallAsset>()
-            .add_systems(OnEnter(GlobalState::InMatch), setup_level)
-            .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
-            .add_systems(OnExit(GlobalState::InMatch), despawn_level);
+        app.add_plugins((
+            WeaponPlugin,
+            ExplosionPlugin,
+            ProjectilePlugin,
+            PlayerPlugin,
+        ))
+        .init_resource::<WallAsset>()
+        .add_systems(OnEnter(GlobalState::InMatch), setup_level)
+        .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
+        .add_systems(OnExit(GlobalState::InMatch), despawn_level);
     }
 }
 

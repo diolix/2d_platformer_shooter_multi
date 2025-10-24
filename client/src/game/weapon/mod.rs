@@ -12,18 +12,18 @@ use crate::{
     SVG_SCALE, ValidInputSchedule,
     game::{
         Player,
-        weapon::{laser_gun::register_laser_gun, normal_gun::register_normal_gun},
+        weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
     },
     network::CurrentStepInputs,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp, SensorComp},
 };
 
+mod grenade_launcher;
 mod laser_gun;
-mod normal_gun;
 
 const SHOOT_TIMER: u8 = 60;
 const ROTOR_LOCAL_Y: f32 = 0.5;
-const WEAPON_PICKUP_TIMER: u64 = 400;
+const WEAPON_PICKUP_TIMER: u64 = 1;
 
 pub struct WeaponPlugin;
 
@@ -281,6 +281,9 @@ fn handle_weapon_pickup_by_player(
                 weapon_id_vec.sort_by(|a, b| a.cmp(b));
                 let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
                 let weapon_id = weapon_id_vec.get(weapon_id_index).unwrap();
+
+                let weapon_id = &&"grenade launcher".to_string();
+
                 if let Some(events_handler) = manager.weapons.get(*weapon_id) {
                     weapon.id = weapon_id.to_string();
                     commands.trigger(SpawnWeapon {

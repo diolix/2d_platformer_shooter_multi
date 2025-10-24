@@ -22,26 +22,28 @@ pub fn register_laser_gun(mut commands: Commands, mut manager: ResMut<WeaponsMan
         WeaponEventHandler { on_spawn, on_shoot },
     );
 
-    commands.init_resource::<GunAsset>();
+    commands.init_resource::<WeaponAsset>();
 }
 
 #[derive(Debug, Resource)]
-struct GunAsset {
+struct WeaponAsset {
     visual: Handle<Svg>,
+    shot_sound: Handle<AudioSource>,
 }
 
-impl FromWorld for GunAsset {
+impl FromWorld for WeaponAsset {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource_mut::<AssetServer>();
         let visual = asset_server.load("sprite/laser_gun.svg");
-        Self { visual }
+        let shot_sound = asset_server.load("sound/laser.mp3");
+        Self { visual, shot_sound }
     }
 }
 
 fn spawn_visual(
     event: On<SpawnWeapon>,
     q: Query<(&mut Svg2d, &mut Origin, &mut Transform, &WeaponVisual)>,
-    asset: Res<GunAsset>,
+    asset: Res<WeaponAsset>,
 ) {
     for (mut svg, mut origin, mut transform, weapon_visual) in q {
         if weapon_visual.client_id != event.client_id {
@@ -54,7 +56,7 @@ fn spawn_visual(
     }
 }
 
-fn shoot(event: On<Shoot>, mut commands: Commands) {
+fn shoot(event: On<Shoot>, mut commands: Commands, asset: Res<WeaponAsset>) {
     let projectile_translation = event.rotor_pos + event.direction * PROJECTILE_SPAWN_DISTANCE;
     let lin_vel = event.direction * PROJECTILE_SPEED;
 
@@ -63,4 +65,9 @@ fn shoot(event: On<Shoot>, mut commands: Commands) {
         lin_vel,
         ignore: vec![event.player_coll],
     });
+
+    commands.spawn((
+        AudioPlayer::new(asset.shot_sound.clone()),
+        PlaybackSettings::DESPAWN,
+    ));
 }
