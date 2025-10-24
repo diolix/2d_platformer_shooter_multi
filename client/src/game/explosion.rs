@@ -8,8 +8,7 @@ pub struct ExplosionPlugin;
 impl Plugin for ExplosionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ExplosionAssets>()
-            .add_observer(on_spawn_explosion)
-            .add_systems(Update, handle_explosion_visual_effect);
+            .add_observer(on_spawn_explosion);
     }
 }
 
@@ -68,28 +67,6 @@ fn on_spawn_explosion(
         ParticleEffect::new(assets.explosion_trails_effect.clone()),
         EffectParent::new(explosion_entity),
     ));
-}
-
-fn handle_explosion_visual_effect(
-    q: Query<(Entity, &Transform), With<ExplosionVisualEffectMarker>>,
-    mut commands: Commands,
-    assets: Res<ExplosionAssets>,
-) {
-    for (entity, transform) in q {
-        commands.entity(entity).despawn();
-
-        let explosion_entity = commands
-            .spawn((
-                transform.clone(),
-                ParticleEffect::new(assets.explosion_effect.clone()),
-            ))
-            .id();
-
-        commands.spawn((
-            ParticleEffect::new(assets.explosion_trails_effect.clone()),
-            EffectParent::new(explosion_entity),
-        ));
-    }
 }
 
 fn explosion_effect() -> EffectAsset {
