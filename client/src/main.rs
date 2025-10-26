@@ -234,7 +234,11 @@ pub struct PlayerClient {
 
 impl PlayerClient {
     pub fn get_bevy_color(&self) -> Color {
-        match self.color {
+        PlayerClient::player_color_to_bevy(self.color)
+    }
+
+    pub fn player_color_to_bevy(player_color: PlayerColor) -> Color {
+        match player_color {
             PlayerColor::Blue => Color::from(BLUE_400),
             PlayerColor::Green => Color::from(GREEN_400),
             PlayerColor::Red => Color::from(RED_400),

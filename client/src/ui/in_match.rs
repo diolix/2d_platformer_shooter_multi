@@ -22,7 +22,10 @@ impl Plugin for InMatchUiPlugin {
 struct RootNode;
 
 fn spawn_match_ui(mut commands: Commands, q: Query<&PlayerClient>) {
-    let clients_id: Vec<ClientId> = q.iter().map(|player_client| player_client.id).collect();
+    let clients_id: Vec<(ClientId, String)> = q
+        .iter()
+        .map(|player_client| (player_client.id, player_client.pseudo.clone()))
+        .collect();
 
     commands.spawn((
         RootNode,
@@ -30,7 +33,7 @@ fn spawn_match_ui(mut commands: Commands, q: Query<&PlayerClient>) {
             height: Val::Percent(100.),
             width: Val::Percent(100.),
             justify_content: JustifyContent::Center,
-            align_items: AlignItems::End,
+            align_items: AlignItems::Start,
             ..default()
         },
         Children::spawn((Spawn((
@@ -41,7 +44,11 @@ fn spawn_match_ui(mut commands: Commands, q: Query<&PlayerClient>) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            Children::spawn(SpawnIter(clients_id.into_iter().map(player_hp_ui))),
+            Children::spawn(SpawnIter(
+                clients_id
+                    .into_iter()
+                    .map(|(id, pseudo)| player_hp_ui(id, pseudo)),
+            )),
         )),)),
     ));
 }
@@ -53,8 +60,8 @@ struct PlayerHpUi {
 
 const MAX_HP_WIDTH: f32 = 140.;
 
-fn player_hp_ui(client_id: ClientId) -> impl Bundle {
-    let text = format!("Player {}", client_id.to_string());
+fn player_hp_ui(client_id: ClientId, pseudo: String) -> impl Bundle {
+    let text = pseudo;
 
     (
         Node {

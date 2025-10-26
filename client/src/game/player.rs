@@ -1,10 +1,11 @@
-use bevy::{color::palettes::css::LIGHT_GRAY, prelude::*};
+use bevy::{platform::collections::HashMap, prelude::*};
 use nalgebra::{Vector2, vector};
 use rapier2d::prelude::{ColliderBuilder, InteractionGroups, RigidBodyBuilder};
-use shared::ClientId;
+use shared::{ClientId, PlayerColor};
+use strum::IntoEnumIterator;
 
 use crate::{
-    SendMessage, ValidInputSchedule,
+    PlayerClient, SendMessage, ValidInputSchedule,
     audio::{PlaySound, Sounds},
     game::{PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP},
     network::CurrentStepInputs,
@@ -77,7 +78,7 @@ pub struct PlayerJumpVelocity(pub Vector2<f32>);
 #[derive(Debug, Resource)]
 struct PlayerAsset {
     mesh: Handle<Mesh>,
-    mat: Handle<ColorMaterial>,
+    player_colors: HashMap<PlayerColor, Handle<ColorMaterial>>,
 }
 
 impl FromWorld for PlayerAsset {
@@ -85,11 +86,19 @@ impl FromWorld for PlayerAsset {
         let mesh = world
             .resource_mut::<Assets<Mesh>>()
             .add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT));
-        let mat = world
-            .resource_mut::<Assets<ColorMaterial>>()
-            .add(Color::from(LIGHT_GRAY));
 
-        Self { mesh, mat }
+        let mut player_colors = HashMap::<PlayerColor, Handle<ColorMaterial>>::new();
+        for player_color in PlayerColor::iter() {
+            let color_materials = world
+                .resource_mut::<Assets<ColorMaterial>>()
+                .add(PlayerClient::player_color_to_bevy(player_color));
+            player_colors.insert(player_color, color_materials);
+        }
+
+        Self {
+            mesh,
+            player_colors,
+        }
     }
 }
 
@@ -101,10 +110,15 @@ pub struct SpawnPlayer {
 
 fn on_player_spawn(
     event: On<SpawnPlayer>,
+    q: Query<&PlayerClient>,
     mut commands: Commands,
     assets: Res<PlayerAsset>,
     mut physics_state: ResMut<PhysicsStates>,
 ) {
+    let player_client = q
+        .iter()
+        .find(|player_client| player_client.id == event.client_id)
+        .unwrap();
     commands.spawn((
         Player::new(event.client_id),
         PlayerMovementVelocity::default(),
@@ -113,7 +127,13 @@ fn on_player_spawn(
         PlayerJumpVelocity::default(),
         Transform::from_translation(vec3(event.translation.x, event.translation.y, 0.)),
         Mesh2d(assets.mesh.clone()),
-        MeshMaterial2d(assets.mat.clone()),
+        MeshMaterial2d(
+            assets
+                .player_colors
+                .get(&player_client.color)
+                .unwrap()
+                .clone(),
+        ),
         PhysicPosition(event.translation),
         physics_state.register_rb(
             RigidBodyBuilder::dynamic()
