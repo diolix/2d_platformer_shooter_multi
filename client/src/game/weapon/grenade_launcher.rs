@@ -19,6 +19,7 @@ pub fn register_normal_gun(mut commands: Commands, mut manager: ResMut<WeaponsMa
 
     manager.register_weapon(
         "grenade launcher".to_string(),
+        10,
         WeaponEventHandler { on_spawn, on_shoot },
     );
 

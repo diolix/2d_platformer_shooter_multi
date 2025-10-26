@@ -24,6 +24,7 @@ mod laser_gun;
 const SHOOT_TIMER: u8 = 60;
 const ROTOR_LOCAL_Y: f32 = 0.5;
 const WEAPON_PICKUP_TIMER: u64 = 1;
+const NO_WEAPON_ID: &'static str = "no weapon";
 
 pub struct WeaponPlugin;
 
@@ -54,14 +55,35 @@ pub struct WeaponEventHandler {
     pub on_shoot: Entity,
 }
 
-#[derive(Debug, Resource, Default)]
+#[derive(Debug, Resource)]
 pub struct WeaponsManager {
-    weapons: HashMap<WeaponId, WeaponEventHandler>,
+    weapons: HashMap<WeaponId, (u8, WeaponEventHandler)>,
+}
+
+impl Default for WeaponsManager {
+    fn default() -> Self {
+        let mut weapons = HashMap::<WeaponId, WeaponEventHandler>::new();
+        weapons.insert(
+            NO_WEAPON_ID.to_string(),
+            WeaponEventHandler {
+                on_spawn: Entity::PLACEHOLDER,
+                on_shoot: Entity::PLACEHOLDER,
+            },
+        );
+        Self {
+            weapons: Default::default(),
+        }
+    }
 }
 
 impl WeaponsManager {
-    pub fn register_weapon(&mut self, id: String, events_handler: WeaponEventHandler) {
-        self.weapons.insert(id, events_handler);
+    pub fn register_weapon(
+        &mut self,
+        id: String,
+        munition: u8,
+        events_handler: WeaponEventHandler,
+    ) {
+        self.weapons.insert(id, (munition, events_handler));
     }
 }
 
@@ -88,6 +110,7 @@ struct PlayerWeapon {
     id: WeaponId,
     rotor: f32,
     shoot_step_timer: u8,
+    munition: u8,
 }
 
 #[derive(Debug, Component)]
@@ -173,10 +196,16 @@ fn apply_gun_rotation(
 fn handle_shoot(
     inputs: Res<CurrentStepInputs>,
     q_player: Query<(&Player, &mut PlayerWeapon, &PhysicPosition, &RigidBodyComp)>,
+    mut q_visuals: Query<(&WeaponVisual, &mut Svg2d)>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
+    asset_server: Res<AssetServer>,
 ) {
     for (player, mut weapon, physic_pos, rbc) in q_player {
+        if weapon.id == NO_WEAPON_ID.to_string() {
+            continue;
+        }
+
         if weapon.shoot_step_timer > 0 {
             weapon.shoot_step_timer -= 1;
             continue;
@@ -187,7 +216,9 @@ fn handle_shoot(
             continue;
         }
 
-        if let Some(shoot_events) = manager.weapons.get(&weapon.id) {
+        if let Some((_, shoot_events)) = manager.weapons.get(&weapon.id) {
+            weapon.munition -= 1;
+
             let shoot_event_entity = shoot_events.on_shoot;
             weapon.shoot_step_timer = SHOOT_TIMER;
 
@@ -200,6 +231,15 @@ fn handle_shoot(
                 direction,
                 player_coll: rbc.coll_handle,
             });
+
+            if weapon.munition == 0 {
+                let (_, mut svg) = q_visuals
+                    .iter_mut()
+                    .find(|(weapon_visual, _)| weapon_visual.client_id == player.id)
+                    .unwrap();
+                svg.0 = asset_server.load("sprite/empty.svg");
+                weapon.id = NO_WEAPON_ID.to_string();
+            }
         }
     }
 }
@@ -286,16 +326,15 @@ fn handle_weapon_pickup_by_player(
                 let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
                 let weapon_id = weapon_id_vec.get(weapon_id_index).unwrap();
 
-                let weapon_id = &&"grenade launcher".to_string();
-
-                if let Some(events_handler) = manager.weapons.get(*weapon_id) {
+                if let Some((munition, events_handler)) = manager.weapons.get(*weapon_id) {
                     weapon.id = weapon_id.to_string();
                     commands.trigger(SpawnWeapon {
                         entity: events_handler.on_spawn,
                         client_id: player.id,
                     });
+                    weapon.munition = *munition;
+                    weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
                 }
-                weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
             }
         }
     }
