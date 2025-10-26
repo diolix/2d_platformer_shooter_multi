@@ -14,13 +14,15 @@ pub struct Lobby {
 }
 
 impl Lobby {
-    pub fn new(owner_client_id: &ClientId, rand_seed: u64) -> Self {
+    pub fn new(owner_client_id: &ClientId, owner_pseudo: String, rand_seed: u64) -> Self {
         Lobby {
             first_match: false,
             owner: *owner_client_id,
             participants: vec![Participant {
                 client_id: *owner_client_id,
                 ready: false,
+                pseudo: owner_pseudo,
+                color: shared::PlayerColor::Blue,
             }],
             rand_seed,
         }

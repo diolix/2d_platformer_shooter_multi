@@ -7,6 +7,16 @@ pub type LobbyId = u8;
 pub struct Participant {
     pub client_id: ClientId,
     pub ready: bool,
+    pub pseudo: String,
+    pub color: PlayerColor,
+}
+
+#[derive(Debug, PartialEq, Encode, Decode, Clone, Copy)]
+pub enum PlayerColor {
+    Blue,
+    Green,
+    Red,
+    Yellow,
 }
 
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
@@ -39,9 +49,9 @@ impl CustomSerialisation<Self> for ServerToClientMessage {
 
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
 pub enum ClientToServerMessage {
-    Ready,
-    CreateLobby,
-    JoinLobby { lobby_id: LobbyId },
+    UpdateSelfClient { ready: bool },
+    CreateLobby { owner_pseudo: String },
+    JoinLobby { lobby_id: LobbyId, pseudo: String },
     MatchFinished,
 }
 

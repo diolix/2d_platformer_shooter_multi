@@ -5,6 +5,7 @@ use shared::CustomSerialisation;
 use shared::DatagramPacketClientReceived;
 use shared::DatagramsPacketClientSend;
 use shared::Participant;
+use shared::PlayerColor;
 use shared::ServerToClientMessage;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -82,14 +83,26 @@ async fn main() -> Result<()> {
 
         if let Ok(msg) = rx_received_stream.try_recv() {
             match ClientToServerMessage::deserialize(msg.value).0 {
-                ClientToServerMessage::Ready => {
-                    on_client_ready(&msg.client_id, &mut clients, &mut lobbies)?;
+                ClientToServerMessage::UpdateSelfClient { ready } => {
+                    on_participant_update(&msg.client_id, ready, &mut clients, &mut lobbies)?;
                 }
-                ClientToServerMessage::CreateLobby => {
-                    on_create_lobby(&msg.client_id, &mut clients, &mut lobbies, rng.rand())?;
+                ClientToServerMessage::CreateLobby { owner_pseudo } => {
+                    on_create_lobby(
+                        &msg.client_id,
+                        owner_pseudo,
+                        &mut clients,
+                        &mut lobbies,
+                        rng.rand(),
+                    )?;
                 }
-                ClientToServerMessage::JoinLobby { lobby_id } => {
-                    on_joined_lobby(&msg.client_id, &lobby_id, &mut clients, &mut lobbies)?;
+                ClientToServerMessage::JoinLobby { lobby_id, pseudo } => {
+                    on_joined_lobby(
+                        &msg.client_id,
+                        pseudo,
+                        &lobby_id,
+                        &mut clients,
+                        &mut lobbies,
+                    )?;
                 }
                 ClientToServerMessage::MatchFinished => {
                     on_match_finished(&msg.client_id, &mut clients, &mut lobbies)?;
@@ -152,8 +165,9 @@ async fn handle_new_connection(
     }
 }
 
-fn on_client_ready(
+fn on_participant_update(
     client_id: &ClientId,
+    ready: bool,
     clients: &mut Clients,
     lobbies: &mut Lobbies,
 ) -> Result<()> {
@@ -169,7 +183,7 @@ fn on_client_ready(
         .iter_mut()
         .find(|participant| participant.client_id == *client_id)
         .unwrap()
-        .ready = true;
+        .ready = ready;
 
     info!("set client ready");
 
@@ -211,11 +225,12 @@ fn on_client_ready(
 
 fn on_create_lobby(
     client_id: &ClientId,
+    owner_pseudo: String,
     clients: &mut Clients,
     lobbies: &mut Lobbies,
     seed: u64,
 ) -> Result<()> {
-    let lobby = Lobby::new(client_id, seed);
+    let lobby = Lobby::new(client_id, owner_pseudo, seed);
     let participants = lobby.participants.clone();
     let lobby_id_created = lobbies.insert(lobby);
 
@@ -239,6 +254,7 @@ fn on_create_lobby(
 
 fn on_joined_lobby(
     client_id: &ClientId,
+    pseudo: String,
     lobby_id: &ClientId,
     clients: &mut Clients,
     lobbies: &mut Lobbies,
@@ -250,6 +266,8 @@ fn on_joined_lobby(
     lobby.participants.push(Participant {
         client_id: *client_id,
         ready: false,
+        pseudo,
+        color: PlayerColor::Red,
     });
 
     client.tx_send_stream.try_send(SendStreamAsyncMsg(

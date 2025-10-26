@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use shared::ClientToServerMessage;
 
-use crate::{CurrentLobby, GlobalState, PlayerClient, SendMessage};
+use crate::{GlobalState, PlayerClient, SelfId, SendMessage};
 
 pub struct InLobbyUiPlugin;
 
@@ -15,25 +15,49 @@ impl Plugin for InLobbyUiPlugin {
     }
 }
 
-fn ui(mut contexts: EguiContexts, q_player: Query<&PlayerClient>, mut commands: Commands) {
+fn ui(
+    mut contexts: EguiContexts,
+    q_player: Query<&PlayerClient>,
+    self_id: Res<SelfId>,
+    mut commands: Commands,
+) {
     match contexts.ctx_mut() {
         Ok(contexts) => {
             egui::Window::new("Lobby").show(contexts, |ui| {
                 // Liste de tous les joueurs
                 for player in q_player.iter() {
                     // Détermine le label selon le rôle
-                    let label = player.id.to_string();
+                    let label = player.pseudo.to_string();
+
+                    let color = match player.color {
+                        shared::PlayerColor::Blue => egui::Color32::BLUE,
+                        shared::PlayerColor::Green => egui::Color32::GREEN,
+                        shared::PlayerColor::Red => egui::Color32::RED,
+                        shared::PlayerColor::Yellow => egui::Color32::YELLOW,
+                    };
 
                     // Affiche le label et le status de ready
                     ui.horizontal(|ui| {
                         ui.label(label);
+
+                        let (rect, _response) =
+                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 3.0, color);
+
                         let ready_text = if player.ready { "ready" } else { "not ready" };
                         ui.label(ready_text);
                     });
                 }
 
+                let self_client = q_player
+                    .iter()
+                    .find(|player_client| player_client.id == **self_id)
+                    .unwrap();
+
                 if ui.button("Ready").clicked() {
-                    commands.trigger(SendMessage(ClientToServerMessage::Ready));
+                    commands.trigger(SendMessage(ClientToServerMessage::UpdateSelfClient {
+                        ready: !self_client.ready,
+                    }));
                 }
             });
         }

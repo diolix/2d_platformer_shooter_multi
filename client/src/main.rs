@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use bevy::{
+    color::palettes::tailwind::{BLUE_400, GREEN_400, RED_400, YELLOW_400},
     ecs::schedule::{ExecutorKind, ScheduleLabel},
     prelude::*,
     window::PrimaryWindow,
@@ -10,7 +11,7 @@ use bevy_rand::{global::GlobalRng, plugin::EntropyPlugin, prelude::WyRand};
 use bevy_svg::SvgPlugin;
 use nalgebra::Vector2;
 use rand_core::SeedableRng;
-use shared::{ClientId, ClientToServerMessage, Input, LobbyId, ServerToClientMessage};
+use shared::{ClientId, ClientToServerMessage, Input, LobbyId, PlayerColor, ServerToClientMessage};
 
 use crate::{
     audio::GameAudioPlugin,
@@ -150,6 +151,8 @@ fn on_received_server_message(
                         commands.spawn(PlayerClient {
                             id: participant.client_id,
                             ready: participant.ready,
+                            pseudo: participant.pseudo.clone(),
+                            color: participant.color,
                         });
                     }
                 }
@@ -175,8 +178,18 @@ fn on_test_gameplay(
 ) {
     next_global_state.set(GlobalState::InLocalTesting);
     commands.insert_resource(SelfId(1));
-    commands.spawn(PlayerClient { id: 1, ready: true });
-    commands.spawn(PlayerClient { id: 2, ready: true });
+    commands.spawn(PlayerClient {
+        id: 1,
+        ready: true,
+        pseudo: "test1".to_string(),
+        color: PlayerColor::Blue,
+    });
+    commands.spawn(PlayerClient {
+        id: 2,
+        ready: true,
+        pseudo: "test2".to_string(),
+        color: PlayerColor::Red,
+    });
 }
 
 fn local_gameplay_testing(
@@ -214,7 +227,20 @@ pub struct SelfId(pub ClientId);
 #[derive(Debug, Component)]
 pub struct PlayerClient {
     id: ClientId,
+    pseudo: String,
+    color: PlayerColor,
     ready: bool,
+}
+
+impl PlayerClient {
+    pub fn get_bevy_color(&self) -> Color {
+        match self.color {
+            PlayerColor::Blue => Color::from(BLUE_400),
+            PlayerColor::Green => Color::from(GREEN_400),
+            PlayerColor::Red => Color::from(RED_400),
+            PlayerColor::Yellow => Color::from(YELLOW_400),
+        }
+    }
 }
 
 #[derive(Debug, Event)]
