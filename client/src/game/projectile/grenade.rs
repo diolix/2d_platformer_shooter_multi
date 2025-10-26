@@ -1,13 +1,13 @@
-use bevy::{prelude::*, state::commands};
+use bevy::prelude::*;
 use bevy_svg::prelude::{Origin, Svg, Svg2d};
 use nalgebra::Vector2;
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle, RigidBodyBuilder};
+use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBodyBuilder};
 
 use crate::{
     SVG_SCALE,
     game::{
+        PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         explosion::SpawnExplosion,
-        player::Player,
         projectile::{Projectile, ProjectileHit},
     },
     physics::{PhysicPosition, PhysicsStates},
@@ -75,7 +75,12 @@ fn spawn_grenade(
                     .linvel(shoot_projectile.lin_vel)
                     .lock_rotations()
                     .build(),
-                ColliderBuilder::ball(GRENADE_RADIUS).build(),
+                ColliderBuilder::ball(GRENADE_RADIUS)
+                    .collision_groups(InteractionGroups::new(
+                        PROJECTILE_COLLISION_GROUP,
+                        PLAYER_COLLISION_GROUP | TERRAIN_COLLISION_GROUP,
+                    ))
+                    .build(),
             ),
         ))
         .id();

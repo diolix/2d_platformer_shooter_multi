@@ -5,13 +5,13 @@ use bevy_rand::prelude::WyRand;
 use bevy_svg::prelude::{Origin, Svg, Svg2d};
 use nalgebra::Vector2;
 use rand_core::RngCore;
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle};
+use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups};
 use shared::ClientId;
 
 use crate::{
     SVG_SCALE, ValidInputSchedule,
     game::{
-        Player,
+        PLAYER_COLLISION_GROUP, Player, WEAPON_PICKUP_COLLISION_GROUP,
         weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
     },
     network::CurrentStepInputs,
@@ -239,6 +239,10 @@ fn on_spawn_weapon_pickup(
         physics.register_sensor(
             ColliderBuilder::ball(1.)
                 .sensor(true)
+                .collision_groups(InteractionGroups::new(
+                    WEAPON_PICKUP_COLLISION_GROUP,
+                    PLAYER_COLLISION_GROUP,
+                ))
                 .position(event.pos.into())
                 .build(),
         ),

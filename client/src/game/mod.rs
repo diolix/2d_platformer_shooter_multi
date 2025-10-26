@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use nalgebra::Vector2;
-use rapier2d::prelude::{ColliderBuilder, RigidBodyBuilder};
+use rapier2d::prelude::{ColliderBuilder, Group, InteractionGroups, RigidBodyBuilder};
 
 use crate::{
     GlobalState, PlayerClient,
@@ -34,6 +34,11 @@ impl Plugin for GamePlugin {
         .add_systems(OnExit(GlobalState::InMatch), despawn_level);
     }
 }
+
+pub const PLAYER_COLLISION_GROUP: Group = Group::GROUP_1;
+pub const WEAPON_PICKUP_COLLISION_GROUP: Group = Group::GROUP_2;
+pub const TERRAIN_COLLISION_GROUP: Group = Group::GROUP_3;
+pub const PROJECTILE_COLLISION_GROUP: Group = Group::GROUP_4;
 
 pub const GRAVITY: Vector2<f32> = Vector2::new(0., -9.81);
 
@@ -105,7 +110,12 @@ fn setup_level(
         MeshMaterial2d(assets.mat.clone()),
         physics_state.register_rb(
             RigidBodyBuilder::fixed().translation(WALL_POS).build(),
-            ColliderBuilder::cuboid(WALL_WIDTH / 2., WALL_HEIGHT / 2.).build(),
+            ColliderBuilder::cuboid(WALL_WIDTH / 2., WALL_HEIGHT / 2.)
+                .collision_groups(InteractionGroups::new(
+                    TERRAIN_COLLISION_GROUP,
+                    PLAYER_COLLISION_GROUP,
+                ))
+                .build(),
         ),
     ));
 

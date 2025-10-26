@@ -3,6 +3,13 @@ use bevy_hanabi::EffectAsset;
 use bevy_hanabi::prelude::*;
 use nalgebra::Vector2;
 
+use crate::game::player::Player;
+use crate::game::player::PlayerEjectionVelocity;
+use crate::physics;
+use crate::physics::PhysicPosition;
+use crate::physics::PhysicsStates;
+use crate::physics::RigidBodyComp;
+
 pub struct ExplosionPlugin;
 
 impl Plugin for ExplosionPlugin {
@@ -40,20 +47,17 @@ pub struct SpawnExplosion {
     pub position: Vector2<f32>,
 }
 
-#[derive(Debug, Component)]
-struct ExplosionVisualEffectMarker;
-
 fn on_spawn_explosion(
     event: On<SpawnExplosion>,
     mut commands: Commands,
     assets: Res<ExplosionAssets>,
+    mut q: Query<(&PhysicPosition, &RigidBodyComp, &mut PlayerEjectionVelocity)>,
+    physics: Res<PhysicsStates>,
 ) {
     // commands.spawn((
     //     AudioPlayer::new(assets.sound.clone()),
     //     PlaybackSettings::DESPAWN,
     // ));
-
-    info!("spawn explosion {:?}", event.position);
 
     let explosion_entity = commands
         .spawn((
@@ -67,6 +71,18 @@ fn on_spawn_explosion(
         ParticleEffect::new(assets.explosion_trails_effect.clone()),
         EffectParent::new(explosion_entity),
     ));
+
+    let shape = rapier2d::prelude::Ball::new(10.);
+
+    for coll_handle in physics.intersection_shape(&shape, event.position, vec![]) {
+        if let Some((physic_pos, _, mut ejection_velocity)) = q
+            .iter_mut()
+            .find(|(_, rbc, _)| rbc.coll_handle == coll_handle)
+        {
+            let dir = (**physic_pos - event.position).normalize();
+            **ejection_velocity = dir * 30.;
+        }
+    }
 }
 
 fn explosion_effect() -> EffectAsset {

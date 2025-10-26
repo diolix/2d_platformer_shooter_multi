@@ -133,6 +133,31 @@ impl PhysicsStates {
         query_pipeline.cast_shape(&shape_pos, dir, shape, options)
     }
 
+    pub fn intersection_shape(
+        &self,
+        shape: &dyn Shape,
+        pos: Vector2<f32>,
+        excludes_rb: Vec<RigidBodyHandle>,
+    ) -> Vec<ColliderHandle> {
+        let shape_pos = Isometry::new(pos, 0.);
+        let mut filter = QueryFilter::new();
+        for rb in excludes_rb {
+            filter = filter.exclude_rigid_body(rb);
+        }
+
+        let query_pipeline = self.broad_phase.as_query_pipeline(
+            self.narrow_phase.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            filter,
+        );
+
+        query_pipeline
+            .intersect_shape(shape_pos, shape)
+            .map(|(coll_handle, _)| coll_handle.clone())
+            .collect()
+    }
+
     pub fn apply_impulse(
         &mut self,
         rb_handle: RigidBodyHandle,

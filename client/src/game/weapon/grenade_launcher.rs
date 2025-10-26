@@ -9,7 +9,7 @@ use crate::game::{
 const GUN_LOCAL_X: f32 = -1.;
 const GUN_LOCAL_Y: f32 = 2.5;
 const PROJECTILE_SPAWN_DISTANCE: f32 = 2.;
-const PROJECTILE_SPEED: f32 = 50.;
+const PROJECTILE_SPEED: f32 = 25.;
 
 pub fn register_normal_gun(mut commands: Commands, mut manager: ResMut<WeaponsManager>) {
     let on_spawn = commands.spawn(()).id();
