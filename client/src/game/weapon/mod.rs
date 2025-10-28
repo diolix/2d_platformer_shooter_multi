@@ -23,7 +23,7 @@ mod laser_gun;
 
 const SHOOT_TIMER: u8 = 60;
 const ROTOR_LOCAL_Y: f32 = 0.5;
-const WEAPON_PICKUP_TIMER: u64 = 1;
+const WEAPON_PICKUP_TIMER: u64 = 400;
 const NO_WEAPON_ID: &'static str = "no weapon";
 
 pub struct WeaponPlugin;
@@ -105,12 +105,23 @@ impl FromWorld for WeaponPickupAsset {
     }
 }
 
-#[derive(Debug, Component, Default)]
+#[derive(Debug, Component)]
 struct PlayerWeapon {
     id: WeaponId,
     rotor: f32,
     shoot_step_timer: u8,
     munition: u8,
+}
+
+impl Default for PlayerWeapon {
+    fn default() -> Self {
+        Self {
+            id: NO_WEAPON_ID.to_string(),
+            rotor: Default::default(),
+            shoot_step_timer: Default::default(),
+            munition: Default::default(),
+        }
+    }
 }
 
 #[derive(Debug, Component)]
@@ -321,6 +332,11 @@ fn handle_weapon_pickup_by_player(
             });
 
             if let Some((player, _, mut weapon)) = opt_player {
+                info!("weapon_id: {}", weapon.id);
+                if weapon.id != NO_WEAPON_ID.to_string() {
+                    continue;
+                }
+
                 let mut weapon_id_vec: Vec<&WeaponId> = manager.weapons.keys().collect();
                 weapon_id_vec.sort_by(|a, b| a.cmp(b));
                 let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
