@@ -28,7 +28,6 @@ impl Plugin for GamePlugin {
             ProjectilePlugin,
             PlayerPlugin,
         ))
-        .init_resource::<WallAsset>()
         .add_systems(OnEnter(GlobalState::InMatch), setup_level)
         .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
         .add_systems(OnExit(GlobalState::InMatch), despawn_level);
@@ -45,29 +44,16 @@ pub const GRAVITY: Vector2<f32> = Vector2::new(0., -9.81);
 const SPACE_BETWEEN_PLAYERS: f32 = 30.;
 const PLAYER_Y_POS: f32 = 0.;
 
-//Walls
-const WALL_POS: Vector2<f32> = Vector2::new(0., -20.);
-const WALL_HEIGHT: f32 = 4.;
-const WALL_WIDTH: f32 = 110.;
+//Main Floor
+const FLOOR_POS: Vector2<f32> = Vector2::new(0., -20.);
+const FLOOR_HEIGHT: f32 = 2.;
+const FLOOR_WIDTH: f32 = 85.;
 
-#[derive(Debug, Resource)]
-struct WallAsset {
-    mesh: Handle<Mesh>,
-    mat: Handle<ColorMaterial>,
-}
-
-impl FromWorld for WallAsset {
-    fn from_world(world: &mut World) -> Self {
-        let mesh = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Rectangle::new(WALL_WIDTH, WALL_HEIGHT));
-        let mat = world
-            .resource_mut::<Assets<ColorMaterial>>()
-            .add(Color::WHITE);
-
-        Self { mesh, mat }
-    }
-}
+//Small Platform
+const PLATFORM_SPACING: f32 = 22.;
+const PLATFORM_WIDTH: f32 = 18.;
+const PLATFORM_HEIGHT: f32 = 2.;
+const PLATFORM_Y_POS: f32 = -8.;
 
 fn despawn_level(
     mut commands: Commands,
@@ -90,7 +76,8 @@ fn setup_level(
     mut commands: Commands,
     mut physics_state: ResMut<PhysicsStates>,
     q: Query<&PlayerClient>,
-    assets: Res<WallAsset>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
     info!("setup level");
     let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
@@ -103,14 +90,52 @@ fn setup_level(
         position.x += SPACE_BETWEEN_PLAYERS;
     }
 
+    let mat = materials.add(Color::WHITE);
+
     //spawn wall
     commands.spawn((
-        Transform::from_translation(vec3(WALL_POS.x, WALL_POS.y, 0.)),
-        Mesh2d(assets.mesh.clone()),
-        MeshMaterial2d(assets.mat.clone()),
+        Transform::from_translation(vec3(FLOOR_POS.x, FLOOR_POS.y, 0.)),
+        Mesh2d(meshes.add(Rectangle::new(FLOOR_WIDTH, FLOOR_HEIGHT))),
+        MeshMaterial2d(mat.clone()),
         physics_state.register_rb(
-            RigidBodyBuilder::fixed().translation(WALL_POS).build(),
-            ColliderBuilder::cuboid(WALL_WIDTH / 2., WALL_HEIGHT / 2.)
+            RigidBodyBuilder::fixed().translation(FLOOR_POS).build(),
+            ColliderBuilder::cuboid(FLOOR_WIDTH / 2., FLOOR_HEIGHT / 2.)
+                .collision_groups(InteractionGroups::new(
+                    TERRAIN_COLLISION_GROUP,
+                    PLAYER_COLLISION_GROUP,
+                ))
+                .build(),
+        ),
+    ));
+
+    let platform_mesh = meshes.add(Rectangle::new(PLATFORM_WIDTH, PLATFORM_HEIGHT));
+
+    commands.spawn((
+        Transform::from_translation(vec3(-PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
+        Mesh2d(platform_mesh.clone()),
+        MeshMaterial2d(mat.clone()),
+        physics_state.register_rb(
+            RigidBodyBuilder::fixed()
+                .translation(Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS))
+                .build(),
+            ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
+                .collision_groups(InteractionGroups::new(
+                    TERRAIN_COLLISION_GROUP,
+                    PLAYER_COLLISION_GROUP,
+                ))
+                .build(),
+        ),
+    ));
+
+    commands.spawn((
+        Transform::from_translation(vec3(PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
+        Mesh2d(platform_mesh.clone()),
+        MeshMaterial2d(mat.clone()),
+        physics_state.register_rb(
+            RigidBodyBuilder::fixed()
+                .translation(Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS))
+                .build(),
+            ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
                 .collision_groups(InteractionGroups::new(
                     TERRAIN_COLLISION_GROUP,
                     PLAYER_COLLISION_GROUP,
@@ -121,6 +146,12 @@ fn setup_level(
 
     //spawn weapon pick up
     commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(0., -5.),
+        pos: Vector2::new(0., -17.),
+    });
+    commands.trigger(SpawnWeaponPickup {
+        pos: Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
+    });
+    commands.trigger(SpawnWeaponPickup {
+        pos: Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
     });
 }

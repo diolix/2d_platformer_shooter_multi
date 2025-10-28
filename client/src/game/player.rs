@@ -34,7 +34,7 @@ impl Plugin for PlayerPlugin {
 }
 
 const PLAYER_ACCELERATION: f32 = 0.7;
-const PLAYER_MAX_SPEED: f32 = 8.;
+const PLAYER_MAX_SPEED: f32 = 9.;
 const PLAYER_DECELERATION: f32 = 0.7;
 const PLAYER_RADIUS: f32 = 1.;
 const PLAYER_HEIGHT: f32 = 2.;
