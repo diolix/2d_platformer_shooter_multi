@@ -7,7 +7,7 @@ use crate::{
     SVG_SCALE, ValidInputSchedule,
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
-        player::Player,
+        player::{Player, PlayerTakeDamage},
         projectile::{Projectile, ProjectileHit},
     },
     physics::{PhysicPosition, PhysicsStates},
@@ -15,7 +15,7 @@ use crate::{
 
 pub struct LaserPlugin;
 
-const LASER_DAMAGE: u8 = 10;
+const LASER_DAMAGE: f32 = 10.;
 const LASER_RADIUS: f32 = 0.5;
 const LASER_LIFETIME: u32 = 120;
 
@@ -97,11 +97,14 @@ fn spawn_laser(
 fn on_hit(event: On<ProjectileHit>, mut commands: Commands, mut q_player: Query<&mut Player>) {
     commands.entity(event.entity).despawn();
     if let Some(client_id) = event.opt_player_hit {
-        let mut player = q_player
+        let player = q_player
             .iter_mut()
             .find(|player| player.id == client_id)
             .unwrap();
-        player.hp -= LASER_DAMAGE as f32;
+        commands.trigger(PlayerTakeDamage {
+            client_id: player.id,
+            amount: LASER_DAMAGE,
+        });
     }
 }
 

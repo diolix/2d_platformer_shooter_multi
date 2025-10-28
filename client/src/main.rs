@@ -14,14 +14,12 @@ use rand_core::SeedableRng;
 use shared::{ClientId, ClientToServerMessage, Input, LobbyId, PlayerColor, ServerToClientMessage};
 
 use crate::{
-    audio::GameAudioPlugin,
     game::{GamePlugin, player::Player},
     network::{CurrentStepInputs, NetworkPlugin, StepInputs, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin},
     ui::GameUiPlugin,
 };
 
-mod audio;
 pub mod game;
 mod network;
 mod physics;
@@ -42,7 +40,6 @@ fn main() {
             NetworkPlugin,
             PhysicsPlugin,
             GameUiPlugin,
-            GameAudioPlugin,
             SvgPlugin,
             GamePlugin,
         ))

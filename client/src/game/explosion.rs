@@ -3,9 +3,7 @@ use bevy_hanabi::EffectAsset;
 use bevy_hanabi::prelude::*;
 use nalgebra::Vector2;
 
-use crate::game::player::Player;
 use crate::game::player::PlayerEjectionVelocity;
-use crate::physics;
 use crate::physics::PhysicPosition;
 use crate::physics::PhysicsStates;
 use crate::physics::RigidBodyComp;
@@ -54,10 +52,10 @@ fn on_spawn_explosion(
     mut q: Query<(&PhysicPosition, &RigidBodyComp, &mut PlayerEjectionVelocity)>,
     physics: Res<PhysicsStates>,
 ) {
-    // commands.spawn((
-    //     AudioPlayer::new(assets.sound.clone()),
-    //     PlaybackSettings::DESPAWN,
-    // ));
+    commands.spawn((
+        AudioPlayer::new(assets.sound.clone()),
+        PlaybackSettings::DESPAWN,
+    ));
 
     let explosion_entity = commands
         .spawn((

@@ -6,7 +6,6 @@ use strum::IntoEnumIterator;
 
 use crate::{
     PlayerClient, SendMessage, ValidInputSchedule,
-    audio::{PlaySound, Sounds},
     game::{PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP},
     network::CurrentStepInputs,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
@@ -29,7 +28,8 @@ impl Plugin for PlayerPlugin {
                     handle_dead_players,
                 ),
             )
-            .add_observer(on_player_spawn);
+            .add_observer(on_player_spawn)
+            .add_observer(on_player_take_damage);
     }
 }
 
@@ -41,7 +41,7 @@ const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_IMPULSE: f32 = 20.;
 const EJECTION_DECCELERATION: f32 = 1.;
 const JUMP_TIMER: u8 = 10;
-pub const PLAYER_MAX_HP: f32 = 10.;
+pub const PLAYER_MAX_HP: f32 = 50.;
 const GRAVITY_FORCE: f32 = 0.2;
 
 #[derive(Debug, Component, Clone)]
@@ -79,6 +79,9 @@ pub struct PlayerJumpVelocity(pub Vector2<f32>);
 struct PlayerAsset {
     mesh: Handle<Mesh>,
     player_colors: HashMap<PlayerColor, Handle<ColorMaterial>>,
+    jump_sound: Handle<AudioSource>,
+    take_damage_sound: Handle<AudioSource>,
+    death_sound: Handle<AudioSource>,
 }
 
 impl FromWorld for PlayerAsset {
@@ -86,6 +89,16 @@ impl FromWorld for PlayerAsset {
         let mesh = world
             .resource_mut::<Assets<Mesh>>()
             .add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT));
+
+        let jump_sound = world.resource_mut::<AssetServer>().load("sound/jump.mp3");
+
+        let take_damage_sound = world
+            .resource_mut::<AssetServer>()
+            .load("sound/take_damage.mp3");
+
+        let death_sound = world
+            .resource_mut::<AssetServer>()
+            .load("sound/player_death.mp3");
 
         let mut player_colors = HashMap::<PlayerColor, Handle<ColorMaterial>>::new();
         for player_color in PlayerColor::iter() {
@@ -98,6 +111,9 @@ impl FromWorld for PlayerAsset {
         Self {
             mesh,
             player_colors,
+            jump_sound,
+            take_damage_sound,
+            death_sound,
         }
     }
 }
@@ -152,6 +168,39 @@ fn on_player_spawn(
     ));
 }
 
+#[derive(Debug, Event)]
+pub struct PlayerTakeDamage {
+    pub client_id: ClientId,
+    pub amount: f32,
+}
+
+fn on_player_take_damage(
+    event: On<PlayerTakeDamage>,
+    mut q: Query<(Entity, &mut Player)>,
+    mut commands: Commands,
+    assets: Res<PlayerAsset>,
+) {
+    let (player_entity, mut player) = q
+        .iter_mut()
+        .find(|(_, player)| player.id == event.client_id)
+        .unwrap();
+
+    player.hp -= event.amount;
+
+    if player.hp <= 0.0 {
+        commands.entity(player_entity).despawn();
+        commands.spawn((
+            AudioPlayer::new(assets.death_sound.clone()),
+            PlaybackSettings::DESPAWN,
+        ));
+    } else {
+        commands.spawn((
+            AudioPlayer::new(assets.take_damage_sound.clone()),
+            PlaybackSettings::DESPAWN,
+        ));
+    }
+}
+
 fn update_players_grounded(
     q: Query<(&PhysicPosition, &RigidBodyComp, &mut Player)>,
     physics_state: Res<PhysicsStates>,
@@ -176,6 +225,7 @@ fn handle_player_jump(
     q: Query<(&mut Player, &mut PlayerJumpVelocity)>,
     step_inputs: Res<CurrentStepInputs>,
     mut commands: Commands,
+    assets: Res<PlayerAsset>,
 ) {
     for (mut player, mut jump_velocity) in q {
         let mut jump_norm = jump_velocity.norm();
@@ -199,7 +249,10 @@ fn handle_player_jump(
 
         **jump_velocity = Vector2::new(0., PLAYER_JUMP_IMPULSE);
         player.jump_step_timer = JUMP_TIMER;
-        commands.trigger(PlaySound(Sounds::Jump));
+        commands.spawn((
+            AudioPlayer::new(assets.jump_sound.clone()),
+            PlaybackSettings::DESPAWN,
+        ));
     }
 }
 
@@ -272,13 +325,6 @@ fn handle_player_velocity(
 }
 
 fn handle_dead_players(mut commands: Commands, q: Query<(Entity, &Player)>) {
-    for (entity, player) in q {
-        if player.hp <= 0. {
-            info!("despawn player entity");
-            commands.entity(entity).despawn();
-            commands.trigger(PlaySound(Sounds::PlayerDeath));
-        }
-    }
     if q.iter().filter(|(_, player)| player.hp > 0.).count() <= 1 {
         commands.trigger(SendMessage(shared::ClientToServerMessage::MatchFinished));
     }
