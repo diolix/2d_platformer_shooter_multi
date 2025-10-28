@@ -3,7 +3,9 @@ use bevy_hanabi::EffectAsset;
 use bevy_hanabi::prelude::*;
 use nalgebra::Vector2;
 
+use crate::game::player::Player;
 use crate::game::player::PlayerEjectionVelocity;
+use crate::game::player::PlayerTakeDamage;
 use crate::physics::PhysicPosition;
 use crate::physics::PhysicsStates;
 use crate::physics::RigidBodyComp;
@@ -16,6 +18,8 @@ impl Plugin for ExplosionPlugin {
             .add_observer(on_spawn_explosion);
     }
 }
+
+const EXPLOSION_DAMAGE: f32 = 10.;
 
 #[derive(Debug, Resource)]
 struct ExplosionAssets {
@@ -49,7 +53,12 @@ fn on_spawn_explosion(
     event: On<SpawnExplosion>,
     mut commands: Commands,
     assets: Res<ExplosionAssets>,
-    mut q: Query<(&PhysicPosition, &RigidBodyComp, &mut PlayerEjectionVelocity)>,
+    mut q: Query<(
+        &PhysicPosition,
+        &RigidBodyComp,
+        &mut PlayerEjectionVelocity,
+        &Player,
+    )>,
     physics: Res<PhysicsStates>,
 ) {
     commands.spawn((
@@ -70,15 +79,19 @@ fn on_spawn_explosion(
         EffectParent::new(explosion_entity),
     ));
 
-    let shape = rapier2d::prelude::Ball::new(10.);
+    let shape = rapier2d::prelude::Ball::new(8.);
 
     for coll_handle in physics.intersection_shape(&shape, event.position, vec![]) {
-        if let Some((physic_pos, _, mut ejection_velocity)) = q
+        if let Some((physic_pos, _, mut ejection_velocity, player)) = q
             .iter_mut()
-            .find(|(_, rbc, _)| rbc.coll_handle == coll_handle)
+            .find(|(_, rbc, _, _)| rbc.coll_handle == coll_handle)
         {
             let dir = (**physic_pos - event.position).normalize();
             **ejection_velocity = dir * 30.;
+            commands.trigger(PlayerTakeDamage {
+                client_id: player.id,
+                amount: EXPLOSION_DAMAGE,
+            });
         }
     }
 }
@@ -155,7 +168,7 @@ fn explosion_trails_effect() -> EffectAsset {
     let init_lifetime = SetAttributeModifier::new(Attribute::LIFETIME, lifetime);
 
     // Add constant downward acceleration to simulate gravity
-    let accel = writer.lit(Vec3::Y * -4.).expr();
+    let accel = writer.lit(Vec3::Y * -6.).expr();
     let update_accel = AccelModifier::new(accel);
 
     // Orient particle toward its velocity to create a cheap 1-particle trail
