@@ -25,6 +25,7 @@ impl Plugin for PlayerPlugin {
                     handle_player_movement,
                     handle_ejection_decceleration,
                     handle_player_velocity,
+                    handle_death_fall,
                     handle_dead_players,
                 ),
             )
@@ -321,6 +322,17 @@ fn handle_player_velocity(
             **movement_velocity + **ejection_velocity + **gravity_velocity + **jump_velocity,
             true,
         );
+    }
+}
+
+fn handle_death_fall(q: Query<(&PhysicPosition, &Player)>, mut commands: Commands) {
+    for (pos, player) in q {
+        if pos.y < -30. {
+            commands.trigger(PlayerTakeDamage {
+                client_id: player.id,
+                amount: PLAYER_MAX_HP,
+            });
+        }
     }
 }
 
