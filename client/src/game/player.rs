@@ -21,10 +21,7 @@ impl Plugin for PlayerPlugin {
                 (
                     update_players_grounded,
                     handle_player_jump,
-                    //handle_player_gravity,
                     handle_player_movement,
-                    //handle_ejection_decceleration,
-                    //handle_player_velocity,
                     handle_death_fall,
                     handle_dead_players,
                 ),
@@ -43,10 +40,8 @@ const AIR_DECELERATION: f32 = 0.01;
 const PLAYER_RADIUS: f32 = 1.;
 const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_IMPULSE: f32 = 120.;
-const EJECTION_DECCELERATION: f32 = 1.;
 const JUMP_TIMER: u8 = 10;
 pub const PLAYER_MAX_HP: f32 = 50.;
-const GRAVITY_FORCE: f32 = 0.2;
 
 #[derive(Debug, Component, Clone)]
 pub struct Player {
@@ -294,17 +289,6 @@ fn handle_player_movement(
                 rb.linvel() + Vector2::new(input_dir as f32 * acceleration, 0.),
                 true,
             );
-        }
-    }
-}
-
-fn handle_ejection_decceleration(q: Query<&mut PlayerEjectionVelocity>) {
-    for mut velocity in q {
-        let norm = velocity.norm();
-        if norm > EJECTION_DECCELERATION {
-            **velocity = velocity.normalize() * (velocity.norm() - EJECTION_DECCELERATION);
-        } else {
-            **velocity = Vector2::zeros();
         }
     }
 }

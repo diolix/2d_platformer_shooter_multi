@@ -13,9 +13,7 @@ use crate::{
     physics::{PhysicPosition, PhysicsStates},
 };
 
-const DAMAGE: u8 = 10;
 const PROJECTILE_RADIUS: f32 = 0.5;
-const LIFE_TIME: u8 = 120;
 const EXPLOSION_RADIUS: f32 = 8.;
 const EXPLOSION_EJECTION_INTENSITY: f32 = 100.;
 
