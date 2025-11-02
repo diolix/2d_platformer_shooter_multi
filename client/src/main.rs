@@ -197,7 +197,7 @@ fn local_gameplay_testing(
     mouse_input_res: Res<ButtonInput<MouseButton>>,
     mut current_step_input: ResMut<CurrentStepInputs>,
 ) {
-    let (player_pos, _) = q_player.iter().next().unwrap();
+    let (player_pos, _) = q_player.iter().find(|(_, player)| player.id == 1).unwrap();
     let cursor_pos = match q_window.cursor_position() {
         Some(cursor_viewport) => {
             let (cam, cam_t) = q_cam.into_inner();

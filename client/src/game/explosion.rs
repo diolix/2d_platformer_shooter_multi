@@ -4,7 +4,6 @@ use bevy_hanabi::prelude::*;
 use nalgebra::Vector2;
 
 use crate::game::player::Player;
-use crate::game::player::PlayerEjectionVelocity;
 use crate::game::player::PlayerTakeDamage;
 use crate::physics::PhysicPosition;
 use crate::physics::PhysicsStates;
@@ -46,6 +45,8 @@ impl FromWorld for ExplosionAssets {
 
 #[derive(Debug, Event)]
 pub struct SpawnExplosion {
+    pub ejection_intensity: f32,
+    pub radius: f32,
     pub position: Vector2<f32>,
 }
 
@@ -53,13 +54,8 @@ fn on_spawn_explosion(
     event: On<SpawnExplosion>,
     mut commands: Commands,
     assets: Res<ExplosionAssets>,
-    mut q: Query<(
-        &PhysicPosition,
-        &RigidBodyComp,
-        &mut PlayerEjectionVelocity,
-        &Player,
-    )>,
-    physics: Res<PhysicsStates>,
+    mut q: Query<(&PhysicPosition, &RigidBodyComp, &Player)>,
+    mut physics: ResMut<PhysicsStates>,
 ) {
     commands.spawn((
         AudioPlayer::new(assets.sound.clone()),
@@ -79,15 +75,23 @@ fn on_spawn_explosion(
         EffectParent::new(explosion_entity),
     ));
 
-    let shape = rapier2d::prelude::Ball::new(8.);
+    let shape = rapier2d::prelude::Ball::new(event.radius);
 
     for coll_handle in physics.intersection_shape(&shape, event.position, vec![]) {
-        if let Some((physic_pos, _, mut ejection_velocity, player)) = q
+        let coll = &physics.colliders[coll_handle];
+        let coll_parent = match coll.parent() {
+            Some(rb) => rb,
+            None => continue,
+        };
+
+        let rb = &mut physics.bodies[coll_parent];
+        let dir = (rb.translation() - event.position).normalize();
+        rb.apply_impulse(dir * event.ejection_intensity, true);
+
+        if let Some((_, _, player)) = q
             .iter_mut()
-            .find(|(_, rbc, _, _)| rbc.coll_handle == coll_handle)
+            .find(|(_, rbc, _)| rbc.coll_handle == coll_handle)
         {
-            let dir = (**physic_pos - event.position).normalize();
-            **ejection_velocity = dir * 30.;
             commands.trigger(PlayerTakeDamage {
                 client_id: player.id,
                 amount: EXPLOSION_DAMAGE,

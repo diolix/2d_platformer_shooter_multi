@@ -82,7 +82,6 @@ fn setup_level(
     info!("setup level");
     let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
     for player_client in q.iter() {
-        info!("spawn player {}", player_client.id);
         commands.trigger(SpawnPlayer {
             client_id: player_client.id,
             translation: position,
