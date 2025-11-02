@@ -20,7 +20,7 @@ impl Plugin for PlayerPlugin {
                 ValidInputSchedule,
                 (
                     update_players_grounded,
-                    //handle_player_jump,
+                    handle_player_jump,
                     //handle_player_gravity,
                     handle_player_movement,
                     //handle_ejection_decceleration,
@@ -34,12 +34,15 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-const PLAYER_ACCELERATION: f32 = 0.7;
-const PLAYER_MAX_SPEED: f32 = 9.;
-const PLAYER_DECELERATION: f32 = 0.7;
+const GROUND_ACCELERATION: f32 = 0.7;
+const GROUND_MAX_SPEED: f32 = 9.;
+const GROUND_DECELERATION: f32 = 0.5;
+const AIR_ACCELERATION: f32 = 0.7;
+const AIR_MAX_SPEED: f32 = 9.;
+const AIR_DECELERATION: f32 = 0.7;
 const PLAYER_RADIUS: f32 = 1.;
 const PLAYER_HEIGHT: f32 = 2.;
-const PLAYER_JUMP_IMPULSE: f32 = 20.;
+const PLAYER_JUMP_IMPULSE: f32 = 120.;
 const EJECTION_DECCELERATION: f32 = 1.;
 const JUMP_TIMER: u8 = 10;
 pub const PLAYER_MAX_HP: f32 = 50.;
@@ -65,16 +68,7 @@ impl Player {
 }
 
 #[derive(Debug, Component, Deref, DerefMut, Default)]
-struct PlayerMovementVelocity(Vector2<f32>);
-
-#[derive(Debug, Component, Deref, DerefMut, Default)]
-struct PlayerGravityVelocity(Vector2<f32>);
-
-#[derive(Debug, Component, Deref, DerefMut, Default)]
 pub struct PlayerEjectionVelocity(pub Vector2<f32>);
-
-#[derive(Debug, Component, Deref, DerefMut, Default)]
-pub struct PlayerJumpVelocity(pub Vector2<f32>);
 
 #[derive(Debug, Resource)]
 struct PlayerAsset {
@@ -140,10 +134,7 @@ fn on_player_spawn(
     info!("spawn player {}", player_client.id);
     commands.spawn((
         Player::new(event.client_id),
-        PlayerMovementVelocity::default(),
-        PlayerGravityVelocity::default(),
         PlayerEjectionVelocity::default(),
-        PlayerJumpVelocity::default(),
         Transform::from_translation(vec3(event.translation.x, event.translation.y, 0.)),
         Mesh2d(assets.mesh.clone()),
         MeshMaterial2d(
@@ -218,7 +209,11 @@ fn update_players_grounded(
             player_state.is_grounded = collider
                 .collision_groups()
                 .memberships
-                .contains(TERRAIN_COLLISION_GROUP);
+                .contains(TERRAIN_COLLISION_GROUP)
+                || collider
+                    .collision_groups()
+                    .memberships
+                    .contains(PLAYER_COLLISION_GROUP);
         } else {
             player_state.is_grounded = false;
         }
@@ -226,21 +221,13 @@ fn update_players_grounded(
 }
 
 fn handle_player_jump(
-    q: Query<(&mut Player, &mut PlayerJumpVelocity)>,
+    q: Query<(&mut Player, &RigidBodyComp)>,
+    mut physics: ResMut<PhysicsStates>,
     step_inputs: Res<CurrentStepInputs>,
     mut commands: Commands,
     assets: Res<PlayerAsset>,
 ) {
-    for (mut player, mut jump_velocity) in q {
-        let mut jump_norm = jump_velocity.norm();
-        if jump_velocity.norm() > 0.5 {
-            jump_norm -= 0.4;
-            **jump_velocity = jump_velocity.normalize() * jump_norm;
-            continue;
-        } else {
-            **jump_velocity = Vector2::zeros();
-        }
-
+    for (mut player, rbc) in q {
         if player.jump_step_timer > 0 {
             player.jump_step_timer -= 1;
             continue;
@@ -251,7 +238,8 @@ fn handle_player_jump(
             continue;
         }
 
-        **jump_velocity = Vector2::new(0., PLAYER_JUMP_IMPULSE);
+        let rb = &mut physics.bodies[rbc.rb_handle];
+        rb.apply_impulse(Vector2::new(0., PLAYER_JUMP_IMPULSE), true);
         player.jump_step_timer = JUMP_TIMER;
         commands.spawn((
             AudioPlayer::new(assets.jump_sound.clone()),
@@ -266,9 +254,6 @@ fn handle_player_movement(
     step_inputs: Res<CurrentStepInputs>,
 ) {
     for (player, rbc) in q {
-        if !player.is_grounded {
-            continue;
-        }
         let input = step_inputs.get_input(&player.id);
         // 1. == right -1. == left
         let input_dir = if input.left {
@@ -279,44 +264,36 @@ fn handle_player_movement(
             0
         };
 
-        info!("input dir {input_dir}");
-
         let rb = &mut physics.bodies[rbc.rb_handle];
 
-        if rb.linvel().x > PLAYER_MAX_SPEED || rb.linvel().x < -PLAYER_MAX_SPEED {
-            info!("lin vel x {}", rb.linvel().x);
-            info!("apply speed limitation");
-            let linvel_lenght = rb.linvel().norm();
-            rb.set_linvel(
-                rb.linvel().normalize() * (linvel_lenght - PLAYER_DECELERATION),
-                true,
-            );
-        } else if input_dir == 0
-            && (rb.linvel().x > 2. * PLAYER_DECELERATION
-                || rb.linvel().x < 2. * -PLAYER_DECELERATION)
+        let (max_speed, deceleration, acceleration) = if player.is_grounded {
+            (GROUND_MAX_SPEED, GROUND_DECELERATION, GROUND_ACCELERATION)
+        } else {
+            (AIR_MAX_SPEED, AIR_DECELERATION, AIR_ACCELERATION)
+        };
+        let direction = if rb.linvel().x > 0. { 1. } else { -1. };
+        if input_dir == 0
+            && (rb.linvel().x > 2. * deceleration || rb.linvel().x < 2. * -deceleration)
         {
-            info!("apply deceleration");
-            let linvel_lenght = rb.linvel().norm();
             rb.set_linvel(
-                rb.linvel().normalize() * (linvel_lenght - PLAYER_DECELERATION),
+                rb.linvel() - Vector2::new(deceleration * direction, 0.),
                 true,
             );
         } else if input_dir != 0 {
-            info!("apply acceleration");
+            if direction == input_dir as f32 {
+                if direction == 1. && rb.linvel().x > max_speed {
+                    continue;
+                }
+
+                if direction == -1. && rb.linvel().x < -max_speed {
+                    continue;
+                }
+            }
+
             rb.set_linvel(
-                rb.linvel() + Vector2::new(input_dir as f32 * PLAYER_ACCELERATION, 0.),
+                rb.linvel() + Vector2::new(input_dir as f32 * acceleration, 0.),
                 true,
             );
-        }
-    }
-}
-
-fn handle_player_gravity(q: Query<(&Player, &mut PlayerGravityVelocity)>) {
-    for (player, mut gravity_velocity) in q {
-        if player.is_grounded {
-            **gravity_velocity = Vector2::zeros();
-        } else {
-            **gravity_velocity += Vector2::new(0., -GRAVITY_FORCE);
         }
     }
 }
@@ -329,25 +306,6 @@ fn handle_ejection_decceleration(q: Query<&mut PlayerEjectionVelocity>) {
         } else {
             **velocity = Vector2::zeros();
         }
-    }
-}
-
-fn handle_player_velocity(
-    q: Query<(
-        &RigidBodyComp,
-        &PlayerMovementVelocity,
-        &PlayerEjectionVelocity,
-        &PlayerGravityVelocity,
-        &PlayerJumpVelocity,
-    )>,
-    mut physics: ResMut<PhysicsStates>,
-) {
-    for (rbc, movement_velocity, ejection_velocity, gravity_velocity, jump_velocity) in q {
-        let rb = &mut physics.bodies[rbc.rb_handle];
-        rb.set_linvel(
-            **movement_velocity + **ejection_velocity + **gravity_velocity + **jump_velocity,
-            true,
-        );
     }
 }
 
