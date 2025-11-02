@@ -13,9 +13,11 @@ use crate::{
     physics::{PhysicPosition, PhysicsStates},
 };
 
-const GRENADE_DAMAGE: u8 = 10;
-const GRENADE_RADIUS: f32 = 0.5;
-const GRENADE_LIFE_TIME: u8 = 120;
+const DAMAGE: u8 = 10;
+const PROJECTILE_RADIUS: f32 = 0.5;
+const LIFE_TIME: u8 = 120;
+const EXPLOSION_RADIUS: f32 = 8.;
+const EXPLOSION_EJECTION_INTENSITY: f32 = 100.;
 
 pub struct GrenadePlugin;
 
@@ -75,7 +77,7 @@ fn spawn_grenade(
                     .linvel(shoot_projectile.lin_vel)
                     .lock_rotations()
                     .build(),
-                ColliderBuilder::ball(GRENADE_RADIUS)
+                ColliderBuilder::ball(PROJECTILE_RADIUS)
                     .collision_groups(InteractionGroups::new(
                         PROJECTILE_COLLISION_GROUP,
                         PLAYER_COLLISION_GROUP | TERRAIN_COLLISION_GROUP,
@@ -97,5 +99,7 @@ fn on_hit(
     commands.entity(event.entity).despawn();
     commands.trigger(SpawnExplosion {
         position: **position,
+        ejection_intensity: EXPLOSION_EJECTION_INTENSITY,
+        radius: EXPLOSION_RADIUS,
     });
 }

@@ -341,7 +341,7 @@ fn handle_weapon_pickup_by_player(
                 weapon_id_vec.sort_by(|a, b| a.cmp(b));
                 let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
                 let weapon_id = weapon_id_vec.get(weapon_id_index).unwrap();
-
+                let weapon_id = &&"grenade launcher".to_string();
                 if let Some((munition, events_handler)) = manager.weapons.get(*weapon_id) {
                     weapon.id = weapon_id.to_string();
                     commands.trigger(SpawnWeapon {
