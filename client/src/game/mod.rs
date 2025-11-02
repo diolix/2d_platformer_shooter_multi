@@ -82,7 +82,6 @@ fn setup_level(
     info!("setup level");
     let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
     for player_client in q.iter() {
-        info!("spawn player {}", player_client.id);
         commands.trigger(SpawnPlayer {
             client_id: player_client.id,
             translation: position,
@@ -108,50 +107,50 @@ fn setup_level(
         ),
     ));
 
-    let platform_mesh = meshes.add(Rectangle::new(PLATFORM_WIDTH, PLATFORM_HEIGHT));
+    // let platform_mesh = meshes.add(Rectangle::new(PLATFORM_WIDTH, PLATFORM_HEIGHT));
 
-    commands.spawn((
-        Transform::from_translation(vec3(-PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
-        Mesh2d(platform_mesh.clone()),
-        MeshMaterial2d(mat.clone()),
-        physics_state.register_rb(
-            RigidBodyBuilder::fixed()
-                .translation(Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS))
-                .build(),
-            ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
-                .collision_groups(InteractionGroups::new(
-                    TERRAIN_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP,
-                ))
-                .build(),
-        ),
-    ));
+    // commands.spawn((
+    //     Transform::from_translation(vec3(-PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
+    //     Mesh2d(platform_mesh.clone()),
+    //     MeshMaterial2d(mat.clone()),
+    //     physics_state.register_rb(
+    //         RigidBodyBuilder::fixed()
+    //             .translation(Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS))
+    //             .build(),
+    //         ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
+    //             .collision_groups(InteractionGroups::new(
+    //                 TERRAIN_COLLISION_GROUP,
+    //                 PLAYER_COLLISION_GROUP,
+    //             ))
+    //             .build(),
+    //     ),
+    // ));
 
-    commands.spawn((
-        Transform::from_translation(vec3(PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
-        Mesh2d(platform_mesh.clone()),
-        MeshMaterial2d(mat.clone()),
-        physics_state.register_rb(
-            RigidBodyBuilder::fixed()
-                .translation(Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS))
-                .build(),
-            ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
-                .collision_groups(InteractionGroups::new(
-                    TERRAIN_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP,
-                ))
-                .build(),
-        ),
-    ));
+    // commands.spawn((
+    //     Transform::from_translation(vec3(PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
+    //     Mesh2d(platform_mesh.clone()),
+    //     MeshMaterial2d(mat.clone()),
+    //     physics_state.register_rb(
+    //         RigidBodyBuilder::fixed()
+    //             .translation(Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS))
+    //             .build(),
+    //         ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
+    //             .collision_groups(InteractionGroups::new(
+    //                 TERRAIN_COLLISION_GROUP,
+    //                 PLAYER_COLLISION_GROUP,
+    //             ))
+    //             .build(),
+    //     ),
+    // ));
 
     //spawn weapon pick up
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(0., -17.),
-    });
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
-    });
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
-    });
+    // commands.trigger(SpawnWeaponPickup {
+    //     pos: Vector2::new(0., -17.),
+    // });
+    // commands.trigger(SpawnWeaponPickup {
+    //     pos: Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
+    // });
+    // commands.trigger(SpawnWeaponPickup {
+    //     pos: Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
+    // });
 }

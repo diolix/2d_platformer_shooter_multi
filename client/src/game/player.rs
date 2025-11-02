@@ -20,11 +20,11 @@ impl Plugin for PlayerPlugin {
                 ValidInputSchedule,
                 (
                     update_players_grounded,
-                    handle_player_jump,
-                    handle_player_gravity,
+                    //handle_player_jump,
+                    //handle_player_gravity,
                     handle_player_movement,
-                    handle_ejection_decceleration,
-                    handle_player_velocity,
+                    //handle_ejection_decceleration,
+                    //handle_player_velocity,
                     handle_death_fall,
                     handle_dead_players,
                 ),
@@ -136,6 +136,8 @@ fn on_player_spawn(
         .iter()
         .find(|player_client| player_client.id == event.client_id)
         .unwrap();
+
+    info!("spawn player {}", player_client.id);
     commands.spawn((
         Player::new(event.client_id),
         PlayerMovementVelocity::default(),
@@ -156,13 +158,14 @@ fn on_player_spawn(
             RigidBodyBuilder::dynamic()
                 .translation(event.translation)
                 .lock_rotations()
-                .can_sleep(false)
-                .gravity_scale(0.)
+                .gravity_scale(1.)
                 .build(),
             ColliderBuilder::capsule_y(PLAYER_HEIGHT / 2., PLAYER_RADIUS)
                 .collision_groups(InteractionGroups::new(
                     PLAYER_COLLISION_GROUP,
-                    TERRAIN_COLLISION_GROUP | WEAPON_PICKUP_COLLISION_GROUP,
+                    TERRAIN_COLLISION_GROUP
+                        | WEAPON_PICKUP_COLLISION_GROUP
+                        | PLAYER_COLLISION_GROUP,
                 ))
                 .build(),
         ),
@@ -258,10 +261,14 @@ fn handle_player_jump(
 }
 
 fn handle_player_movement(
-    q: Query<(&Player, &mut PlayerMovementVelocity)>,
+    q: Query<(&Player, &RigidBodyComp)>,
+    mut physics: ResMut<PhysicsStates>,
     step_inputs: Res<CurrentStepInputs>,
 ) {
-    for (player, mut movement_velocity) in q {
+    for (player, rbc) in q {
+        if !player.is_grounded {
+            continue;
+        }
         let input = step_inputs.get_input(&player.id);
         // 1. == right -1. == left
         let input_dir = if input.left {
@@ -271,16 +278,35 @@ fn handle_player_movement(
         } else {
             0
         };
-        let player_dir = if movement_velocity.x > 0. { 1. } else { -1. };
 
-        if movement_velocity.x.abs() > PLAYER_MAX_SPEED {
-            movement_velocity.x = PLAYER_MAX_SPEED * player_dir;
-        } else if movement_velocity.x.abs() <= PLAYER_DECELERATION && input_dir == 0 {
-            movement_velocity.x = 0.;
-        } else if input_dir == 0 {
-            movement_velocity.x += PLAYER_DECELERATION * -player_dir
-        } else {
-            movement_velocity.x += PLAYER_ACCELERATION * (input_dir as f32);
+        info!("input dir {input_dir}");
+
+        let rb = &mut physics.bodies[rbc.rb_handle];
+
+        if rb.linvel().x > PLAYER_MAX_SPEED || rb.linvel().x < -PLAYER_MAX_SPEED {
+            info!("lin vel x {}", rb.linvel().x);
+            info!("apply speed limitation");
+            let linvel_lenght = rb.linvel().norm();
+            rb.set_linvel(
+                rb.linvel().normalize() * (linvel_lenght - PLAYER_DECELERATION),
+                true,
+            );
+        } else if input_dir == 0
+            && (rb.linvel().x > 2. * PLAYER_DECELERATION
+                || rb.linvel().x < 2. * -PLAYER_DECELERATION)
+        {
+            info!("apply deceleration");
+            let linvel_lenght = rb.linvel().norm();
+            rb.set_linvel(
+                rb.linvel().normalize() * (linvel_lenght - PLAYER_DECELERATION),
+                true,
+            );
+        } else if input_dir != 0 {
+            info!("apply acceleration");
+            rb.set_linvel(
+                rb.linvel() + Vector2::new(input_dir as f32 * PLAYER_ACCELERATION, 0.),
+                true,
+            );
         }
     }
 }
