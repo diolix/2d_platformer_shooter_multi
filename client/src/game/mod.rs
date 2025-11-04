@@ -6,6 +6,7 @@ use crate::{
     GlobalState, PlayerClient,
     game::{
         explosion::ExplosionPlugin,
+        gravity::{GravityPlugin, Orbit},
         player::{Player, PlayerPlugin, SpawnPlayer},
         projectile::ProjectilePlugin,
         weapon::{SpawnWeaponPickup, WeaponPlugin},
@@ -14,6 +15,7 @@ use crate::{
 };
 
 mod explosion;
+mod gravity;
 pub mod player;
 mod projectile;
 mod weapon;
@@ -23,6 +25,7 @@ pub struct GamePlugin;
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
+            GravityPlugin,
             WeaponPlugin,
             ExplosionPlugin,
             ProjectilePlugin,
@@ -39,7 +42,7 @@ pub const WEAPON_PICKUP_COLLISION_GROUP: Group = Group::GROUP_2;
 pub const TERRAIN_COLLISION_GROUP: Group = Group::GROUP_3;
 pub const PROJECTILE_COLLISION_GROUP: Group = Group::GROUP_4;
 
-pub const GRAVITY: Vector2<f32> = Vector2::new(0., -9.81);
+pub const GRAVITY: Vector2<f32> = Vector2::new(0., 0.);
 
 const SPACE_BETWEEN_PLAYERS: f32 = 30.;
 const PLAYER_Y_POS: f32 = 0.;
@@ -96,6 +99,14 @@ fn setup_level(
         Transform::from_translation(vec3(FLOOR_POS.x, FLOOR_POS.y, 0.)),
         Mesh2d(meshes.add(Rectangle::new(FLOOR_WIDTH, FLOOR_HEIGHT))),
         MeshMaterial2d(mat.clone()),
+        Orbit {
+            gravity_force: Vector2::new(0., -9.8),
+        },
+        physics_state.register_sensor(
+            ColliderBuilder::cuboid(FLOOR_WIDTH, FLOOR_HEIGHT * 100.)
+                .translation(Vector2::zeros())
+                .build(),
+        ),
         physics_state.register_rb(
             RigidBodyBuilder::fixed().translation(FLOOR_POS).build(),
             ColliderBuilder::cuboid(FLOOR_WIDTH / 2., FLOOR_HEIGHT / 2.)

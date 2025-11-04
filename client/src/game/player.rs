@@ -6,7 +6,10 @@ use strum::IntoEnumIterator;
 
 use crate::{
     PlayerClient, SendMessage, ValidInputSchedule,
-    game::{PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP},
+    game::{
+        PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP,
+        gravity::Orbiter,
+    },
     network::CurrentStepInputs,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
 };
@@ -140,6 +143,7 @@ fn on_player_spawn(
                 .clone(),
         ),
         PhysicPosition(event.translation),
+        Orbiter::default(),
         physics_state.register_rb(
             RigidBodyBuilder::dynamic()
                 .translation(event.translation)
