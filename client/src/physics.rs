@@ -158,6 +158,20 @@ impl PhysicsStates {
             .collect()
     }
 
+    pub fn intersection_collider(&self, coll: ColliderHandle) -> Vec<ColliderHandle> {
+        let mut res = Vec::<ColliderHandle>::new();
+        for (c_1, c_2, intersecting) in self.narrow_phase.intersection_pairs_with(coll) {
+            if !intersecting {
+                continue;
+            }
+
+            let to_add = if c_1 == coll { c_2 } else { c_1 };
+            res.push(to_add);
+        }
+
+        res
+    }
+
     pub fn apply_impulse(
         &mut self,
         rb_handle: RigidBodyHandle,
