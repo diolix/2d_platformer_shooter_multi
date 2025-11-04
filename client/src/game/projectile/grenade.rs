@@ -8,6 +8,7 @@ use crate::{
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         explosion::SpawnExplosion,
+        gravity::{Orbit, Orbiter},
         projectile::{Projectile, ProjectileHit},
     },
     physics::{PhysicPosition, PhysicsStates},
@@ -57,6 +58,7 @@ fn spawn_grenade(
             Svg2d(asset.visual.clone()),
             Origin::Center,
             PhysicPosition(shoot_projectile.translation),
+            Orbiter::default(),
             Transform {
                 translation: vec3(
                     shoot_projectile.translation.x,

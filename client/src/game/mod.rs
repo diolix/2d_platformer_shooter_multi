@@ -94,22 +94,20 @@ fn setup_level(
 
     let mat = materials.add(Color::WHITE);
 
-    //spawn wall
+    //spawn planet
     commands.spawn((
         Transform::from_translation(vec3(FLOOR_POS.x, FLOOR_POS.y, 0.)),
-        Mesh2d(meshes.add(Rectangle::new(FLOOR_WIDTH, FLOOR_HEIGHT))),
+        Mesh2d(meshes.add(Sphere::new(20.))),
         MeshMaterial2d(mat.clone()),
-        Orbit {
-            gravity_force: Vector2::new(0., -9.8),
-        },
+        Orbit::Sphere(18.),
         physics_state.register_sensor(
-            ColliderBuilder::cuboid(FLOOR_WIDTH, FLOOR_HEIGHT * 100.)
+            ColliderBuilder::ball(200.)
                 .translation(Vector2::zeros())
                 .build(),
         ),
         physics_state.register_rb(
             RigidBodyBuilder::fixed().translation(FLOOR_POS).build(),
-            ColliderBuilder::cuboid(FLOOR_WIDTH / 2., FLOOR_HEIGHT / 2.)
+            ColliderBuilder::ball(20.)
                 .collision_groups(InteractionGroups::new(
                     TERRAIN_COLLISION_GROUP,
                     PLAYER_COLLISION_GROUP,
@@ -118,41 +116,41 @@ fn setup_level(
         ),
     ));
 
-    let platform_mesh = meshes.add(Rectangle::new(PLATFORM_WIDTH, PLATFORM_HEIGHT));
+    // let platform_mesh = meshes.add(Rectangle::new(PLATFORM_WIDTH, PLATFORM_HEIGHT));
 
-    commands.spawn((
-        Transform::from_translation(vec3(-PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
-        Mesh2d(platform_mesh.clone()),
-        MeshMaterial2d(mat.clone()),
-        physics_state.register_rb(
-            RigidBodyBuilder::fixed()
-                .translation(Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS))
-                .build(),
-            ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
-                .collision_groups(InteractionGroups::new(
-                    TERRAIN_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP,
-                ))
-                .build(),
-        ),
-    ));
+    // commands.spawn((
+    //     Transform::from_translation(vec3(-PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
+    //     Mesh2d(platform_mesh.clone()),
+    //     MeshMaterial2d(mat.clone()),
+    //     physics_state.register_rb(
+    //         RigidBodyBuilder::fixed()
+    //             .translation(Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS))
+    //             .build(),
+    //         ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
+    //             .collision_groups(InteractionGroups::new(
+    //                 TERRAIN_COLLISION_GROUP,
+    //                 PLAYER_COLLISION_GROUP,
+    //             ))
+    //             .build(),
+    //     ),
+    // ));
 
-    commands.spawn((
-        Transform::from_translation(vec3(PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
-        Mesh2d(platform_mesh.clone()),
-        MeshMaterial2d(mat.clone()),
-        physics_state.register_rb(
-            RigidBodyBuilder::fixed()
-                .translation(Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS))
-                .build(),
-            ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
-                .collision_groups(InteractionGroups::new(
-                    TERRAIN_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP,
-                ))
-                .build(),
-        ),
-    ));
+    // commands.spawn((
+    //     Transform::from_translation(vec3(PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
+    //     Mesh2d(platform_mesh.clone()),
+    //     MeshMaterial2d(mat.clone()),
+    //     physics_state.register_rb(
+    //         RigidBodyBuilder::fixed()
+    //             .translation(Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS))
+    //             .build(),
+    //         ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
+    //             .collision_groups(InteractionGroups::new(
+    //                 TERRAIN_COLLISION_GROUP,
+    //                 PLAYER_COLLISION_GROUP,
+    //             ))
+    //             .build(),
+    //     ),
+    // ));
 
     //spawn weapon pick up
     commands.trigger(SpawnWeaponPickup {

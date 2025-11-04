@@ -25,7 +25,7 @@ impl Plugin for PlayerPlugin {
                     update_players_grounded,
                     handle_player_jump,
                     handle_player_movement,
-                    handle_death_fall,
+                    //handle_death_fall,
                     handle_dead_players,
                 ),
             )
