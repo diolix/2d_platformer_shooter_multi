@@ -52,7 +52,7 @@ const SPACE_BETWEEN_PLAYERS: f32 = 30.;
 const PLAYER_Y_POS: f32 = 0.;
 
 //Main Floor
-const FLOOR_POS: Vector2<f32> = Vector2::new(0., -20.);
+const FLOOR_POS: Vector2<f32> = Vector2::new(0., 0.);
 const FLOOR_HEIGHT: f32 = 2.;
 const FLOOR_WIDTH: f32 = 85.;
 
@@ -101,7 +101,7 @@ fn setup_level(
     //spawn planet
     commands.spawn((
         Transform::from_translation(vec3(FLOOR_POS.x, FLOOR_POS.y, 0.)),
-        Mesh2d(meshes.add(Sphere::new(20.))),
+        Mesh2d(meshes.add(Sphere::new(10.))),
         MeshMaterial2d(mat.clone()),
         Orbit::Sphere(18.),
         physics_state.register_sensor(
@@ -111,7 +111,7 @@ fn setup_level(
         ),
         physics_state.register_rb(
             RigidBodyBuilder::fixed().translation(FLOOR_POS).build(),
-            ColliderBuilder::ball(20.)
+            ColliderBuilder::ball(10.)
                 .collision_groups(InteractionGroups::new(
                     TERRAIN_COLLISION_GROUP,
                     PLAYER_COLLISION_GROUP,

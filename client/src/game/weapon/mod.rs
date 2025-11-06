@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy_rand::prelude::WyRand;
 use bevy_svg::prelude::{Origin, Svg, Svg2d};
-use nalgebra::{RealField, Vector2};
+use nalgebra::{ComplexField, RealField, Vector2};
 use rand_core::RngCore;
 use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBody};
 
@@ -129,6 +129,7 @@ pub struct WeaponVisual {
 
 #[derive(Debug, Component)]
 pub struct WeaponRotor {
+    angle: f32,
     player_entity: Entity,
 }
 
@@ -155,6 +156,7 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server:
     let rotor_entity = commands
         .spawn((
             WeaponRotor {
+                angle: 0.,
                 player_entity: event.entity,
             },
             Transform::default(),
@@ -191,11 +193,11 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server:
 
 fn handle_weapon_transform(
     q_player: Query<(&Player, &RigidBodyComp)>,
-    q_rotor: Query<(&mut Transform, &WeaponRotor)>,
+    q_rotor: Query<(&mut Transform, &mut WeaponRotor)>,
     inputs: Res<CurrentStepInputs>,
     physics: Res<PhysicsStates>,
 ) {
-    for (mut transform, weapon_rotor) in q_rotor {
+    for (mut transform, mut weapon_rotor) in q_rotor {
         let (player, rbc) = q_player.get(weapon_rotor.player_entity).unwrap();
         let input = inputs.get_input(&player.id);
         //let mouse_pos = Vector2::new(input.mouse_pos.x, input.mouse_pos.y);
@@ -205,21 +207,23 @@ fn handle_weapon_transform(
         transform.translation = vec3(translation.x, translation.y, 1.);
 
         let weapon_direction = Vector2::new(input.mouse_pos.x, input.mouse_pos.y) - translation;
-        transform.rotation =
-            Quat::from_rotation_z(RealField::atan2(weapon_direction.y, weapon_direction.x));
+        let angle = RealField::atan2(weapon_direction.y, weapon_direction.x);
+        transform.rotation = Quat::from_rotation_z(angle);
+        weapon_rotor.angle = angle;
     }
 }
 
 fn handle_shoot(
     inputs: Res<CurrentStepInputs>,
-    mut q_player: Query<(&Player, &mut PlayerWeapon, &RigidBodyComp)>,
-    mut q_weapon: Query<(&WeaponVisual, &mut Svg2d)>,
+    mut q_player: Query<(&Player, &mut PlayerWeapon, &RigidBodyComp, &PhysicPosition)>,
+    q_weapon: Query<(&WeaponVisual, &mut Svg2d)>,
+    q_rotor: Query<(&Transform, &WeaponRotor)>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
     asset_server: Res<AssetServer>,
 ) {
     for (weapon_visual, mut svg) in q_weapon {
-        let (player, mut player_weapon, player_rbc) =
+        let (player, mut player_weapon, player_rbc, player_pos) =
             q_player.get_mut(weapon_visual.player_entity).unwrap();
         if player_weapon.id == NO_WEAPON_ID.to_string() {
             continue;
@@ -235,31 +239,36 @@ fn handle_shoot(
             continue;
         }
 
-        // if let Some((_, shoot_events)) = manager.weapons.get(&player_weapon.id) {
-        //     player_weapon.munition -= 1;
+        if let Some((_, shoot_events)) = manager.weapons.get(&player_weapon.id) {
+            player_weapon.munition -= 1;
 
-        //     let shoot_event_entity = shoot_events.on_shoot;
-        //     player_weapon.shoot_step_timer = SHOOT_TIMER;
+            let shoot_event_entity = shoot_events.on_shoot;
+            player_weapon.shoot_step_timer = SHOOT_TIMER;
 
-        //     let rotor_pos = Vector2::new(physic_pos.x, physic_pos.y + WEAPON_LOCAL_Y);
-        //     let direction = Vector2::new(weapon.rotor.cos(), weapon.rotor.sin());
+            let (rotor_transform, rotor) = q_rotor
+                .iter()
+                .find(|(_, rotor)| rotor.player_entity == weapon_visual.player_entity)
+                .unwrap();
 
-        //     commands.trigger(Shoot {
-        //         entity: shoot_event_entity,
-        //         rotor_pos,
-        //         direction,
-        //         player_coll: rbc.coll_handle,
-        //     });
+            let rotor_pos =
+                Vector2::new(rotor_transform.translation.x, rotor_transform.translation.y);
+            let direction = Vector2::new(
+                ComplexField::cos(rotor.angle),
+                ComplexField::sin(rotor.angle),
+            );
+            info!("{:?}", rotor_transform.rotation);
+            commands.trigger(Shoot {
+                entity: shoot_event_entity,
+                rotor_pos,
+                direction,
+                player_coll: player_rbc.coll_handle,
+            });
 
-        //     if weapon.munition == 0 {
-        //         let (_, mut svg) = q_weapon
-        //             .iter_mut()
-        //             .find(|(weapon_visual, _)| weapon_visual.player_entity == player.id)
-        //             .unwrap();
-        //         svg.0 = asset_server.load("sprite/empty.svg");
-        //         weapon.id = NO_WEAPON_ID.to_string();
-        //     }
-        // }
+            if player_weapon.munition == 0 {
+                svg.0 = asset_server.load("sprite/empty.svg");
+                player_weapon.id = NO_WEAPON_ID.to_string();
+            }
+        }
     }
 }
 
