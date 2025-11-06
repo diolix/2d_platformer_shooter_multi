@@ -9,6 +9,7 @@ use crate::{
         gravity::{GravityPlugin, Orbit},
         player::{Player, PlayerPlugin, SpawnPlayer},
         projectile::ProjectilePlugin,
+        test::TestPlugin,
         weapon::{SpawnWeaponPickup, WeaponPlugin},
     },
     physics::{PhysicsStates, RigidBodyComp, SensorComp},
@@ -18,6 +19,7 @@ mod explosion;
 mod gravity;
 pub mod player;
 mod projectile;
+mod test;
 mod weapon;
 
 pub struct GamePlugin;
@@ -30,6 +32,7 @@ impl Plugin for GamePlugin {
             ExplosionPlugin,
             ProjectilePlugin,
             PlayerPlugin,
+            TestPlugin,
         ))
         .add_systems(OnEnter(GlobalState::InMatch), setup_level)
         .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
@@ -41,6 +44,7 @@ pub const PLAYER_COLLISION_GROUP: Group = Group::GROUP_1;
 pub const WEAPON_PICKUP_COLLISION_GROUP: Group = Group::GROUP_2;
 pub const TERRAIN_COLLISION_GROUP: Group = Group::GROUP_3;
 pub const PROJECTILE_COLLISION_GROUP: Group = Group::GROUP_4;
+pub const GRAVITY_FIELD_COLLISION_GROUP: Group = Group::GROUP_5;
 
 pub const GRAVITY: Vector2<f32> = Vector2::new(0., 0.);
 

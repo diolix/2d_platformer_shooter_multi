@@ -3,10 +3,9 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy_rand::prelude::WyRand;
 use bevy_svg::prelude::{Origin, Svg, Svg2d};
-use nalgebra::Vector2;
+use nalgebra::{RealField, Vector2};
 use rand_core::RngCore;
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups};
-use shared::ClientId;
+use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBody};
 
 use crate::{
     SVG_SCALE, ValidInputSchedule,
@@ -22,7 +21,9 @@ mod grenade_launcher;
 mod laser_gun;
 
 const SHOOT_TIMER: u8 = 60;
-const ROTOR_LOCAL_Y: f32 = 0.5;
+const WEAPON_LOCAL_Y: f32 = 1.;
+const WEAPON_LOCAL_X: f32 = 0.;
+const WEAPON_LOCAL_FRONT_OFFSET: f32 = 0.5;
 const WEAPON_PICKUP_TIMER: u64 = 400;
 const NO_WEAPON_ID: &'static str = "no weapon";
 
@@ -36,12 +37,11 @@ impl Plugin for WeaponPlugin {
             .add_systems(
                 ValidInputSchedule,
                 (
-                    apply_gun_rotation,
+                    handle_weapon_transform,
                     handle_shoot,
                     handle_weapon_pickup_by_player,
                 ),
             )
-            .add_systems(Update, sync_rotor_rotation_with_transform)
             .add_observer(on_player_spawn)
             .add_observer(on_spawn_weapon_pickup);
     }
@@ -108,7 +108,6 @@ impl FromWorld for WeaponPickupAsset {
 #[derive(Debug, Component)]
 struct PlayerWeapon {
     id: WeaponId,
-    rotor: f32,
     shoot_step_timer: u8,
     munition: u8,
 }
@@ -117,7 +116,6 @@ impl Default for PlayerWeapon {
     fn default() -> Self {
         Self {
             id: NO_WEAPON_ID.to_string(),
-            rotor: Default::default(),
             shoot_step_timer: Default::default(),
             munition: Default::default(),
         }
@@ -126,19 +124,19 @@ impl Default for PlayerWeapon {
 
 #[derive(Debug, Component)]
 pub struct WeaponVisual {
-    client_id: ClientId,
+    player_entity: Entity,
 }
 
-#[derive(Component)]
-struct WeaponRotor {
-    player_client_id: ClientId,
+#[derive(Debug, Component)]
+pub struct WeaponRotor {
+    player_entity: Entity,
 }
 
 #[derive(Debug, EntityEvent)]
 pub struct SpawnWeapon {
     #[event_target]
     pub entity: Entity,
-    pub client_id: ClientId,
+    pub player_entity: Entity,
 }
 
 #[derive(Debug, EntityEvent)]
@@ -149,76 +147,86 @@ pub struct Shoot {
     pub player_coll: ColliderHandle,
 }
 
-fn on_player_spawn(
-    event: On<Add, Player>,
-    mut commands: Commands,
-    q: Query<&Player>,
-    asset_server: Res<AssetServer>,
-) {
+fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server: Res<AssetServer>) {
     commands
         .entity(event.entity)
         .insert(PlayerWeapon::default());
 
-    let player_client_id = q.get(event.entity).unwrap().id;
-
-    let rotor_id = commands
+    let rotor_entity = commands
         .spawn((
-            Transform::from_translation(vec3(0., ROTOR_LOCAL_Y, 0.)),
-            WeaponRotor { player_client_id },
-            ChildOf(event.entity),
+            WeaponRotor {
+                player_entity: event.entity,
+            },
+            Transform::default(),
         ))
         .id();
 
     commands.spawn((
         WeaponVisual {
-            client_id: player_client_id,
+            player_entity: event.entity,
         },
-        Transform::from_scale(vec3(SVG_SCALE, SVG_SCALE, 1.)),
+        ChildOf(rotor_entity),
+        Transform {
+            scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
+            ..default()
+        },
         Svg2d(asset_server.load("sprite/empty.svg")),
         Origin::Center,
-        ChildOf(rotor_id),
     ));
 }
 
-fn sync_rotor_rotation_with_transform(
-    mut q_rotor: Query<(&mut Transform, &ChildOf), (Without<Player>, With<WeaponRotor>)>,
-    q_player: Query<(Entity, &PlayerWeapon)>,
-) {
-    for (entity, weapon) in q_player {
-        if let Some((mut transform, _)) = q_rotor
-            .iter_mut()
-            .find(|(_, child_of)| child_of.parent() == entity)
-        {
-            transform.rotation = Quat::from_rotation_z(weapon.rotor);
-        }
-    }
-}
+// fn sync_rotor_rotation_with_transform(
+//     mut q_rotor: Query<(&mut Transform, &ChildOf), (Without<Player>, With<WeaponRotor>)>,
+//     q_player: Query<(Entity, &PlayerWeapon)>,
+// ) {
+//     for (entity, weapon) in q_player {
+//         if let Some((mut transform, _)) = q_rotor
+//             .iter_mut()
+//             .find(|(_, child_of)| child_of.parent() == entity)
+//         {
+//             transform.rotation = Quat::from_rotation_z(weapon.rotor);
+//         }
+//     }
+// }
 
-fn apply_gun_rotation(
-    q_player: Query<(&mut PlayerWeapon, &Player)>,
+fn handle_weapon_transform(
+    q_player: Query<(&Player, &RigidBodyComp)>,
+    q_rotor: Query<(&mut Transform, &WeaponRotor)>,
     inputs: Res<CurrentStepInputs>,
+    physics: Res<PhysicsStates>,
 ) {
-    for (mut weapon, player) in q_player {
+    for (mut transform, weapon_rotor) in q_rotor {
+        let (player, rbc) = q_player.get(weapon_rotor.player_entity).unwrap();
         let input = inputs.get_input(&player.id);
-        weapon.rotor = input.gun_rotation;
+        //let mouse_pos = Vector2::new(input.mouse_pos.x, input.mouse_pos.y);
+        let rb: &RigidBody = &physics.bodies[rbc.rb_handle];
+        let translation =
+            rb.rotation() * Vector2::new(WEAPON_LOCAL_X, WEAPON_LOCAL_Y) + rb.translation();
+        transform.translation = vec3(translation.x, translation.y, 1.);
+
+        let weapon_direction = Vector2::new(input.mouse_pos.x, input.mouse_pos.y) - translation;
+        transform.rotation =
+            Quat::from_rotation_z(RealField::atan2(weapon_direction.y, weapon_direction.x));
     }
 }
 
 fn handle_shoot(
     inputs: Res<CurrentStepInputs>,
-    q_player: Query<(&Player, &mut PlayerWeapon, &PhysicPosition, &RigidBodyComp)>,
-    mut q_visuals: Query<(&WeaponVisual, &mut Svg2d)>,
+    mut q_player: Query<(&Player, &mut PlayerWeapon, &RigidBodyComp)>,
+    mut q_weapon: Query<(&WeaponVisual, &mut Svg2d)>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
     asset_server: Res<AssetServer>,
 ) {
-    for (player, mut weapon, physic_pos, rbc) in q_player {
-        if weapon.id == NO_WEAPON_ID.to_string() {
+    for (weapon_visual, mut svg) in q_weapon {
+        let (player, mut player_weapon, player_rbc) =
+            q_player.get_mut(weapon_visual.player_entity).unwrap();
+        if player_weapon.id == NO_WEAPON_ID.to_string() {
             continue;
         }
 
-        if weapon.shoot_step_timer > 0 {
-            weapon.shoot_step_timer -= 1;
+        if player_weapon.shoot_step_timer > 0 {
+            player_weapon.shoot_step_timer -= 1;
             continue;
         }
 
@@ -227,31 +235,31 @@ fn handle_shoot(
             continue;
         }
 
-        if let Some((_, shoot_events)) = manager.weapons.get(&weapon.id) {
-            weapon.munition -= 1;
+        // if let Some((_, shoot_events)) = manager.weapons.get(&player_weapon.id) {
+        //     player_weapon.munition -= 1;
 
-            let shoot_event_entity = shoot_events.on_shoot;
-            weapon.shoot_step_timer = SHOOT_TIMER;
+        //     let shoot_event_entity = shoot_events.on_shoot;
+        //     player_weapon.shoot_step_timer = SHOOT_TIMER;
 
-            let rotor_pos = Vector2::new(physic_pos.x, physic_pos.y + ROTOR_LOCAL_Y);
-            let direction = Vector2::new(weapon.rotor.cos(), weapon.rotor.sin());
+        //     let rotor_pos = Vector2::new(physic_pos.x, physic_pos.y + WEAPON_LOCAL_Y);
+        //     let direction = Vector2::new(weapon.rotor.cos(), weapon.rotor.sin());
 
-            commands.trigger(Shoot {
-                entity: shoot_event_entity,
-                rotor_pos,
-                direction,
-                player_coll: rbc.coll_handle,
-            });
+        //     commands.trigger(Shoot {
+        //         entity: shoot_event_entity,
+        //         rotor_pos,
+        //         direction,
+        //         player_coll: rbc.coll_handle,
+        //     });
 
-            if weapon.munition == 0 {
-                let (_, mut svg) = q_visuals
-                    .iter_mut()
-                    .find(|(weapon_visual, _)| weapon_visual.client_id == player.id)
-                    .unwrap();
-                svg.0 = asset_server.load("sprite/empty.svg");
-                weapon.id = NO_WEAPON_ID.to_string();
-            }
-        }
+        //     if weapon.munition == 0 {
+        //         let (_, mut svg) = q_weapon
+        //             .iter_mut()
+        //             .find(|(weapon_visual, _)| weapon_visual.player_entity == player.id)
+        //             .unwrap();
+        //         svg.0 = asset_server.load("sprite/empty.svg");
+        //         weapon.id = NO_WEAPON_ID.to_string();
+        //     }
+        // }
     }
 }
 
@@ -302,7 +310,7 @@ fn on_spawn_weapon_pickup(
 
 fn handle_weapon_pickup_by_player(
     q_pickup: Query<(&mut WeaponPickUp, &SensorComp, &mut Svg2d)>,
-    mut q_player: Query<(&Player, &RigidBodyComp, &mut PlayerWeapon)>,
+    mut q_player: Query<(Entity, &RigidBodyComp, &mut PlayerWeapon)>,
     physics: Res<PhysicsStates>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
@@ -331,7 +339,7 @@ fn handle_weapon_pickup_by_player(
                 collider_1 == player_rbc.coll_handle || collider_2 == player_rbc.coll_handle
             });
 
-            if let Some((player, _, mut weapon)) = opt_player {
+            if let Some((player_entity, _, mut weapon)) = opt_player {
                 info!("weapon_id: {}", weapon.id);
                 if weapon.id != NO_WEAPON_ID.to_string() {
                     continue;
@@ -346,7 +354,7 @@ fn handle_weapon_pickup_by_player(
                     weapon.id = weapon_id.to_string();
                     commands.trigger(SpawnWeapon {
                         entity: events_handler.on_spawn,
-                        client_id: player.id,
+                        player_entity: player_entity,
                     });
                     weapon.munition = *munition;
                     weapon_pick_up.timer = WEAPON_PICKUP_TIMER;

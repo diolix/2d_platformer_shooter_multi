@@ -105,12 +105,18 @@ impl CustomSerialisation<DatagramPacketClientReceived> for DatagramPacketClientR
 }
 
 #[derive(Debug, Default, Decode, Encode, Clone, PartialEq)]
+pub struct SerializedVector2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Default, Decode, Encode, Clone, PartialEq)]
 pub struct Input {
     pub left: bool,
     pub right: bool,
     pub jump: bool,
     pub shoot: bool,
-    pub gun_rotation: f32,
+    pub mouse_pos: SerializedVector2,
 }
 
 impl CustomSerialisation<Input> for Input {

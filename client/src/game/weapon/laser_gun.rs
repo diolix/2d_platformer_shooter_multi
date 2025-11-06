@@ -48,7 +48,7 @@ fn spawn_visual(
     asset: Res<WeaponAsset>,
 ) {
     for (mut svg, mut origin, mut transform, weapon_visual) in q {
-        if weapon_visual.client_id != event.client_id {
+        if weapon_visual.player_entity != event.player_entity {
             continue;
         }
         info!("spawn laser gun visual");
