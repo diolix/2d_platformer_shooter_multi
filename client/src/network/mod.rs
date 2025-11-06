@@ -9,14 +9,12 @@ use shared::{
 
 use crate::{
     GlobalState, PlayerClient, ReceivedServerMessage, SelfId, SendMessage,
-    game::player::Player,
     network::{
         input::create_input_for_local_player,
         io_layer::{
             DatagramToSend, ReceivedDatagrams, ReceivedStreams, StreamsToSend, WebTransportPlugin,
         },
     },
-    physics::PhysicPosition,
 };
 
 pub mod input;

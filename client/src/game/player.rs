@@ -8,7 +8,7 @@ use shared::{ClientId, PlayerColor};
 use strum::IntoEnumIterator;
 
 use crate::{
-    PlayerClient, SendMessage, ValidInputSchedule,
+    PlayerClient, SelfId, SendMessage, ValidInputSchedule,
     game::{
         PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP,
         gravity::Orbiter,
@@ -47,7 +47,7 @@ const PLAYER_RADIUS: f32 = 1.;
 const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_IMPULSE: f32 = 20.;
 const JUMP_TIMER: u8 = 10;
-pub const PLAYER_MAX_HP: f32 = 5000.;
+pub const PLAYER_MAX_HP: f32 = 20.;
 
 #[derive(Debug, Component, Clone)]
 pub struct Player {
@@ -173,6 +173,7 @@ pub struct PlayerTakeDamage {
 
 fn on_player_take_damage(
     event: On<PlayerTakeDamage>,
+    self_id: Res<SelfId>,
     mut q: Query<(Entity, &mut Player)>,
     mut commands: Commands,
     assets: Res<PlayerAsset>,
@@ -185,6 +186,9 @@ fn on_player_take_damage(
     player.hp -= event.amount;
 
     if player.hp <= 0.0 {
+        if player.id == **self_id {
+            //commands.entity(*camera_entity).remove::<ChildOf>();
+        }
         commands.entity(player_entity).despawn();
         commands.spawn((
             AudioPlayer::new(assets.death_sound.clone()),
@@ -289,17 +293,6 @@ fn handle_player_movement(
             }
 
             rb.set_linvel(rb.linvel() + (input_dir * acceleration), true);
-        }
-    }
-}
-
-fn handle_death_fall(q: Query<(&PhysicPosition, &Player)>, mut commands: Commands) {
-    for (pos, player) in q {
-        if pos.y < -30. {
-            commands.trigger(PlayerTakeDamage {
-                client_id: player.id,
-                amount: PLAYER_MAX_HP,
-            });
         }
     }
 }

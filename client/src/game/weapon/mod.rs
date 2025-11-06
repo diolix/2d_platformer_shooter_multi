@@ -198,7 +198,10 @@ fn handle_weapon_transform(
     physics: Res<PhysicsStates>,
 ) {
     for (mut transform, mut weapon_rotor) in q_rotor {
-        let (player, rbc) = q_player.get(weapon_rotor.player_entity).unwrap();
+        let (player, rbc) = match q_player.get(weapon_rotor.player_entity) {
+            Ok(player) => player,
+            Err(_) => continue,
+        };
         let input = inputs.get_input(&player.id);
         //let mouse_pos = Vector2::new(input.mouse_pos.x, input.mouse_pos.y);
         let rb: &RigidBody = &physics.bodies[rbc.rb_handle];
@@ -224,7 +227,10 @@ fn handle_shoot(
 ) {
     for (weapon_visual, mut svg) in q_weapon {
         let (player, mut player_weapon, player_rbc, player_pos) =
-            q_player.get_mut(weapon_visual.player_entity).unwrap();
+            match q_player.get_mut(weapon_visual.player_entity) {
+                Ok(player) => player,
+                Err(_) => continue,
+            };
         if player_weapon.id == NO_WEAPON_ID.to_string() {
             continue;
         }

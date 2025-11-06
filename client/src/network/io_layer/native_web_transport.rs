@@ -183,7 +183,6 @@ async fn send_stream(rx: Receiver<Vec<u8>>, mut send_streams: SendStream) {
             continue;
         }
 
-        info!("send stream");
         match send_streams.write(&data_to_send).await {
             Ok(_) => (),
             Err(err) => error!("error sending stream {err:?}"),
@@ -258,7 +257,7 @@ fn sync_received_streams(
     match receiver.try_recv() {
         Ok(bytes) => {
             let len = bytes.len();
-            info!("reveived stream {len}");
+
             received_packets.push(bytes)
         }
         Err(err) => {

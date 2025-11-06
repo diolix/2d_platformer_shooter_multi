@@ -4,6 +4,7 @@ use bevy::{
     color::palettes::tailwind::{BLUE_400, GREEN_400, RED_400, YELLOW_400},
     ecs::schedule::{ExecutorKind, ScheduleLabel},
     prelude::*,
+    render::camera::CameraPlugin,
     window::PrimaryWindow,
 };
 use bevy_hanabi::HanabiPlugin;
@@ -14,12 +15,14 @@ use rand_core::SeedableRng;
 use shared::{ClientId, ClientToServerMessage, Input, LobbyId, PlayerColor, ServerToClientMessage};
 
 use crate::{
+    camera::GameCameraPlugin,
     game::{GamePlugin, player::Player},
     network::{CurrentStepInputs, NetworkPlugin, StepInputs, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin},
     ui::GameUiPlugin,
 };
 
+mod camera;
 pub mod game;
 mod network;
 mod physics;
@@ -41,12 +44,12 @@ fn main() {
             PhysicsPlugin,
             GameUiPlugin,
             SvgPlugin,
+            GameCameraPlugin,
             GamePlugin,
         ))
         .insert_resource(Time::<Fixed>::from_seconds(1. / 100.))
         .init_resource::<FpsRes>()
         .init_state::<GlobalState>()
-        .add_systems(Startup, setup_cam)
         .add_systems(
             FixedUpdate,
             valid_input_schedule_runner
@@ -78,21 +81,6 @@ pub enum GlobalState {
 struct CurrentLobby {
     id: LobbyId,
     owner: ClientId,
-}
-
-fn setup_cam(mut commands: Commands) {
-    let mut projection = OrthographicProjection::default_2d();
-    projection.scale = 0.05;
-    commands.spawn((
-        Camera2d,
-        Camera {
-            clear_color: Color::BLACK.into(),
-            ..default()
-        },
-        Projection::Orthographic(projection),
-        Msaa::Sample4,
-        Transform::from_xyz(0., 0., 0.),
-    ));
 }
 
 fn valid_input_schedule_runner(world: &mut World) {
@@ -160,6 +148,7 @@ fn on_received_server_message(
                 return;
             }
 
+            info!("set in lobby");
             next_global_state.set(GlobalState::InLobby);
         }
     };

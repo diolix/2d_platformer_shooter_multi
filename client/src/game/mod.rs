@@ -9,8 +9,7 @@ use crate::{
         gravity::{GravityPlugin, Orbit},
         player::{Player, PlayerPlugin, SpawnPlayer},
         projectile::ProjectilePlugin,
-        test::TestPlugin,
-        weapon::{SpawnWeaponPickup, WeaponPlugin},
+        weapon::{SpawnWeaponPickup, WeaponPlugin, WeaponVisual},
     },
     physics::{PhysicsStates, RigidBodyComp, SensorComp},
 };
@@ -19,7 +18,6 @@ mod explosion;
 mod gravity;
 pub mod player;
 mod projectile;
-mod test;
 mod weapon;
 
 pub struct GamePlugin;
@@ -32,7 +30,6 @@ impl Plugin for GamePlugin {
             ExplosionPlugin,
             ProjectilePlugin,
             PlayerPlugin,
-            TestPlugin,
         ))
         .add_systems(OnEnter(GlobalState::InMatch), setup_level)
         .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
@@ -67,6 +64,7 @@ fn despawn_level(
     mut physics_state: ResMut<PhysicsStates>,
     q_rb: Query<(Entity, &RigidBodyComp)>,
     q_sensor: Query<(Entity, &SensorComp), Without<RigidBodyComp>>,
+    q_weapon: Query<Entity, With<WeaponVisual>>,
 ) {
     for (entity, rbc) in q_rb {
         commands.entity(entity).despawn();
@@ -76,6 +74,10 @@ fn despawn_level(
     for (entity, sensor) in q_sensor {
         commands.entity(entity).despawn();
         physics_state.remove_sensor(sensor.coll_handle);
+    }
+
+    for entity in q_weapon {
+        commands.entity(entity).despawn();
     }
 }
 

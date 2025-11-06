@@ -14,7 +14,8 @@ pub struct ExplosionPlugin;
 impl Plugin for ExplosionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ExplosionAssets>()
-            .add_observer(on_spawn_explosion);
+            .add_observer(on_spawn_explosion)
+            .add_systems(Update, handle_particle_lifetime);
     }
 }
 
@@ -43,6 +44,22 @@ impl FromWorld for ExplosionAssets {
     }
 }
 
+#[derive(Debug, Component, Deref, DerefMut)]
+struct CustomParticleLifetime(Timer);
+
+fn handle_particle_lifetime(
+    mut commands: Commands,
+    time: Res<Time>,
+    q: Query<(Entity, &mut CustomParticleLifetime)>,
+) {
+    for (entity, mut lifetime) in q {
+        lifetime.tick(time.delta());
+        if lifetime.is_finished() {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
 #[derive(Debug, Event)]
 pub struct SpawnExplosion {
     pub ejection_intensity: f32,
@@ -62,18 +79,20 @@ fn on_spawn_explosion(
         PlaybackSettings::DESPAWN,
     ));
 
-    let explosion_entity = commands
-        .spawn((
-            Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
-            ParticleEffect::new(assets.explosion_effect.clone()),
-        ))
-        .id();
+    // let explosion_entity = commands
+    //     .spawn((
+    //         Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
+    //         ParticleEffect::new(assets.explosion_effect.clone()),
+    //         //CustomParticleLifetime(Timer::from_seconds(2., TimerMode::Once)),
+    //     ))
+    //     .id();
 
-    commands.spawn((
-        //Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
-        ParticleEffect::new(assets.explosion_trails_effect.clone()),
-        EffectParent::new(explosion_entity),
-    ));
+    // commands.spawn((
+    //     //Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
+    //     ParticleEffect::new(assets.explosion_trails_effect.clone()),
+    //     EffectParent::new(explosion_entity),
+    //     //CustomParticleLifetime(Timer::from_seconds(2., TimerMode::Once)),
+    // ));
 
     let shape = rapier2d::prelude::Ball::new(event.radius);
 
