@@ -1,6 +1,9 @@
 use bevy::{platform::collections::HashMap, prelude::*};
-use nalgebra::{Vector2, vector};
-use rapier2d::prelude::{ColliderBuilder, InteractionGroups, RigidBodyBuilder};
+use nalgebra::{Rotation2, Vector2, vector};
+use rapier2d::{
+    parry::either::Either::Right,
+    prelude::{ColliderBuilder, InteractionGroups, RigidBodyBuilder},
+};
 use shared::{ClientId, PlayerColor};
 use strum::IntoEnumIterator;
 
@@ -25,7 +28,7 @@ impl Plugin for PlayerPlugin {
                     update_players_grounded,
                     handle_player_jump,
                     handle_player_movement,
-                    handle_death_fall,
+                    //handle_death_fall,
                     handle_dead_players,
                 ),
             )
@@ -34,17 +37,17 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-const GROUND_ACCELERATION: f32 = 0.7;
-const GROUND_MAX_SPEED: f32 = 9.;
+const GROUND_ACCELERATION: f32 = 0.5;
+const GROUND_MAX_SPEED: f32 = 4.;
 const GROUND_DECELERATION: f32 = 0.5;
-const AIR_ACCELERATION: f32 = 0.7;
-const AIR_MAX_SPEED: f32 = 9.;
+const AIR_ACCELERATION: f32 = 0.5;
+const AIR_MAX_SPEED: f32 = 4.;
 const AIR_DECELERATION: f32 = 0.01;
 const PLAYER_RADIUS: f32 = 1.;
 const PLAYER_HEIGHT: f32 = 2.;
-const PLAYER_JUMP_IMPULSE: f32 = 120.;
+const PLAYER_JUMP_IMPULSE: f32 = 20.;
 const JUMP_TIMER: u8 = 10;
-pub const PLAYER_MAX_HP: f32 = 50.;
+pub const PLAYER_MAX_HP: f32 = 5000.;
 
 #[derive(Debug, Component, Clone)]
 pub struct Player {
@@ -201,8 +204,9 @@ fn update_players_grounded(
 ) {
     for (player_pos, rb_c, mut player_state) in q {
         let ball = rapier2d::prelude::Ball::new(PLAYER_RADIUS);
+        let direction = physics_state.bodies[rb_c.rb_handle].rotation() * Vector2::new(0., -1.);
         if let Some((collider_handle, _)) =
-            physics_state.cast_shape(&ball, **player_pos, &vector![0., -1.], vec![rb_c.rb_handle])
+            physics_state.cast_shape(&ball, **player_pos, &direction, vec![rb_c.rb_handle])
         {
             let collider = &physics_state.colliders[collider_handle];
             player_state.is_grounded = collider
@@ -238,7 +242,8 @@ fn handle_player_jump(
         }
 
         let rb = &mut physics.bodies[rbc.rb_handle];
-        rb.apply_impulse(Vector2::new(0., PLAYER_JUMP_IMPULSE), true);
+        let jump_direction = rb.rotation() * Vector2::new(0., PLAYER_JUMP_IMPULSE);
+        rb.apply_impulse(jump_direction, true);
         player.jump_step_timer = JUMP_TIMER;
         commands.spawn((
             AudioPlayer::new(assets.jump_sound.clone()),
@@ -254,45 +259,36 @@ fn handle_player_movement(
 ) {
     for (player, rbc) in q {
         let input = step_inputs.get_input(&player.id);
-        // 1. == right -1. == left
-        let input_dir = if input.left {
-            -1
-        } else if input.right {
-            1
-        } else {
-            0
-        };
 
         let rb = &mut physics.bodies[rbc.rb_handle];
+
+        let right = rb.rotation() * Vector2::new(1., 0.);
+        let dot_product = rb.linvel().dot(&right);
+        let rb_direction = if dot_product > 0. { right } else { -right };
+        let input_dir = if input.left {
+            -right
+        } else if input.right {
+            right
+        } else {
+            Vector2::zeros()
+        };
 
         let (max_speed, deceleration, acceleration) = if player.is_grounded {
             (GROUND_MAX_SPEED, GROUND_DECELERATION, GROUND_ACCELERATION)
         } else {
             (AIR_MAX_SPEED, AIR_DECELERATION, AIR_ACCELERATION)
         };
-        let direction = if rb.linvel().x > 0. { 1. } else { -1. };
-        if input_dir == 0
-            && (rb.linvel().x > 2. * deceleration || rb.linvel().x < 2. * -deceleration)
-        {
-            rb.set_linvel(
-                rb.linvel() - Vector2::new(deceleration * direction, 0.),
-                true,
-            );
-        } else if input_dir != 0 {
-            if direction == input_dir as f32 {
-                if direction == 1. && rb.linvel().x > max_speed {
-                    continue;
-                }
 
-                if direction == -1. && rb.linvel().x < -max_speed {
-                    continue;
-                }
+        let linvel_norm = rb.linvel().norm();
+
+        if input_dir == Vector2::zeros() && linvel_norm > 2. * deceleration {
+            rb.set_linvel(rb.linvel() - (rb_direction * deceleration), true);
+        } else if input_dir != Vector2::zeros() {
+            if rb_direction == input_dir && linvel_norm > max_speed {
+                continue;
             }
 
-            rb.set_linvel(
-                rb.linvel() + Vector2::new(input_dir as f32 * acceleration, 0.),
-                true,
-            );
+            rb.set_linvel(rb.linvel() + (input_dir * acceleration), true);
         }
     }
 }

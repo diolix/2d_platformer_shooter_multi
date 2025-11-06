@@ -9,6 +9,7 @@ use crate::{
         gravity::{GravityPlugin, Orbit},
         player::{Player, PlayerPlugin, SpawnPlayer},
         projectile::ProjectilePlugin,
+        test::TestPlugin,
         weapon::{SpawnWeaponPickup, WeaponPlugin},
     },
     physics::{PhysicsStates, RigidBodyComp, SensorComp},
@@ -18,6 +19,7 @@ mod explosion;
 mod gravity;
 pub mod player;
 mod projectile;
+mod test;
 mod weapon;
 
 pub struct GamePlugin;
@@ -30,6 +32,7 @@ impl Plugin for GamePlugin {
             ExplosionPlugin,
             ProjectilePlugin,
             PlayerPlugin,
+            TestPlugin,
         ))
         .add_systems(OnEnter(GlobalState::InMatch), setup_level)
         .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
@@ -41,6 +44,7 @@ pub const PLAYER_COLLISION_GROUP: Group = Group::GROUP_1;
 pub const WEAPON_PICKUP_COLLISION_GROUP: Group = Group::GROUP_2;
 pub const TERRAIN_COLLISION_GROUP: Group = Group::GROUP_3;
 pub const PROJECTILE_COLLISION_GROUP: Group = Group::GROUP_4;
+pub const GRAVITY_FIELD_COLLISION_GROUP: Group = Group::GROUP_5;
 
 pub const GRAVITY: Vector2<f32> = Vector2::new(0., 0.);
 
@@ -48,7 +52,7 @@ const SPACE_BETWEEN_PLAYERS: f32 = 30.;
 const PLAYER_Y_POS: f32 = 0.;
 
 //Main Floor
-const FLOOR_POS: Vector2<f32> = Vector2::new(0., -20.);
+const FLOOR_POS: Vector2<f32> = Vector2::new(0., 0.);
 const FLOOR_HEIGHT: f32 = 2.;
 const FLOOR_WIDTH: f32 = 85.;
 
@@ -94,22 +98,20 @@ fn setup_level(
 
     let mat = materials.add(Color::WHITE);
 
-    //spawn wall
+    //spawn planet
     commands.spawn((
         Transform::from_translation(vec3(FLOOR_POS.x, FLOOR_POS.y, 0.)),
-        Mesh2d(meshes.add(Rectangle::new(FLOOR_WIDTH, FLOOR_HEIGHT))),
+        Mesh2d(meshes.add(Sphere::new(10.))),
         MeshMaterial2d(mat.clone()),
-        Orbit {
-            gravity_force: Vector2::new(0., -9.8),
-        },
+        Orbit::Sphere(18.),
         physics_state.register_sensor(
-            ColliderBuilder::cuboid(FLOOR_WIDTH, FLOOR_HEIGHT * 100.)
+            ColliderBuilder::ball(200.)
                 .translation(Vector2::zeros())
                 .build(),
         ),
         physics_state.register_rb(
             RigidBodyBuilder::fixed().translation(FLOOR_POS).build(),
-            ColliderBuilder::cuboid(FLOOR_WIDTH / 2., FLOOR_HEIGHT / 2.)
+            ColliderBuilder::ball(10.)
                 .collision_groups(InteractionGroups::new(
                     TERRAIN_COLLISION_GROUP,
                     PLAYER_COLLISION_GROUP,
@@ -118,41 +120,41 @@ fn setup_level(
         ),
     ));
 
-    let platform_mesh = meshes.add(Rectangle::new(PLATFORM_WIDTH, PLATFORM_HEIGHT));
+    // let platform_mesh = meshes.add(Rectangle::new(PLATFORM_WIDTH, PLATFORM_HEIGHT));
 
-    commands.spawn((
-        Transform::from_translation(vec3(-PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
-        Mesh2d(platform_mesh.clone()),
-        MeshMaterial2d(mat.clone()),
-        physics_state.register_rb(
-            RigidBodyBuilder::fixed()
-                .translation(Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS))
-                .build(),
-            ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
-                .collision_groups(InteractionGroups::new(
-                    TERRAIN_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP,
-                ))
-                .build(),
-        ),
-    ));
+    // commands.spawn((
+    //     Transform::from_translation(vec3(-PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
+    //     Mesh2d(platform_mesh.clone()),
+    //     MeshMaterial2d(mat.clone()),
+    //     physics_state.register_rb(
+    //         RigidBodyBuilder::fixed()
+    //             .translation(Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS))
+    //             .build(),
+    //         ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
+    //             .collision_groups(InteractionGroups::new(
+    //                 TERRAIN_COLLISION_GROUP,
+    //                 PLAYER_COLLISION_GROUP,
+    //             ))
+    //             .build(),
+    //     ),
+    // ));
 
-    commands.spawn((
-        Transform::from_translation(vec3(PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
-        Mesh2d(platform_mesh.clone()),
-        MeshMaterial2d(mat.clone()),
-        physics_state.register_rb(
-            RigidBodyBuilder::fixed()
-                .translation(Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS))
-                .build(),
-            ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
-                .collision_groups(InteractionGroups::new(
-                    TERRAIN_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP,
-                ))
-                .build(),
-        ),
-    ));
+    // commands.spawn((
+    //     Transform::from_translation(vec3(PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
+    //     Mesh2d(platform_mesh.clone()),
+    //     MeshMaterial2d(mat.clone()),
+    //     physics_state.register_rb(
+    //         RigidBodyBuilder::fixed()
+    //             .translation(Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS))
+    //             .build(),
+    //         ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
+    //             .collision_groups(InteractionGroups::new(
+    //                 TERRAIN_COLLISION_GROUP,
+    //                 PLAYER_COLLISION_GROUP,
+    //             ))
+    //             .build(),
+    //     ),
+    // ));
 
     //spawn weapon pick up
     commands.trigger(SpawnWeaponPickup {

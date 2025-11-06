@@ -9,8 +9,14 @@ pub struct PhysicsPlugin;
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PhysicsStates>()
-            .add_systems(ValidInputSchedule, (do_physics_step, update_pos))
-            .add_systems(Update, sync_pos_with_transform)
+            .add_systems(
+                ValidInputSchedule,
+                (do_physics_step, update_pos, update_rotation),
+            )
+            .add_systems(
+                Update,
+                (sync_pos_with_transform, sync_rotation_with_transform),
+            )
             .add_observer(on_rigid_body_comp_despawn);
     }
 }
@@ -186,6 +192,7 @@ fn do_physics_step(mut physics_state: ResMut<PhysicsStates>) {
 }
 
 #[derive(Component, Clone)]
+#[require(PhysicPosition, PhysicRotation)]
 pub struct RigidBodyComp {
     pub rb_handle: RigidBodyHandle,
     pub coll_handle: ColliderHandle,
@@ -196,8 +203,11 @@ pub struct SensorComp {
     pub coll_handle: ColliderHandle,
 }
 
-#[derive(Component, Deref, DerefMut)]
+#[derive(Component, Deref, DerefMut, Default)]
 pub struct PhysicPosition(pub Vector2<f32>);
+
+#[derive(Component, Deref, DerefMut, Default)]
+pub struct PhysicRotation(pub f32);
 
 fn on_rigid_body_comp_despawn(
     despawned: On<Despawn, RigidBodyComp>,
@@ -218,9 +228,28 @@ fn update_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Re
     }
 }
 
+fn update_rotation(
+    q: Query<(&mut PhysicRotation, &RigidBodyComp)>,
+    physics_state: Res<PhysicsStates>,
+) {
+    for (mut rot, rb_comp) in q {
+        if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
+            **rot = rb.rotation().angle();
+        } else {
+            warn!("rb {:?} not registered", rb_comp.rb_handle);
+        }
+    }
+}
+
 fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>) {
     for (mut transform, pos) in q {
         let pos_as_vec2: Vec2 = (**pos).into();
         transform.translation = pos_as_vec2.extend(0.);
+    }
+}
+
+fn sync_rotation_with_transform(q: Query<(&mut Transform, &PhysicRotation)>) {
+    for (mut transform, rot) in q {
+        transform.rotation = Quat::from_rotation_z(**rot);
     }
 }

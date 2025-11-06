@@ -159,21 +159,11 @@ fn feed_playout_input_buffer(
     key_input_res: Res<ButtonInput<KeyCode>>,
     mouse_input_res: Res<ButtonInput<MouseButton>>,
     mut state: ResMut<LockStepProtocolState>,
-    self_id: Res<SelfId>,
-    q_player: Query<(&PhysicPosition, &Player)>,
     q_cam: Single<(&Camera, &GlobalTransform)>,
     q_window: Single<&Window, With<PrimaryWindow>>,
 ) {
     if state.playout_input_buffer.len() < PLAYOUT_INPUT_BUFFER_SIZE {
         state.input_step += 1;
-
-        let mut player_pos = Vector2::new(0., 0.);
-        for (pos, player) in q_player {
-            if player.id == **self_id {
-                player_pos = **pos;
-                break;
-            }
-        }
 
         let cursor_pos = match q_window.cursor_position() {
             Some(cursor_viewport) => {
@@ -184,12 +174,7 @@ fn feed_playout_input_buffer(
             None => Vector2::new(0., 0.),
         };
 
-        let input = create_input_for_local_player(
-            &key_input_res,
-            &mouse_input_res,
-            &cursor_pos,
-            &player_pos,
-        );
+        let input = create_input_for_local_player(&key_input_res, &mouse_input_res, &cursor_pos);
         let input_step = state.input_step;
         state.playout_input_buffer.insert(input_step, input);
     }

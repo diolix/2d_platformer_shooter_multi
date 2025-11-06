@@ -190,14 +190,12 @@ fn on_test_gameplay(
 }
 
 fn local_gameplay_testing(
-    q_player: Query<(&PhysicPosition, &Player)>,
     q_cam: Single<(&Camera, &GlobalTransform)>,
     q_window: Single<&Window, With<PrimaryWindow>>,
     key_input_res: Res<ButtonInput<KeyCode>>,
     mouse_input_res: Res<ButtonInput<MouseButton>>,
     mut current_step_input: ResMut<CurrentStepInputs>,
 ) {
-    let (player_pos, _) = q_player.iter().find(|(_, player)| player.id == 1).unwrap();
     let cursor_pos = match q_window.cursor_position() {
         Some(cursor_viewport) => {
             let (cam, cam_t) = q_cam.into_inner();
@@ -207,8 +205,7 @@ fn local_gameplay_testing(
         None => Vector2::new(0., 0.),
     };
 
-    let input_p_1 =
-        create_input_for_local_player(&key_input_res, &mouse_input_res, &cursor_pos, player_pos);
+    let input_p_1 = create_input_for_local_player(&key_input_res, &mouse_input_res, &cursor_pos);
     let input_p_2 = Input::default();
     let mut inputs: HashMap<ClientId, Input> = HashMap::new();
     inputs.insert(1, input_p_1);

@@ -45,12 +45,12 @@ fn spawn_visual(
     asset: Res<NormalGunAsset>,
 ) {
     for (mut svg, mut origin, mut transform, weapon_visual) in q {
-        if weapon_visual.client_id != event.client_id {
+        if weapon_visual.player_entity != event.player_entity {
             continue;
         }
         *svg = Svg2d(asset.visual.clone());
         *origin = Origin::Center;
-        transform.translation = vec3(GUN_LOCAL_X, GUN_LOCAL_Y, 1.);
+        transform.translation = vec3(0., 0., 1.);
     }
 }
 
