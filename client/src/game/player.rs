@@ -1,17 +1,14 @@
 use bevy::{platform::collections::HashMap, prelude::*};
-use nalgebra::{Rotation2, Vector2, vector};
-use rapier2d::{
-    parry::either::Either::Right,
-    prelude::{ColliderBuilder, InteractionGroups, RigidBodyBuilder},
-};
+use nalgebra::Vector2;
+use rapier2d::prelude::{ColliderBuilder, InteractionGroups, RigidBodyBuilder};
 use shared::{ClientId, PlayerColor};
 use strum::IntoEnumIterator;
 
 use crate::{
     PlayerClient, SelfId, SendMessage, ValidInputSchedule,
     game::{
-        PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP,
-        gravity::Orbiter,
+        GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
+        WEAPON_PICKUP_COLLISION_GROUP, gravity::Orbiter,
     },
     network::CurrentStepInputs,
     physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
@@ -28,7 +25,6 @@ impl Plugin for PlayerPlugin {
                     update_players_grounded,
                     handle_player_jump,
                     handle_player_movement,
-                    //handle_death_fall,
                     handle_dead_players,
                 ),
             )
@@ -45,7 +41,7 @@ const AIR_MAX_SPEED: f32 = 4.;
 const AIR_DECELERATION: f32 = 0.01;
 const PLAYER_RADIUS: f32 = 1.;
 const PLAYER_HEIGHT: f32 = 2.;
-const PLAYER_JUMP_IMPULSE: f32 = 20.;
+const PLAYER_JUMP_IMPULSE: f32 = 60.;
 const JUMP_TIMER: u8 = 10;
 pub const PLAYER_MAX_HP: f32 = 20.;
 
@@ -146,7 +142,7 @@ fn on_player_spawn(
                 .clone(),
         ),
         PhysicPosition(event.translation),
-        Orbiter::default(),
+        Orbiter::new(0.03),
         physics_state.register_rb(
             RigidBodyBuilder::dynamic()
                 .translation(event.translation)
@@ -158,7 +154,8 @@ fn on_player_spawn(
                     PLAYER_COLLISION_GROUP,
                     TERRAIN_COLLISION_GROUP
                         | WEAPON_PICKUP_COLLISION_GROUP
-                        | PLAYER_COLLISION_GROUP,
+                        | PLAYER_COLLISION_GROUP
+                        | GRAVITY_FIELD_COLLISION_GROUP,
                 ))
                 .build(),
         ),
@@ -173,7 +170,6 @@ pub struct PlayerTakeDamage {
 
 fn on_player_take_damage(
     event: On<PlayerTakeDamage>,
-    self_id: Res<SelfId>,
     mut q: Query<(Entity, &mut Player)>,
     mut commands: Commands,
     assets: Res<PlayerAsset>,
@@ -186,9 +182,6 @@ fn on_player_take_damage(
     player.hp -= event.amount;
 
     if player.hp <= 0.0 {
-        if player.id == **self_id {
-            //commands.entity(*camera_entity).remove::<ChildOf>();
-        }
         commands.entity(player_entity).despawn();
         commands.spawn((
             AudioPlayer::new(assets.death_sound.clone()),
@@ -209,21 +202,16 @@ fn update_players_grounded(
     for (player_pos, rb_c, mut player_state) in q {
         let ball = rapier2d::prelude::Ball::new(PLAYER_RADIUS);
         let direction = physics_state.bodies[rb_c.rb_handle].rotation() * Vector2::new(0., -1.);
-        if let Some((collider_handle, _)) =
-            physics_state.cast_shape(&ball, **player_pos, &direction, vec![rb_c.rb_handle])
-        {
-            let collider = &physics_state.colliders[collider_handle];
-            player_state.is_grounded = collider
-                .collision_groups()
-                .memberships
-                .contains(TERRAIN_COLLISION_GROUP)
-                || collider
-                    .collision_groups()
-                    .memberships
-                    .contains(PLAYER_COLLISION_GROUP);
-        } else {
-            player_state.is_grounded = false;
-        }
+        player_state.is_grounded = physics_state
+            .cast_shape(
+                &ball,
+                **player_pos,
+                &direction,
+                0.6,
+                vec![rb_c.rb_handle],
+                InteractionGroups::new(PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP),
+            )
+            .is_some();
     }
 }
 

@@ -6,7 +6,8 @@ use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, Rigi
 use crate::{
     SVG_SCALE,
     game::{
-        PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
+        GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP,
+        TERRAIN_COLLISION_GROUP,
         explosion::SpawnExplosion,
         gravity::{Orbit, Orbiter},
         projectile::{Projectile, ProjectileHit},
@@ -58,7 +59,7 @@ fn spawn_grenade(
             Svg2d(asset.visual.clone()),
             Origin::Center,
             PhysicPosition(shoot_projectile.translation),
-            Orbiter::default(),
+            Orbiter::new(1.),
             Transform {
                 translation: vec3(
                     shoot_projectile.translation.x,
@@ -80,7 +81,9 @@ fn spawn_grenade(
                 ColliderBuilder::ball(PROJECTILE_RADIUS)
                     .collision_groups(InteractionGroups::new(
                         PROJECTILE_COLLISION_GROUP,
-                        PLAYER_COLLISION_GROUP | TERRAIN_COLLISION_GROUP,
+                        PLAYER_COLLISION_GROUP
+                            | TERRAIN_COLLISION_GROUP
+                            | GRAVITY_FIELD_COLLISION_GROUP,
                     ))
                     .build(),
             ),

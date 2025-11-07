@@ -93,6 +93,18 @@ impl PhysicsStates {
         SensorComp { coll_handle }
     }
 
+    pub fn register_sensor_with_parent(
+        &mut self,
+        mut collider: Collider,
+        rb_handle: RigidBodyHandle,
+    ) -> SensorComp {
+        collider.set_sensor(true);
+        let coll_handle = self
+            .colliders
+            .insert_with_parent(collider, rb_handle, &mut self.bodies);
+        SensorComp { coll_handle }
+    }
+
     pub fn remove_rb(&mut self, rb_handle: RigidBodyHandle) {
         self.bodies.remove(
             rb_handle,
@@ -114,12 +126,14 @@ impl PhysicsStates {
         shape: &dyn Shape,
         pos: Vector2<f32>,
         dir: &Vector<f32>,
+        distance: f32,
         excludes_rb: Vec<RigidBodyHandle>,
+        collision_groups: InteractionGroups,
     ) -> Option<(ColliderHandle, ShapeCastHit)> {
         let shape_pos = Isometry::new(pos, 0.);
         let mut filter = QueryFilter::new();
         for rb in excludes_rb {
-            filter = filter.exclude_rigid_body(rb);
+            filter = filter.exclude_rigid_body(rb).groups(collision_groups);
         }
 
         let query_pipeline = self.broad_phase.as_query_pipeline(
@@ -131,7 +145,7 @@ impl PhysicsStates {
 
         let options = ShapeCastOptions {
             max_time_of_impact: 0.5,
-            target_distance: 0.5,
+            target_distance: distance,
             stop_at_penetration: false,
             compute_impact_geometry_on_penetration: false,
         };

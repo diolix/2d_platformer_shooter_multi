@@ -33,7 +33,8 @@ impl Plugin for GamePlugin {
         ))
         .add_systems(OnEnter(GlobalState::InMatch), setup_level)
         .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
-        .add_systems(OnExit(GlobalState::InMatch), despawn_level);
+        .add_systems(OnExit(GlobalState::InMatch), despawn_level)
+        .add_observer(on_spawn_planet);
     }
 }
 
@@ -81,13 +82,7 @@ fn despawn_level(
     }
 }
 
-fn setup_level(
-    mut commands: Commands,
-    mut physics_state: ResMut<PhysicsStates>,
-    q: Query<&PlayerClient>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-) {
+fn setup_level(mut commands: Commands, q: Query<&PlayerClient>) {
     info!("setup level");
     let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
     for player_client in q.iter() {
@@ -98,65 +93,19 @@ fn setup_level(
         position.x += SPACE_BETWEEN_PLAYERS;
     }
 
-    let mat = materials.add(Color::WHITE);
+    commands.trigger(SpawnPlanet {
+        planet_radius: 10.,
+        gravity_field_radius: 200.,
+        gravity_intensity: 18.,
+        pos: Vector2::zeros(),
+    });
 
-    //spawn planet
-    commands.spawn((
-        Transform::from_translation(vec3(FLOOR_POS.x, FLOOR_POS.y, 0.)),
-        Mesh2d(meshes.add(Sphere::new(10.))),
-        MeshMaterial2d(mat.clone()),
-        Orbit::Sphere(18.),
-        physics_state.register_sensor(
-            ColliderBuilder::ball(200.)
-                .translation(Vector2::zeros())
-                .build(),
-        ),
-        physics_state.register_rb(
-            RigidBodyBuilder::fixed().translation(FLOOR_POS).build(),
-            ColliderBuilder::ball(10.)
-                .collision_groups(InteractionGroups::new(
-                    TERRAIN_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP,
-                ))
-                .build(),
-        ),
-    ));
-
-    // let platform_mesh = meshes.add(Rectangle::new(PLATFORM_WIDTH, PLATFORM_HEIGHT));
-
-    // commands.spawn((
-    //     Transform::from_translation(vec3(-PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
-    //     Mesh2d(platform_mesh.clone()),
-    //     MeshMaterial2d(mat.clone()),
-    //     physics_state.register_rb(
-    //         RigidBodyBuilder::fixed()
-    //             .translation(Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS))
-    //             .build(),
-    //         ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
-    //             .collision_groups(InteractionGroups::new(
-    //                 TERRAIN_COLLISION_GROUP,
-    //                 PLAYER_COLLISION_GROUP,
-    //             ))
-    //             .build(),
-    //     ),
-    // ));
-
-    // commands.spawn((
-    //     Transform::from_translation(vec3(PLATFORM_SPACING, PLATFORM_Y_POS, 0.)),
-    //     Mesh2d(platform_mesh.clone()),
-    //     MeshMaterial2d(mat.clone()),
-    //     physics_state.register_rb(
-    //         RigidBodyBuilder::fixed()
-    //             .translation(Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS))
-    //             .build(),
-    //         ColliderBuilder::cuboid(PLATFORM_WIDTH / 2., PLATFORM_HEIGHT / 2.)
-    //             .collision_groups(InteractionGroups::new(
-    //                 TERRAIN_COLLISION_GROUP,
-    //                 PLAYER_COLLISION_GROUP,
-    //             ))
-    //             .build(),
-    //     ),
-    // ));
+    commands.trigger(SpawnPlanet {
+        planet_radius: 10.,
+        gravity_field_radius: 200.,
+        gravity_intensity: 18.,
+        pos: Vector2::new(30., 30.),
+    });
 
     //spawn weapon pick up
     commands.trigger(SpawnWeaponPickup {
@@ -168,4 +117,47 @@ fn setup_level(
     commands.trigger(SpawnWeaponPickup {
         pos: Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
     });
+}
+
+#[derive(Debug, Event)]
+struct SpawnPlanet {
+    planet_radius: f32,
+    gravity_field_radius: f32,
+    gravity_intensity: f32,
+    pos: Vector2<f32>,
+}
+
+fn on_spawn_planet(
+    event: On<SpawnPlanet>,
+    mut commands: Commands,
+    mut physics: ResMut<PhysicsStates>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    let rbc = physics.register_rb(
+        RigidBodyBuilder::fixed().translation(event.pos).build(),
+        ColliderBuilder::ball(event.planet_radius)
+            .collision_groups(InteractionGroups::new(
+                TERRAIN_COLLISION_GROUP,
+                PLAYER_COLLISION_GROUP,
+            ))
+            .build(),
+    );
+    commands.spawn((
+        Transform::from_translation(vec3(event.pos.x, event.pos.y, 0.)),
+        Mesh2d(meshes.add(Sphere::new(event.planet_radius))),
+        MeshMaterial2d(materials.add(Color::WHITE)),
+        Orbit::Sphere(event.gravity_intensity),
+        physics.register_sensor_with_parent(
+            ColliderBuilder::ball(event.gravity_field_radius)
+                .translation(Vector2::zeros())
+                .collision_groups(InteractionGroups::new(
+                    GRAVITY_FIELD_COLLISION_GROUP,
+                    PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
+                ))
+                .build(),
+            rbc.rb_handle,
+        ),
+        rbc,
+    ));
 }
