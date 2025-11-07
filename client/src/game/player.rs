@@ -141,7 +141,10 @@ fn on_player_spawn(
                 .unwrap()
                 .clone(),
         ),
-        PhysicPosition(event.translation),
+        PhysicPosition {
+            translation: event.translation,
+            interpolation_factor: 50.,
+        },
         Orbiter::new(0.03),
         physics_state.register_rb(
             RigidBodyBuilder::dynamic()
@@ -205,7 +208,7 @@ fn update_players_grounded(
         player_state.is_grounded = physics_state
             .cast_shape(
                 &ball,
-                **player_pos,
+                player_pos.translation,
                 &direction,
                 0.6,
                 vec![rb_c.rb_handle],

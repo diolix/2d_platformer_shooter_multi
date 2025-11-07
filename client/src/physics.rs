@@ -217,8 +217,11 @@ pub struct SensorComp {
     pub coll_handle: ColliderHandle,
 }
 
-#[derive(Component, Deref, DerefMut, Default)]
-pub struct PhysicPosition(pub Vector2<f32>);
+#[derive(Component, Default)]
+pub struct PhysicPosition {
+    pub translation: Vector2<f32>,
+    pub interpolation_factor: f32,
+}
 
 #[derive(Component, Deref, DerefMut, Default)]
 pub struct PhysicRotation(pub f32);
@@ -233,9 +236,9 @@ fn on_rigid_body_comp_despawn(
 }
 
 fn update_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Res<PhysicsStates>) {
-    for (mut pos, rb_comp) in q {
+    for (mut physic_pos, rb_comp) in q {
         if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
-            **pos = rb.position().translation.vector;
+            physic_pos.translation = rb.position().translation.vector;
         } else {
             warn!("rb {:?} not registered", rb_comp.rb_handle);
         }
@@ -255,10 +258,13 @@ fn update_rotation(
     }
 }
 
-fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>) {
-    for (mut transform, pos) in q {
-        let pos_as_vec2: Vec2 = (**pos).into();
-        transform.translation = pos_as_vec2.extend(0.);
+fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>, time: Res<Time>) {
+    for (mut transform, physic_pos) in q {
+        let pos_as_vec2: Vec2 = (physic_pos.translation).into();
+        transform.translation = transform.translation.lerp(
+            pos_as_vec2.extend(0.),
+            physic_pos.interpolation_factor * time.delta_secs(),
+        );
     }
 }
 

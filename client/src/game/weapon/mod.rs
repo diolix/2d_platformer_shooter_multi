@@ -309,7 +309,10 @@ fn on_spawn_weapon_pickup(
             scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
             ..default()
         },
-        PhysicPosition(event.pos),
+        PhysicPosition {
+            translation: event.pos,
+            interpolation_factor: 100.,
+        },
         physics.register_sensor(
             ColliderBuilder::ball(1.)
                 .sensor(true)
