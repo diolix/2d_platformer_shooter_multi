@@ -262,7 +262,6 @@ fn handle_shoot(
                 ComplexField::cos(rotor.angle),
                 ComplexField::sin(rotor.angle),
             );
-            info!("{:?}", rotor_transform.rotation);
             commands.trigger(Shoot {
                 entity: shoot_event_entity,
                 rotor_pos,

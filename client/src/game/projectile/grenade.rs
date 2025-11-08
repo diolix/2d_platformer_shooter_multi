@@ -57,12 +57,12 @@ fn spawn_grenade(
     let entity = commands
         .spawn((
             Svg2d(asset.visual.clone()),
-            Origin::Center,
+            Origin::TopLeft,
             PhysicPosition {
                 translation: shoot_projectile.translation,
                 interpolation_factor: 70.,
             },
-            Orbiter::new(1.),
+            Orbiter::new(0.),
             Transform {
                 translation: vec3(
                     shoot_projectile.translation.x,

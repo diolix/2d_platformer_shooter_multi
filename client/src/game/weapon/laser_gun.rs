@@ -59,7 +59,7 @@ fn spawn_visual(
 }
 
 fn shoot(event: On<Shoot>, mut commands: Commands, asset: Res<WeaponAsset>) {
-    let projectile_translation = event.rotor_pos + event.direction * PROJECTILE_SPAWN_DISTANCE;
+    let projectile_translation = event.rotor_pos + event.direction;
     let lin_vel = event.direction * PROJECTILE_SPEED;
 
     commands.trigger(ShootLaser {

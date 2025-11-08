@@ -109,6 +109,10 @@ fn handle_orbiter_orientation(
     mut physics: ResMut<PhysicsStates>,
 ) {
     for (rbc_orbiter, mut orbiter) in q_orbiter {
+        if orbiter.lerp_speed <= 0. {
+            continue;
+        }
+
         let orbit_entity = match orbiter.in_orbit_around {
             Some(o) => o,
             None => continue,
