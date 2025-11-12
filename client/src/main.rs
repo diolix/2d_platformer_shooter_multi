@@ -19,6 +19,7 @@ use crate::{
     game::{GamePlugin, player::Player},
     network::{CurrentStepInputs, NetworkPlugin, StepInputs, input::create_input_for_local_player},
     physics::{PhysicPosition, PhysicsPlugin},
+    scale_tests::ScaleTestsPlugin,
     ui::GameUiPlugin,
 };
 
@@ -26,9 +27,10 @@ mod camera;
 pub mod game;
 mod network;
 mod physics;
+mod scale_tests;
 mod ui;
 
-pub const SVG_SCALE: f32 = 0.05;
+pub const SVG_SCALE: f32 = 0.5;
 
 fn main() {
     let mut valid_input_schedule = Schedule::new(ValidInputSchedule);
@@ -38,16 +40,17 @@ fn main() {
         .add_schedule(valid_input_schedule)
         .add_plugins((
             DefaultPlugins,
-            HanabiPlugin,
-            EntropyPlugin::<WyRand>::default(),
+            // HanabiPlugin,
+            // EntropyPlugin::<WyRand>::default(),
             NetworkPlugin,
             PhysicsPlugin,
             GameUiPlugin,
             SvgPlugin,
             GameCameraPlugin,
-            GamePlugin,
+            // GamePlugin,
+            ScaleTestsPlugin,
         ))
-        .insert_resource(Time::<Fixed>::from_seconds(1. / 30.))
+        .insert_resource(Time::<Fixed>::from_seconds(1. / 10.))
         .init_resource::<FpsRes>()
         .init_state::<GlobalState>()
         .add_systems(
@@ -59,6 +62,7 @@ fn main() {
             FixedPreUpdate,
             local_gameplay_testing.run_if(in_state(GlobalState::InLocalTesting)),
         )
+        .add_systems(ValidInputSchedule, print_fps)
         .add_observer(on_received_server_message)
         .add_observer(on_test_gameplay)
         .run();

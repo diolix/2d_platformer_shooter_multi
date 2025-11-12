@@ -44,7 +44,7 @@ pub const TERRAIN_COLLISION_GROUP: Group = Group::GROUP_3;
 pub const PROJECTILE_COLLISION_GROUP: Group = Group::GROUP_4;
 pub const GRAVITY_FIELD_COLLISION_GROUP: Group = Group::GROUP_5;
 
-pub const GRAVITY: Vector2<f32> = Vector2::new(0., 0.);
+pub const GRAVITY: Vector2<f32> = Vector2::new(0., -10.);
 
 const SPACE_BETWEEN_PLAYERS: f32 = 30.;
 const PLAYER_Y_POS: f32 = 0.;

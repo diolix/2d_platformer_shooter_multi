@@ -43,7 +43,7 @@ const PLAYER_RADIUS: f32 = 1.;
 const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_IMPULSE: f32 = 60.;
 const JUMP_TIMER: u8 = 10;
-pub const PLAYER_MAX_HP: f32 = 20.;
+pub const PLAYER_MAX_HP: f32 = 160.;
 
 #[derive(Debug, Component, Clone)]
 pub struct Player {
