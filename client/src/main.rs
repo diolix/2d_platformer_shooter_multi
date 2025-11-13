@@ -40,15 +40,15 @@ fn main() {
         .add_schedule(valid_input_schedule)
         .add_plugins((
             DefaultPlugins,
-            // HanabiPlugin,
-            // EntropyPlugin::<WyRand>::default(),
+            HanabiPlugin,
+            EntropyPlugin::<WyRand>::default(),
             NetworkPlugin,
             PhysicsPlugin,
             GameUiPlugin,
             SvgPlugin,
             GameCameraPlugin,
-            // GamePlugin,
-            ScaleTestsPlugin,
+            GamePlugin,
+            //ScaleTestsPlugin,
         ))
         .insert_resource(Time::<Fixed>::from_seconds(1. / 10.))
         .init_resource::<FpsRes>()

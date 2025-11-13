@@ -144,6 +144,7 @@ fn on_player_spawn(
         PhysicPosition {
             translation: event.translation,
             interpolation_factor: 50.,
+            offset: Vector2::zeros(),
         },
         Orbiter::new(0.03),
         physics_state.register_rb(

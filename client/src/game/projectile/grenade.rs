@@ -9,7 +9,7 @@ use crate::{
         GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP,
         TERRAIN_COLLISION_GROUP,
         explosion::SpawnExplosion,
-        gravity::{Orbit, Orbiter},
+        gravity::Orbiter,
         projectile::{Projectile, ProjectileHit},
     },
     physics::{PhysicPosition, PhysicsStates},
@@ -61,6 +61,7 @@ fn spawn_grenade(
             PhysicPosition {
                 translation: shoot_projectile.translation,
                 interpolation_factor: 70.,
+                ..default()
             },
             Orbiter::new(0.),
             Transform {

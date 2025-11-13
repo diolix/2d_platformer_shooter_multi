@@ -63,6 +63,7 @@ fn spawn_laser(
             PhysicPosition {
                 translation: shoot_projectile.translation,
                 interpolation_factor: 70.,
+                ..default()
             },
             Transform {
                 translation: vec3(

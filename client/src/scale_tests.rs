@@ -1,15 +1,12 @@
-use bevy::{
-    color::palettes::{
-        css::{BLACK, WHITE},
-        tailwind::{GRAY_400, GREEN_400},
-    },
-    prelude::*,
-};
-use bevy_svg::prelude::{Origin, Svg, Svg2d};
+use bevy::{color::palettes::tailwind::GREEN_400, prelude::*};
+use bevy_svg::prelude::{Origin, Svg2d};
 use nalgebra::Vector2;
 use rapier2d::prelude::{ColliderBuilder, RigidBody, RigidBodyBuilder};
 
-use crate::{SVG_SCALE, physics::PhysicsStates};
+use crate::{
+    SVG_SCALE,
+    physics::{PhysicPosition, PhysicsStates},
+};
 
 pub struct ScaleTestsPlugin;
 impl Plugin for ScaleTestsPlugin {
@@ -23,28 +20,28 @@ fn startup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut physics: ResMut<PhysicsStates>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    // commands.spawn((
-    //     Transform::from_scale(vec3(SVG_SCALE, SVG_SCALE, 1.)),
-    //     physics.register_rb(
-    //         RigidBodyBuilder::dynamic()
-    //             .translation(Vector2::new(0., 0.))
-    //             .build(),
-    //         ColliderBuilder::cuboid(1., 1.).build(),
-    //     ),
-    //     Svg2d(asset_server.load("sprite/test_square.svg")),
-    //     Origin::Center,
-    // ));
-
-    physics.register_rb(
-        RigidBodyBuilder::dynamic()
-            //.lock_rotations()
-            .translation(Vector2::new(0., 20.))
-            .build(),
-        ColliderBuilder::capsule_y(2., 1.).build(),
-    );
+    commands.spawn((
+        Transform {
+            translation: vec3(0., 20., 0.),
+            scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
+            ..default()
+        },
+        physics.register_rb(
+            RigidBodyBuilder::dynamic()
+                //.lock_rotations()
+                .translation(Vector2::new(0., 20.))
+                .build(),
+            ColliderBuilder::capsule_y(1., 1.).build(),
+        ),
+        Svg2d(asset_server.load("sprite/test_capsule.svg")),
+        Origin::TopLeft,
+        PhysicPosition {
+            translation: Vector2::new(0., 20.),
+            interpolation_factor: 20.,
+            offset: Vector2::new(-1., 2.),
+        },
+    ));
 
     physics.register_rb(
         RigidBodyBuilder::dynamic()

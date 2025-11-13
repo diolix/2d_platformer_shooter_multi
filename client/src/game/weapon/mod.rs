@@ -177,20 +177,6 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server:
     ));
 }
 
-// fn sync_rotor_rotation_with_transform(
-//     mut q_rotor: Query<(&mut Transform, &ChildOf), (Without<Player>, With<WeaponRotor>)>,
-//     q_player: Query<(Entity, &PlayerWeapon)>,
-// ) {
-//     for (entity, weapon) in q_player {
-//         if let Some((mut transform, _)) = q_rotor
-//             .iter_mut()
-//             .find(|(_, child_of)| child_of.parent() == entity)
-//         {
-//             transform.rotation = Quat::from_rotation_z(weapon.rotor);
-//         }
-//     }
-// }
-
 fn handle_weapon_transform(
     q_player: Query<(&Player, &RigidBodyComp)>,
     q_rotor: Query<(&mut Transform, &mut WeaponRotor)>,
@@ -311,6 +297,7 @@ fn on_spawn_weapon_pickup(
         PhysicPosition {
             translation: event.pos,
             interpolation_factor: 100.,
+            ..default()
         },
         physics.register_sensor(
             ColliderBuilder::ball(1.)

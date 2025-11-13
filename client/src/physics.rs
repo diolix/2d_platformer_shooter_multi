@@ -221,6 +221,7 @@ pub struct SensorComp {
 pub struct PhysicPosition {
     pub translation: Vector2<f32>,
     pub interpolation_factor: f32,
+    pub offset: Vector2<f32>,
 }
 
 #[derive(Component, Deref, DerefMut, Default)]
@@ -236,12 +237,9 @@ fn on_rigid_body_comp_despawn(
 }
 
 fn update_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Res<PhysicsStates>) {
-    for (mut physic_pos, rb_comp) in q {
-        if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
-            physic_pos.translation = rb.position().translation.vector;
-        } else {
-            warn!("rb {:?} not registered", rb_comp.rb_handle);
-        }
+    for (mut physic_pos, rbc) in q {
+        let rb = &physics_state.bodies[rbc.rb_handle];
+        physic_pos.translation = rb.translation() + (rb.rotation() * physic_pos.offset);
     }
 }
 
