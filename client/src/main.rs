@@ -47,7 +47,7 @@ fn main() {
             GameCameraPlugin,
             GamePlugin,
         ))
-        .insert_resource(Time::<Fixed>::from_seconds(1. / 30.))
+        .insert_resource(Time::<Fixed>::from_seconds(1. / 100.))
         .init_resource::<FpsRes>()
         .init_state::<GlobalState>()
         .add_systems(

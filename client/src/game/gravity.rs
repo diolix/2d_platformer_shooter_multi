@@ -18,9 +18,9 @@ impl Plugin for GravityPlugin {
 }
 
 #[derive(Debug, Component)]
-pub enum Orbit {
-    Linear(Vector2<f32>),
-    Sphere(f32),
+pub struct Orbit {
+    pub force_intensity: f32,
+    pub distance_modifier: f32,
 }
 
 #[derive(Debug, Component)]
@@ -65,13 +65,14 @@ fn handle_gravity(
                 .memberships
                 .contains(GRAVITY_FIELD_COLLISION_GROUP)
             {
-                let (orbit_entity, _, _, orbit_rbc) = q_orbit
+                let (orbit_entity, orbit, _, orbit_rbc) = q_orbit
                     .iter()
                     .find(|(_, _, sensor, _)| sensor.coll_handle == intersecting_coll_handle)
                     .unwrap();
                 let distance = (physics.bodies[orbit_rbc.rb_handle].translation()
                     - orbiter_translation)
-                    .norm();
+                    .norm()
+                    + orbit.distance_modifier;
                 orbits.push((orbit_entity, distance));
             }
         }
@@ -85,17 +86,11 @@ fn handle_gravity(
         let (_, orbit, _, orbit_rbc) = q_orbit.get(closest_orbit_enity).unwrap();
 
         let force_to_apply;
-        match orbit {
-            Orbit::Linear(vector) => {
-                force_to_apply = *vector;
-            }
-            Orbit::Sphere(force_intencity) => {
-                let orbit_translation = physics.bodies[orbit_rbc.rb_handle].translation();
 
-                let direction = (orbit_translation - orbiter_translation).normalize();
-                force_to_apply = direction * (*force_intencity);
-            }
-        }
+        let orbit_translation = physics.bodies[orbit_rbc.rb_handle].translation();
+
+        let direction = (orbit_translation - orbiter_translation).normalize();
+        force_to_apply = direction * (orbit.force_intensity);
 
         physics.bodies[orbiter_rbc.rb_handle].add_force(force_to_apply, true);
         orbiter.has_changed_orbit = orbiter.in_orbit_around != Some(closest_orbit_enity);
@@ -120,20 +115,15 @@ fn handle_orbiter_orientation(
 
         let (rbc_orbit, orbit) = q_orbit.get(orbit_entity).unwrap();
 
-        let target_angle: f32 = match orbit {
-            Orbit::Linear(vector) => RealField::atan2(vector.y, vector.x),
-            Orbit::Sphere(_) => {
-                let translation_orbiter = physics.bodies[rbc_orbiter.rb_handle].translation();
-                let translation_orbit = physics.bodies[rbc_orbit.rb_handle].translation();
-                let direction = (translation_orbit - translation_orbiter).normalize();
-                let angle = RealField::atan2(direction.y, direction.x);
-                let mut rotation = Rotation2::new(angle);
-                let ninety_deg = std::f32::consts::FRAC_PI_2;
-                let ninety_rot = Rotation2::new(ninety_deg);
-                rotation *= ninety_rot;
-                rotation.angle()
-            }
-        };
+        let translation_orbiter = physics.bodies[rbc_orbiter.rb_handle].translation();
+        let translation_orbit = physics.bodies[rbc_orbit.rb_handle].translation();
+        let direction = (translation_orbit - translation_orbiter).normalize();
+        let angle = RealField::atan2(direction.y, direction.x);
+        let mut rotation = Rotation2::new(angle);
+        let ninety_deg = std::f32::consts::FRAC_PI_2;
+        let ninety_rot = Rotation2::new(ninety_deg);
+        rotation *= ninety_rot;
+        let target_angle = rotation.angle();
 
         if orbiter.has_changed_orbit {
             orbiter.prev_orbit_angle = physics.bodies[rbc_orbiter.rb_handle].rotation().angle();

@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use nalgebra::Vector2;
+use nalgebra::{Quaternion, Vector2};
 use rapier2d::{parry::query::ShapeCastOptions, prelude::*};
 
 use crate::{ValidInputSchedule, game::GRAVITY};
@@ -47,7 +47,7 @@ impl Default for PhysicsStates {
             multibody_joints: Default::default(),
             ccd_solver: Default::default(),
             integration_parameters: IntegrationParameters {
-                dt: 1. / 25.,
+                dt: 1. / 10.,
                 ..default()
             },
             gravity: GRAVITY,
@@ -223,8 +223,11 @@ pub struct PhysicPosition {
     pub interpolation_factor: f32,
 }
 
-#[derive(Component, Deref, DerefMut, Default)]
-pub struct PhysicRotation(pub f32);
+#[derive(Component, Default)]
+pub struct PhysicRotation {
+    pub angle: f32,
+    pub interpolation_factor: f32,
+}
 
 fn on_rigid_body_comp_despawn(
     despawned: On<Despawn, RigidBodyComp>,
@@ -245,19 +248,6 @@ fn update_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Re
     }
 }
 
-fn update_rotation(
-    q: Query<(&mut PhysicRotation, &RigidBodyComp)>,
-    physics_state: Res<PhysicsStates>,
-) {
-    for (mut rot, rb_comp) in q {
-        if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
-            **rot = rb.rotation().angle();
-        } else {
-            warn!("rb {:?} not registered", rb_comp.rb_handle);
-        }
-    }
-}
-
 fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>, time: Res<Time>) {
     for (mut transform, physic_pos) in q {
         let pos_as_vec2: Vec2 = (physic_pos.translation).into();
@@ -268,8 +258,24 @@ fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>, time: Re
     }
 }
 
-fn sync_rotation_with_transform(q: Query<(&mut Transform, &PhysicRotation)>) {
+fn update_rotation(
+    q: Query<(&mut PhysicRotation, &RigidBodyComp)>,
+    physics_state: Res<PhysicsStates>,
+) {
+    for (mut rot, rb_comp) in q {
+        if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
+            rot.angle = rb.rotation().angle();
+        } else {
+            warn!("rb {:?} not registered", rb_comp.rb_handle);
+        }
+    }
+}
+
+fn sync_rotation_with_transform(q: Query<(&mut Transform, &PhysicRotation)>, time: Res<Time>) {
     for (mut transform, rot) in q {
-        transform.rotation = Quat::from_rotation_z(**rot);
+        transform.rotation = transform.rotation.slerp(
+            Quat::from_rotation_z(rot.angle),
+            time.delta_secs() * rot.interpolation_factor,
+        );
     }
 }

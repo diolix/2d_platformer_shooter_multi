@@ -5,13 +5,13 @@ use shared::{ClientId, PlayerColor};
 use strum::IntoEnumIterator;
 
 use crate::{
-    PlayerClient, SelfId, SendMessage, ValidInputSchedule,
+    PlayerClient, SendMessage, ValidInputSchedule,
     game::{
         GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         WEAPON_PICKUP_COLLISION_GROUP, gravity::Orbiter,
     },
     network::CurrentStepInputs,
-    physics::{PhysicPosition, PhysicsStates, RigidBodyComp},
+    physics::{PhysicPosition, PhysicRotation, PhysicsStates, RigidBodyComp},
 };
 
 pub struct PlayerPlugin;
@@ -43,7 +43,7 @@ const PLAYER_RADIUS: f32 = 1.;
 const PLAYER_HEIGHT: f32 = 2.;
 const PLAYER_JUMP_IMPULSE: f32 = 60.;
 const JUMP_TIMER: u8 = 10;
-pub const PLAYER_MAX_HP: f32 = 20.;
+pub const PLAYER_MAX_HP: f32 = 160.;
 
 #[derive(Debug, Component, Clone)]
 pub struct Player {
@@ -51,6 +51,8 @@ pub struct Player {
     pub is_grounded: bool,
     pub hp: f32,
     pub jump_step_timer: u8,
+    pub is_holding_jump_input: bool,
+    pub can_double_jump: bool,
 }
 
 impl Player {
@@ -60,6 +62,8 @@ impl Player {
             is_grounded: false,
             jump_step_timer: 0,
             hp: PLAYER_MAX_HP,
+            is_holding_jump_input: false,
+            can_double_jump: false,
         }
     }
 }
@@ -143,9 +147,13 @@ fn on_player_spawn(
         ),
         PhysicPosition {
             translation: event.translation,
-            interpolation_factor: 50.,
+            interpolation_factor: 20.,
         },
-        Orbiter::new(0.03),
+        PhysicRotation {
+            angle: 0.,
+            interpolation_factor: 20.,
+        },
+        Orbiter::new(0.06),
         physics_state.register_rb(
             RigidBodyBuilder::dynamic()
                 .translation(event.translation)
@@ -226,20 +234,35 @@ fn handle_player_jump(
     assets: Res<PlayerAsset>,
 ) {
     for (mut player, rbc) in q {
-        if player.jump_step_timer > 0 {
-            player.jump_step_timer -= 1;
-            continue;
-        }
-
         let input = step_inputs.get_input(&player.id);
-        if !input.jump || !player.is_grounded {
+
+        if !input.jump && player.is_holding_jump_input {
+            player.is_holding_jump_input = false;
             continue;
         }
 
+        if !input.jump || player.is_holding_jump_input {
+            continue;
+        }
+
+        if !player.is_grounded && !player.can_double_jump {
+            continue;
+        }
+
+        if player.is_grounded {
+            player.can_double_jump = true;
+            info!("can double jump true");
+        }
+
+        if !player.is_grounded && player.can_double_jump {
+            player.can_double_jump = false;
+            info!("can double jump false");
+        }
+
+        player.is_holding_jump_input = true;
         let rb = &mut physics.bodies[rbc.rb_handle];
         let jump_direction = rb.rotation() * Vector2::new(0., PLAYER_JUMP_IMPULSE);
         rb.apply_impulse(jump_direction, true);
-        player.jump_step_timer = JUMP_TIMER;
         commands.spawn((
             AudioPlayer::new(assets.jump_sound.clone()),
             PlaybackSettings::DESPAWN,
@@ -275,8 +298,9 @@ fn handle_player_movement(
         };
 
         let linvel_norm = rb.linvel().norm();
+        let relative_velocity = (rb.rotation().inverse()) * rb.linvel();
 
-        if input_dir == Vector2::zeros() && linvel_norm > 2. * deceleration {
+        if input_dir == Vector2::zeros() && relative_velocity.x > 2. * deceleration {
             rb.set_linvel(rb.linvel() - (rb_direction * deceleration), true);
         } else if input_dir != Vector2::zeros() {
             if rb_direction == input_dir && linvel_norm > max_speed {

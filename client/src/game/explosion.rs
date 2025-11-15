@@ -79,20 +79,20 @@ fn on_spawn_explosion(
         PlaybackSettings::DESPAWN,
     ));
 
-    // let explosion_entity = commands
-    //     .spawn((
-    //         Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
-    //         ParticleEffect::new(assets.explosion_effect.clone()),
-    //         //CustomParticleLifetime(Timer::from_seconds(2., TimerMode::Once)),
-    //     ))
-    //     .id();
+    let explosion_entity = commands
+        .spawn((
+            Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
+            ParticleEffect::new(assets.explosion_effect.clone()),
+            //CustomParticleLifetime(Timer::from_seconds(2., TimerMode::Once)),
+        ))
+        .id();
 
-    // commands.spawn((
-    //     //Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
-    //     ParticleEffect::new(assets.explosion_trails_effect.clone()),
-    //     EffectParent::new(explosion_entity),
-    //     //CustomParticleLifetime(Timer::from_seconds(2., TimerMode::Once)),
-    // ));
+    commands.spawn((
+        //Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
+        ParticleEffect::new(assets.explosion_trails_effect.clone()),
+        EffectParent::new(explosion_entity),
+        //CustomParticleLifetime(Timer::from_seconds(2., TimerMode::Once)),
+    ));
 
     let shape = rapier2d::prelude::Ball::new(event.radius);
 

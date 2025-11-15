@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy::{color::palettes::css::SANDY_BROWN, prelude::*};
 use nalgebra::Vector2;
 use rapier2d::prelude::{ColliderBuilder, Group, InteractionGroups, RigidBodyBuilder};
 
@@ -94,28 +94,46 @@ fn setup_level(mut commands: Commands, q: Query<&PlayerClient>) {
     }
 
     commands.trigger(SpawnPlanet {
-        planet_radius: 10.,
-        gravity_field_radius: 200.,
+        planet_radius: 15.,
+        gravity_field_radius: 1000.,
         gravity_intensity: 18.,
-        pos: Vector2::zeros(),
+        pos: Vector2::new(-100., 20.),
+        distance_modifier: 0.,
     });
 
     commands.trigger(SpawnPlanet {
-        planet_radius: 10.,
-        gravity_field_radius: 200.,
+        planet_radius: 35.,
+        gravity_field_radius: 1000.,
         gravity_intensity: 18.,
-        pos: Vector2::new(30., 30.),
+        pos: Vector2::new(-10., 0.),
+        distance_modifier: -17.,
+    });
+
+    commands.trigger(SpawnPlanet {
+        planet_radius: 15.,
+        gravity_field_radius: 1000.,
+        gravity_intensity: 18.,
+        pos: Vector2::new(70., -25.),
+        distance_modifier: 0.,
+    });
+
+    commands.trigger(SpawnPlanet {
+        planet_radius: 35.,
+        gravity_field_radius: 1000.,
+        gravity_intensity: 18.,
+        pos: Vector2::new(150., 0.),
+        distance_modifier: -17.,
     });
 
     //spawn weapon pick up
     commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(0., -17.),
+        pos: Vector2::new(-125., 5.),
     });
     commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(-PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
+        pos: Vector2::new(-10., 50.),
     });
     commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(PLATFORM_SPACING, PLATFORM_Y_POS + 3.),
+        pos: Vector2::new(150., 50.),
     });
 }
 
@@ -125,6 +143,7 @@ struct SpawnPlanet {
     gravity_field_radius: f32,
     gravity_intensity: f32,
     pos: Vector2<f32>,
+    distance_modifier: f32,
 }
 
 fn on_spawn_planet(
@@ -146,8 +165,11 @@ fn on_spawn_planet(
     commands.spawn((
         Transform::from_translation(vec3(event.pos.x, event.pos.y, 0.)),
         Mesh2d(meshes.add(Sphere::new(event.planet_radius))),
-        MeshMaterial2d(materials.add(Color::WHITE)),
-        Orbit::Sphere(event.gravity_intensity),
+        MeshMaterial2d(materials.add(Color::from(SANDY_BROWN))),
+        Orbit {
+            force_intensity: event.gravity_intensity,
+            distance_modifier: event.distance_modifier,
+        },
         physics.register_sensor_with_parent(
             ColliderBuilder::ball(event.gravity_field_radius)
                 .translation(Vector2::zeros())

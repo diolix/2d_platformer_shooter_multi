@@ -37,13 +37,15 @@ impl Plugin for WeaponPlugin {
             .add_systems(
                 ValidInputSchedule,
                 (
-                    handle_weapon_transform,
+                    handle_weapon_translation_and_rotation,
                     handle_shoot,
                     handle_weapon_pickup_by_player,
                 ),
             )
+            .add_systems(Update, interpolate_weapon_transform)
             .add_observer(on_player_spawn)
-            .add_observer(on_spawn_weapon_pickup);
+            .add_observer(on_spawn_weapon_pickup)
+            .add_observer(on_player_despawn);
     }
 }
 
@@ -130,6 +132,7 @@ pub struct WeaponVisual {
 #[derive(Debug, Component)]
 pub struct WeaponRotor {
     angle: f32,
+    translation: Vector2<f32>,
     player_entity: Entity,
 }
 
@@ -157,6 +160,7 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server:
         .spawn((
             WeaponRotor {
                 angle: 0.,
+                translation: Vector2::zeros(),
                 player_entity: event.entity,
             },
             Transform::default(),
@@ -177,27 +181,26 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server:
     ));
 }
 
-// fn sync_rotor_rotation_with_transform(
-//     mut q_rotor: Query<(&mut Transform, &ChildOf), (Without<Player>, With<WeaponRotor>)>,
-//     q_player: Query<(Entity, &PlayerWeapon)>,
-// ) {
-//     for (entity, weapon) in q_player {
-//         if let Some((mut transform, _)) = q_rotor
-//             .iter_mut()
-//             .find(|(_, child_of)| child_of.parent() == entity)
-//         {
-//             transform.rotation = Quat::from_rotation_z(weapon.rotor);
-//         }
-//     }
-// }
+fn on_player_despawn(
+    event: On<Despawn, Player>,
+    q: Query<(Entity, &WeaponVisual)>,
+    mut commands: Commands,
+) {
+    let (entity, _) = q
+        .iter()
+        .find(|(_, weapon_visual)| weapon_visual.player_entity == event.entity)
+        .unwrap();
 
-fn handle_weapon_transform(
+    commands.entity(entity).despawn();
+}
+
+fn handle_weapon_translation_and_rotation(
     q_player: Query<(&Player, &RigidBodyComp)>,
-    q_rotor: Query<(&mut Transform, &mut WeaponRotor)>,
+    q_rotor: Query<&mut WeaponRotor>,
     inputs: Res<CurrentStepInputs>,
     physics: Res<PhysicsStates>,
 ) {
-    for (mut transform, mut weapon_rotor) in q_rotor {
+    for mut weapon_rotor in q_rotor {
         let (player, rbc) = match q_player.get(weapon_rotor.player_entity) {
             Ok(player) => player,
             Err(_) => continue,
@@ -205,14 +208,29 @@ fn handle_weapon_transform(
         let input = inputs.get_input(&player.id);
         //let mouse_pos = Vector2::new(input.mouse_pos.x, input.mouse_pos.y);
         let rb: &RigidBody = &physics.bodies[rbc.rb_handle];
-        let translation =
+        weapon_rotor.translation =
             rb.rotation() * Vector2::new(WEAPON_LOCAL_X, WEAPON_LOCAL_Y) + rb.translation();
-        transform.translation = vec3(translation.x, translation.y, 1.);
+        // transform.translation = vec3(translation.x, translation.y, 1.);
 
-        let weapon_direction = Vector2::new(input.mouse_pos.x, input.mouse_pos.y) - translation;
+        let weapon_direction =
+            Vector2::new(input.mouse_pos.x, input.mouse_pos.y) - weapon_rotor.translation;
         let angle = RealField::atan2(weapon_direction.y, weapon_direction.x);
-        transform.rotation = Quat::from_rotation_z(angle);
+        // transform.rotation = Quat::from_rotation_z(angle);
         weapon_rotor.angle = angle;
+    }
+}
+
+fn interpolate_weapon_transform(
+    time: Res<Time>,
+    q_weapon_rotor: Query<(&mut Transform, &WeaponRotor)>,
+) {
+    let interpolation_factor = time.delta_secs() * 20.;
+    for (mut transform, rotor) in q_weapon_rotor {
+        transform.translation = transform.translation.lerp(
+            vec3(rotor.translation.x, rotor.translation.y, 1.),
+            interpolation_factor,
+        );
+        transform.rotation = Quat::from_rotation_z(rotor.angle);
     }
 }
 
@@ -220,7 +238,7 @@ fn handle_shoot(
     inputs: Res<CurrentStepInputs>,
     mut q_player: Query<(&Player, &mut PlayerWeapon, &RigidBodyComp, &PhysicPosition)>,
     q_weapon: Query<(&WeaponVisual, &mut Svg2d)>,
-    q_rotor: Query<(&Transform, &WeaponRotor)>,
+    q_rotor: Query<&WeaponRotor>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
     asset_server: Res<AssetServer>,
@@ -251,13 +269,12 @@ fn handle_shoot(
             let shoot_event_entity = shoot_events.on_shoot;
             player_weapon.shoot_step_timer = SHOOT_TIMER;
 
-            let (rotor_transform, rotor) = q_rotor
+            let rotor = q_rotor
                 .iter()
-                .find(|(_, rotor)| rotor.player_entity == weapon_visual.player_entity)
+                .find(|rotor| rotor.player_entity == weapon_visual.player_entity)
                 .unwrap();
 
-            let rotor_pos =
-                Vector2::new(rotor_transform.translation.x, rotor_transform.translation.y);
+            let rotor_pos = Vector2::new(rotor.translation.x, rotor.translation.y);
             let direction = Vector2::new(
                 ComplexField::cos(rotor.angle),
                 ComplexField::sin(rotor.angle),
@@ -365,8 +382,8 @@ fn handle_weapon_pickup_by_player(
                 let mut weapon_id_vec: Vec<&WeaponId> = manager.weapons.keys().collect();
                 weapon_id_vec.sort_by(|a, b| a.cmp(b));
                 let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
-                let weapon_id = weapon_id_vec.get(weapon_id_index).unwrap();
-                let weapon_id = &&"grenade launcher".to_string();
+                let weapon_id = &weapon_id_vec[weapon_id_index];
+                //let weapon_id = &&"grenade launcher".to_string();
                 if let Some((munition, events_handler)) = manager.weapons.get(*weapon_id) {
                     weapon.id = weapon_id.to_string();
                     commands.trigger(SpawnWeapon {

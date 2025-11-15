@@ -21,7 +21,6 @@ fn ui(
     self_id: Res<SelfId>,
     mut commands: Commands,
 ) {
-    info!("in lobby");
     match contexts.ctx_mut() {
         Ok(contexts) => {
             egui::Window::new("Lobby").show(contexts, |ui| {
