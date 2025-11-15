@@ -1,10 +1,12 @@
-use bevy::prelude::*;
-use nalgebra::{Quaternion, Vector2};
+use bevy::{color::palettes::tailwind::GREEN_400, prelude::*};
+use nalgebra::Vector2;
 use rapier2d::{parry::query::ShapeCastOptions, prelude::*};
 
 use crate::{ValidInputSchedule, game::GRAVITY};
 
-pub struct PhysicsPlugin;
+pub struct PhysicsPlugin {
+    pub show_debug_gizmo: bool,
+}
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
@@ -18,6 +20,10 @@ impl Plugin for PhysicsPlugin {
                 (sync_pos_with_transform, sync_rotation_with_transform),
             )
             .add_observer(on_rigid_body_comp_despawn);
+
+        if self.show_debug_gizmo {
+            app.add_systems(Update, show_gizmos);
+        }
     }
 }
 
@@ -198,6 +204,53 @@ impl PhysicsStates {
         vec: Vector<rapier2d::prelude::Real>,
     ) {
         self.bodies[rb_handle].apply_impulse(vec, true);
+    }
+}
+
+fn show_gizmos(physic: Res<PhysicsStates>, mut gizmos: Gizmos) {
+    let color = Color::from(GREEN_400);
+    for (_, collider) in physic.colliders.iter() {
+        let translation = collider.position().translation;
+        let translation = vec2(translation.x, translation.y);
+        let rotation = Rot2::radians(collider.rotation().angle());
+        let isometry = Isometry2d::new(translation, rotation);
+        match collider.shape().as_typed_shape() {
+            rapier2d::prelude::TypedShape::Ball(ball) => {
+                gizmos.circle_2d(isometry, ball.radius, color);
+            }
+            rapier2d::prelude::TypedShape::Cuboid(cuboid) => {
+                let half_extents = cuboid.half_extents;
+                gizmos.rect_2d(
+                    isometry,
+                    vec2(half_extents.x * 2., half_extents.y * 2.),
+                    color,
+                );
+            }
+            rapier2d::prelude::TypedShape::Capsule(capsule) => {
+                let radius = capsule.radius;
+                let height = capsule.segment.b.y;
+
+                let end_pos_rotated = collider.rotation() * Vector2::new(0., -height);
+                let start_pos_rotated = collider.rotation() * Vector2::new(0., height);
+                let translation = isometry.translation;
+
+                gizmos.circle_2d(
+                    Isometry2d::from_translation(
+                        vec2(start_pos_rotated.x, start_pos_rotated.y) + translation,
+                    ),
+                    radius,
+                    color,
+                );
+
+                let end_isometry = Isometry2d::from_translation(
+                    vec2(end_pos_rotated.x, end_pos_rotated.y) + translation,
+                );
+                gizmos.circle_2d(end_isometry, radius, color);
+
+                gizmos.rect_2d(isometry, vec2(radius * 2., height * 2.), color);
+            }
+            _ => (),
+        }
     }
 }
 

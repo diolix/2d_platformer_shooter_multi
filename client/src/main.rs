@@ -41,7 +41,9 @@ fn main() {
             HanabiPlugin,
             EntropyPlugin::<WyRand>::default(),
             NetworkPlugin,
-            PhysicsPlugin,
+            PhysicsPlugin {
+                show_debug_gizmo: true,
+            },
             GameUiPlugin,
             SvgPlugin,
             GameCameraPlugin,
