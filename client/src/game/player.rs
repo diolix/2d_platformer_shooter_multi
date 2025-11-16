@@ -1,11 +1,12 @@
 use bevy::{platform::collections::HashMap, prelude::*};
+use bevy_svg::prelude::{Svg, Svg2d};
 use nalgebra::Vector2;
 use rapier2d::prelude::{ColliderBuilder, InteractionGroups, RigidBodyBuilder};
 use shared::{ClientId, PlayerColor};
 use strum::IntoEnumIterator;
 
 use crate::{
-    PlayerClient, SendMessage, ValidInputSchedule,
+    PlayerClient, SVG_SCALE, SendMessage, ValidInputSchedule,
     game::{
         GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         WEAPON_PICKUP_COLLISION_GROUP, gravity::Orbiter,
@@ -73,8 +74,7 @@ pub struct PlayerEjectionVelocity(pub Vector2<f32>);
 
 #[derive(Debug, Resource)]
 struct PlayerAsset {
-    mesh: Handle<Mesh>,
-    player_colors: HashMap<PlayerColor, Handle<ColorMaterial>>,
+    svgs: HashMap<PlayerColor, Handle<Svg>>,
     jump_sound: Handle<AudioSource>,
     take_damage_sound: Handle<AudioSource>,
     death_sound: Handle<AudioSource>,
@@ -82,19 +82,20 @@ struct PlayerAsset {
 
 impl FromWorld for PlayerAsset {
     fn from_world(world: &mut World) -> Self {
-        let mesh = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT));
+        let asset_server = world.resource_mut::<AssetServer>();
+        let svg_path = "sprite/players/player_".to_string();
+        let mut svgs: HashMap<PlayerColor, Handle<Svg>> = HashMap::new();
+        for player_color in PlayerColor::iter() {
+            let color_string = player_color.to_string().to_lowercase();
+            svgs.insert(
+                player_color,
+                asset_server.load(format!("{svg_path}{color_string}.svg")),
+            );
+        }
 
-        let jump_sound = world.resource_mut::<AssetServer>().load("sound/jump.mp3");
-
-        let take_damage_sound = world
-            .resource_mut::<AssetServer>()
-            .load("sound/take_damage.mp3");
-
-        let death_sound = world
-            .resource_mut::<AssetServer>()
-            .load("sound/player_death.mp3");
+        let jump_sound = asset_server.load("sound/jump.mp3");
+        let take_damage_sound = asset_server.load("sound/take_damage.mp3");
+        let death_sound = asset_server.load("sound/player_death.mp3");
 
         let mut player_colors = HashMap::<PlayerColor, Handle<ColorMaterial>>::new();
         for player_color in PlayerColor::iter() {
@@ -105,8 +106,7 @@ impl FromWorld for PlayerAsset {
         }
 
         Self {
-            mesh,
-            player_colors,
+            svgs,
             jump_sound,
             take_damage_sound,
             death_sound,
@@ -136,18 +136,16 @@ fn on_player_spawn(
     commands.spawn((
         Player::new(event.client_id),
         PlayerEjectionVelocity::default(),
-        Transform::from_translation(vec3(event.translation.x, event.translation.y, 0.)),
-        Mesh2d(assets.mesh.clone()),
-        MeshMaterial2d(
-            assets
-                .player_colors
-                .get(&player_client.color)
-                .unwrap()
-                .clone(),
-        ),
+        Transform {
+            translation: vec3(event.translation.x, event.translation.y, 0.),
+            scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
+            ..default()
+        },
+        Svg2d(assets.svgs[&player_client.color].clone()),
         PhysicPosition {
-            translation: event.translation,
+            visual_translation: event.translation,
             interpolation_factor: 20.,
+            offset: Vector2::new(-1., 2.),
         },
         PhysicRotation {
             angle: 0.,
@@ -207,16 +205,17 @@ fn on_player_take_damage(
 }
 
 fn update_players_grounded(
-    q: Query<(&PhysicPosition, &RigidBodyComp, &mut Player)>,
+    q: Query<(&RigidBodyComp, &mut Player)>,
     physics_state: Res<PhysicsStates>,
 ) {
-    for (player_pos, rb_c, mut player_state) in q {
+    for (rb_c, mut player_state) in q {
         let ball = rapier2d::prelude::Ball::new(PLAYER_RADIUS);
-        let direction = physics_state.bodies[rb_c.rb_handle].rotation() * Vector2::new(0., -1.);
+        let rb = &physics_state.bodies[rb_c.rb_handle];
+        let direction = rb.rotation() * Vector2::new(0., -1.);
         player_state.is_grounded = physics_state
             .cast_shape(
                 &ball,
-                player_pos.translation,
+                *rb.translation(),
                 &direction,
                 0.6,
                 vec![rb_c.rb_handle],

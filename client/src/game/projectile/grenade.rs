@@ -59,8 +59,9 @@ fn spawn_grenade(
             Svg2d(asset.visual.clone()),
             Origin::TopLeft,
             PhysicPosition {
-                translation: shoot_projectile.translation,
+                visual_translation: shoot_projectile.translation,
                 interpolation_factor: 70.,
+                ..default()
             },
             Orbiter::new(0.),
             Transform {
@@ -101,7 +102,7 @@ fn on_hit(
     mut commands: Commands,
     q: Query<&PhysicPosition, With<Projectile>>,
 ) {
-    let position = q.get(event.entity).unwrap().translation;
+    let position = q.get(event.entity).unwrap().visual_translation;
     commands.entity(event.entity).despawn();
     commands.trigger(SpawnExplosion {
         position,

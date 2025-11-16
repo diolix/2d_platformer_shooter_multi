@@ -4,7 +4,6 @@ use bevy::{
     color::palettes::tailwind::{BLUE_400, GREEN_400, RED_400, YELLOW_400},
     ecs::schedule::{ExecutorKind, ScheduleLabel},
     prelude::*,
-    render::camera::CameraPlugin,
     window::PrimaryWindow,
 };
 use bevy_hanabi::HanabiPlugin;
@@ -16,9 +15,9 @@ use shared::{ClientId, ClientToServerMessage, Input, LobbyId, PlayerColor, Serve
 
 use crate::{
     camera::GameCameraPlugin,
-    game::{GamePlugin, player::Player},
+    game::GamePlugin,
     network::{CurrentStepInputs, NetworkPlugin, StepInputs, input::create_input_for_local_player},
-    physics::{PhysicPosition, PhysicsPlugin},
+    physics::PhysicsPlugin,
     ui::GameUiPlugin,
 };
 
@@ -28,7 +27,7 @@ mod network;
 mod physics;
 mod ui;
 
-pub const SVG_SCALE: f32 = 0.05;
+pub const SVG_SCALE: f32 = 0.5;
 
 fn main() {
     let mut valid_input_schedule = Schedule::new(ValidInputSchedule);
@@ -49,7 +48,7 @@ fn main() {
             GameCameraPlugin,
             GamePlugin,
         ))
-        .insert_resource(Time::<Fixed>::from_seconds(1. / 100.))
+        .insert_resource(Time::<Fixed>::from_seconds(1. / 60.))
         .init_resource::<FpsRes>()
         .init_state::<GlobalState>()
         .add_systems(

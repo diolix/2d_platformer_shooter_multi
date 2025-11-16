@@ -53,7 +53,7 @@ fn spawn_visual(
         }
         info!("spawn laser gun visual");
         *svg = Svg2d(asset.visual.clone());
-        *origin = Origin::Center;
+        *origin = Origin::TopLeft;
         transform.translation = vec3(GUN_LOCAL_X, GUN_LOCAL_Y, 1.);
     }
 }

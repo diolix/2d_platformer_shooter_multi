@@ -49,7 +49,7 @@ fn spawn_visual(
             continue;
         }
         *svg = Svg2d(asset.visual.clone());
-        *origin = Origin::Center;
+        *origin = Origin::TopLeft;
         transform.translation = vec3(0., 0., 1.);
     }
 }

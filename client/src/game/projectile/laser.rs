@@ -61,8 +61,9 @@ fn spawn_laser(
             Svg2d(asset.visual.clone()),
             Origin::Center,
             PhysicPosition {
-                translation: shoot_projectile.translation,
+                visual_translation: shoot_projectile.translation,
                 interpolation_factor: 70.,
+                ..default()
             },
             Transform {
                 translation: vec3(

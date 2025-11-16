@@ -1,5 +1,5 @@
 use bincode::{Decode, Encode, config, decode_from_slice};
-use strum_macros::EnumIter;
+use strum_macros::{Display, EnumIter};
 
 pub type ClientId = u8;
 pub type LobbyId = u8;
@@ -12,7 +12,7 @@ pub struct Participant {
     pub color: PlayerColor,
 }
 
-#[derive(Debug, PartialEq, Eq, Encode, Decode, Clone, Copy, EnumIter, Hash)]
+#[derive(Debug, PartialEq, Eq, Encode, Decode, Clone, Copy, EnumIter, Hash, Display)]
 pub enum PlayerColor {
     Blue,
     Green,

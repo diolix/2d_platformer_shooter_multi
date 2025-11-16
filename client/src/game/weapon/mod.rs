@@ -326,8 +326,9 @@ fn on_spawn_weapon_pickup(
             ..default()
         },
         PhysicPosition {
-            translation: event.pos,
+            visual_translation: event.pos,
             interpolation_factor: 100.,
+            ..default()
         },
         physics.register_sensor(
             ColliderBuilder::ball(1.)
