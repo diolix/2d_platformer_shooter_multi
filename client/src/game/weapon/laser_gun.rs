@@ -6,11 +6,8 @@ use crate::game::{
     weapon::{Shoot, SpawnWeapon, WeaponEventHandler, WeaponVisual, WeaponsManager},
 };
 
-const GUN_LOCAL_X: f32 = -1.;
-const GUN_LOCAL_Y: f32 = 2.5;
-const PROJECTILE_SPAWN_DISTANCE: f32 = 2.;
 const PROJECTILE_SPEED: f32 = 50.;
-pub const MUNITION: u8 = 10;
+pub const MUNITION: u8 = 1;
 
 pub fn register_laser_gun(mut commands: Commands, mut manager: ResMut<WeaponsManager>) {
     let on_spawn = commands.spawn(()).id();
@@ -54,7 +51,7 @@ fn spawn_visual(
         info!("spawn laser gun visual");
         *svg = Svg2d(asset.visual.clone());
         *origin = Origin::TopLeft;
-        transform.translation = vec3(GUN_LOCAL_X, GUN_LOCAL_Y, 1.);
+        transform.translation = vec3(0., 0., 1.);
     }
 }
 

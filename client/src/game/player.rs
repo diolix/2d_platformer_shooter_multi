@@ -1,3 +1,5 @@
+use std::f32;
+
 use bevy::{platform::collections::HashMap, prelude::*};
 use bevy_svg::prelude::{Svg, Svg2d};
 use nalgebra::Vector2;
@@ -27,6 +29,7 @@ impl Plugin for PlayerPlugin {
                     handle_player_jump,
                     handle_player_movement,
                     handle_dead_players,
+                    y_flip,
                 ),
             )
             .add_observer(on_player_spawn)
@@ -54,6 +57,12 @@ pub struct Player {
     pub jump_step_timer: u8,
     pub is_holding_jump_input: bool,
     pub can_double_jump: bool,
+    pub face_right: bool,
+}
+
+#[derive(Debug, Component)]
+struct PlayerVisual {
+    player_entity: Entity,
 }
 
 impl Player {
@@ -65,12 +74,13 @@ impl Player {
             hp: PLAYER_MAX_HP,
             is_holding_jump_input: false,
             can_double_jump: false,
+            face_right: true,
         }
     }
 }
 
-#[derive(Debug, Component, Deref, DerefMut, Default)]
-pub struct PlayerEjectionVelocity(pub Vector2<f32>);
+// #[derive(Debug, Component, Deref, DerefMut, Default)]
+// pub struct PlayerEjectionVelocity(pub Vector2<f32>);
 
 #[derive(Debug, Resource)]
 struct PlayerAsset {
@@ -133,41 +143,50 @@ fn on_player_spawn(
         .unwrap();
 
     info!("spawn player {}", player_client.id);
+    let player_entity = commands
+        .spawn((
+            Player::new(event.client_id),
+            // PlayerEjectionVelocity::default(),
+            Transform {
+                translation: vec3(event.translation.x, event.translation.y, 0.),
+                scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
+                ..default()
+            },
+            // Svg2d(assets.svgs[&player_client.color].clone()),
+            PhysicPosition {
+                visual_translation: event.translation,
+                interpolation_factor: 20.,
+                offset: Vector2::new(-1., 2.),
+            },
+            PhysicRotation {
+                angle: 0.,
+                interpolation_factor: 20.,
+            },
+            Orbiter::new(0.06),
+            physics_state.register_rb(
+                RigidBodyBuilder::dynamic()
+                    .translation(event.translation)
+                    .lock_rotations()
+                    .gravity_scale(1.)
+                    .build(),
+                ColliderBuilder::capsule_y(PLAYER_HEIGHT / 2., PLAYER_RADIUS)
+                    .collision_groups(InteractionGroups::new(
+                        PLAYER_COLLISION_GROUP,
+                        TERRAIN_COLLISION_GROUP
+                            | WEAPON_PICKUP_COLLISION_GROUP
+                            | PLAYER_COLLISION_GROUP
+                            | GRAVITY_FIELD_COLLISION_GROUP,
+                    ))
+                    .build(),
+            ),
+        ))
+        .id();
+
     commands.spawn((
-        Player::new(event.client_id),
-        PlayerEjectionVelocity::default(),
-        Transform {
-            translation: vec3(event.translation.x, event.translation.y, 0.),
-            scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
-            ..default()
-        },
+        Transform::default(),
         Svg2d(assets.svgs[&player_client.color].clone()),
-        PhysicPosition {
-            visual_translation: event.translation,
-            interpolation_factor: 20.,
-            offset: Vector2::new(-1., 2.),
-        },
-        PhysicRotation {
-            angle: 0.,
-            interpolation_factor: 20.,
-        },
-        Orbiter::new(0.06),
-        physics_state.register_rb(
-            RigidBodyBuilder::dynamic()
-                .translation(event.translation)
-                .lock_rotations()
-                .gravity_scale(1.)
-                .build(),
-            ColliderBuilder::capsule_y(PLAYER_HEIGHT / 2., PLAYER_RADIUS)
-                .collision_groups(InteractionGroups::new(
-                    PLAYER_COLLISION_GROUP,
-                    TERRAIN_COLLISION_GROUP
-                        | WEAPON_PICKUP_COLLISION_GROUP
-                        | PLAYER_COLLISION_GROUP
-                        | GRAVITY_FIELD_COLLISION_GROUP,
-                ))
-                .build(),
-        ),
+        ChildOf(player_entity),
+        PlayerVisual { player_entity },
     ));
 }
 
@@ -307,6 +326,38 @@ fn handle_player_movement(
             }
 
             rb.set_linvel(rb.linvel() + (input_dir * acceleration), true);
+        }
+    }
+}
+
+fn y_flip(
+    mut q_player: Query<(&mut Player, &RigidBodyComp)>,
+    q_player_visuals: Query<(&mut Transform, &PlayerVisual)>,
+    inputs: Res<CurrentStepInputs>,
+    physics: Res<PhysicsStates>,
+) {
+    for (mut transform, player_visual) in q_player_visuals {
+        let (mut player, rbc) = q_player.get_mut(player_visual.player_entity).unwrap();
+
+        let mouse_pos = &inputs.get_input(&player.id).mouse_pos;
+        let mouse_pos = Vector2::new(mouse_pos.x, mouse_pos.y);
+
+        let rb = &physics.bodies[rbc.rb_handle];
+
+        let up_direction = rb.rotation() * Vector2::x();
+        let mouse_diretion = mouse_pos - rb.translation();
+        let face_right = up_direction.dot(&mouse_diretion) > 0.;
+
+        if face_right && !player.face_right {
+            transform.rotate_axis(Dir3::Y, -f32::consts::PI);
+            transform.translation = vec3(0., 0., 0.);
+            player.face_right = true;
+            info!("face right");
+        } else if !face_right && player.face_right {
+            transform.rotate_axis(Dir3::Y, f32::consts::PI);
+            transform.translation = vec3(4., 0., 0.);
+            player.face_right = false;
+            info!("face left");
         }
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, f32};
 
 use bevy::prelude::*;
 use bevy_rand::prelude::WyRand;
@@ -21,7 +21,7 @@ mod grenade_launcher;
 mod laser_gun;
 
 const SHOOT_TIMER: u8 = 60;
-const WEAPON_LOCAL_Y: f32 = 1.;
+const WEAPON_LOCAL_Y: f32 = 0.;
 const WEAPON_LOCAL_X: f32 = 0.;
 const WEAPON_LOCAL_FRONT_OFFSET: f32 = 0.5;
 const WEAPON_PICKUP_TIMER: u64 = 400;
@@ -42,7 +42,7 @@ impl Plugin for WeaponPlugin {
                     handle_weapon_pickup_by_player,
                 ),
             )
-            .add_systems(Update, interpolate_weapon_transform)
+            .add_systems(Update, (interpolate_weapon_transform, y_flip))
             .add_observer(on_player_spawn)
             .add_observer(on_spawn_weapon_pickup)
             .add_observer(on_player_despawn);
@@ -395,6 +395,17 @@ fn handle_weapon_pickup_by_player(
                     weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
                 }
             }
+        }
+    }
+}
+
+fn y_flip(q_weapon_visual: Query<(&mut Transform, &WeaponVisual)>, q_player: Query<&Player>) {
+    for (mut transform, weapon_visual) in q_weapon_visual {
+        let player = q_player.get(weapon_visual.player_entity).unwrap();
+        if player.face_right {
+            transform.rotation = Quat::from_rotation_x(f32::consts::PI);
+        } else {
+            transform.rotation = Quat::default();
         }
     }
 }
