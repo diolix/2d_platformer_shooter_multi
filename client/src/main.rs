@@ -18,6 +18,7 @@ use crate::{
     game::GamePlugin,
     network::{CurrentStepInputs, NetworkPlugin, StepInputs, input::create_input_for_local_player},
     physics::PhysicsPlugin,
+    test_sprite::TestSpritePlugin,
     ui::GameUiPlugin,
 };
 
@@ -25,7 +26,9 @@ mod camera;
 pub mod game;
 mod network;
 mod physics;
+mod test_sprite;
 mod ui;
+pub mod utils;
 
 pub const SVG_SCALE: f32 = 0.5;
 
@@ -40,6 +43,7 @@ fn main() {
             HanabiPlugin,
             EntropyPlugin::<WyRand>::default(),
             NetworkPlugin,
+            //TestSpritePlugin,
             PhysicsPlugin {
                 show_debug_gizmo: true,
             },

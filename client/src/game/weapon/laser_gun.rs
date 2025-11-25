@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use bevy_svg::prelude::{Origin, Svg, Svg2d};
 
 use crate::game::{
     projectile::laser::ShootLaser,
@@ -26,14 +25,14 @@ pub fn register_laser_gun(mut commands: Commands, mut manager: ResMut<WeaponsMan
 
 #[derive(Debug, Resource)]
 struct WeaponAsset {
-    visual: Handle<Svg>,
+    visual: Handle<Image>,
     shot_sound: Handle<AudioSource>,
 }
 
 impl FromWorld for WeaponAsset {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource_mut::<AssetServer>();
-        let visual = asset_server.load("sprite/laser_gun.svg");
+        let visual = asset_server.load("sprite/laser_gun.png");
         let shot_sound = asset_server.load("sound/laser.mp3");
         Self { visual, shot_sound }
     }
@@ -41,17 +40,19 @@ impl FromWorld for WeaponAsset {
 
 fn spawn_visual(
     event: On<SpawnWeapon>,
-    q: Query<(&mut Svg2d, &mut Origin, &mut Transform, &WeaponVisual)>,
+    q: Query<(Entity, &mut Transform, &WeaponVisual)>,
     asset: Res<WeaponAsset>,
+    mut commands: Commands,
 ) {
-    for (mut svg, mut origin, mut transform, weapon_visual) in q {
+    for (entity, mut transform, weapon_visual) in q {
         if weapon_visual.player_entity != event.player_entity {
             continue;
         }
         info!("spawn laser gun visual");
-        *svg = Svg2d(asset.visual.clone());
-        *origin = Origin::TopLeft;
         transform.translation = vec3(0., 0., 1.);
+        commands
+            .entity(entity)
+            .insert(Sprite::from_image(asset.visual.clone()));
     }
 }
 

@@ -91,15 +91,15 @@ impl WeaponsManager {
 
 #[derive(Debug, Resource)]
 struct WeaponPickupAsset {
-    available_visual: Handle<Svg>,
-    loading_visual: Handle<Svg>,
+    available_visual: Handle<Image>,
+    loading_visual: Handle<Image>,
 }
 
 impl FromWorld for WeaponPickupAsset {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource_mut::<AssetServer>();
-        let available_visual = asset_server.load("sprite/weapon_pickup.svg");
-        let loading_visual = asset_server.load("sprite/weapon_pickup_loading.svg");
+        let available_visual = asset_server.load("sprite/weapon_pickup.png");
+        let loading_visual = asset_server.load("sprite/weapon_pickup_loading.png");
         Self {
             available_visual,
             loading_visual,
@@ -176,8 +176,6 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server:
             scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
             ..default()
         },
-        Svg2d(asset_server.load("sprite/empty.svg")),
-        Origin::Center,
     ));
 }
 
@@ -237,13 +235,13 @@ fn interpolate_weapon_transform(
 fn handle_shoot(
     inputs: Res<CurrentStepInputs>,
     mut q_player: Query<(&Player, &mut PlayerWeapon, &RigidBodyComp, &PhysicPosition)>,
-    q_weapon: Query<(&WeaponVisual, &mut Svg2d)>,
+    q_weapon: Query<(Entity, &WeaponVisual)>,
     q_rotor: Query<&WeaponRotor>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
     asset_server: Res<AssetServer>,
 ) {
-    for (weapon_visual, mut svg) in q_weapon {
+    for (weapon_entity, weapon_visual) in q_weapon {
         let (player, mut player_weapon, player_rbc, player_pos) =
             match q_player.get_mut(weapon_visual.player_entity) {
                 Ok(player) => player,
@@ -287,7 +285,7 @@ fn handle_shoot(
             });
 
             if player_weapon.munition == 0 {
-                svg.0 = asset_server.load("sprite/empty.svg");
+                commands.entity(weapon_entity).remove::<Sprite>();
                 player_weapon.id = NO_WEAPON_ID.to_string();
             }
         }
@@ -344,7 +342,7 @@ fn on_spawn_weapon_pickup(
 }
 
 fn handle_weapon_pickup_by_player(
-    q_pickup: Query<(&mut WeaponPickUp, &SensorComp, &mut Svg2d)>,
+    q_pickup: Query<(&mut WeaponPickUp, &SensorComp, &mut Sprite)>,
     mut q_player: Query<(Entity, &RigidBodyComp, &mut PlayerWeapon)>,
     physics: Res<PhysicsStates>,
     mut commands: Commands,
@@ -352,14 +350,14 @@ fn handle_weapon_pickup_by_player(
     weapon_pickup_asset: Res<WeaponPickupAsset>,
     mut rand: Single<&mut WyRand>,
 ) {
-    for (mut weapon_pick_up, pickup_sensor, mut svg_2d) in q_pickup {
+    for (mut weapon_pick_up, pickup_sensor, mut sprite) in q_pickup {
         if weapon_pick_up.timer > 0 {
-            svg_2d.0 = weapon_pickup_asset.loading_visual.clone();
+            sprite.image = weapon_pickup_asset.loading_visual.clone();
             weapon_pick_up.timer -= 1;
             continue;
         }
 
-        svg_2d.0 = weapon_pickup_asset.available_visual.clone();
+        sprite.image = weapon_pickup_asset.available_visual.clone();
 
         let narrow_phase = &physics.narrow_phase;
 
@@ -384,7 +382,7 @@ fn handle_weapon_pickup_by_player(
                 weapon_id_vec.sort_by(|a, b| a.cmp(b));
                 let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
                 let weapon_id = &weapon_id_vec[weapon_id_index];
-                //let weapon_id = &&"grenade launcher".to_string();
+                // let weapon_id = &&"laser gun".to_string();
                 if let Some((munition, events_handler)) = manager.weapons.get(*weapon_id) {
                     weapon.id = weapon_id.to_string();
                     commands.trigger(SpawnWeapon {
@@ -392,6 +390,7 @@ fn handle_weapon_pickup_by_player(
                         player_entity: player_entity,
                     });
                     weapon.munition = *munition;
+                    weapon.shoot_step_timer = 0;
                     weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
                 }
             }

@@ -233,7 +233,8 @@ fn show_gizmos(physic: Res<PhysicsStates>, mut gizmos: Gizmos) {
                 let end_pos_rotated = collider.rotation() * Vector2::new(0., -height);
                 let start_pos_rotated = collider.rotation() * Vector2::new(0., height);
                 let translation = isometry.translation;
-
+                info!("translation {translation}");
+                info!("radius {radius} height {height}");
                 gizmos.circle_2d(
                     Isometry2d::from_translation(
                         vec2(start_pos_rotated.x, start_pos_rotated.y) + translation,

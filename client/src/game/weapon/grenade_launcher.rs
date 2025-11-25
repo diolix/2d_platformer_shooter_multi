@@ -26,29 +26,31 @@ pub fn register_normal_gun(mut commands: Commands, mut manager: ResMut<WeaponsMa
 
 #[derive(Debug, Resource)]
 struct NormalGunAsset {
-    visual: Handle<Svg>,
+    visual: Handle<Image>,
 }
 
 impl FromWorld for NormalGunAsset {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource_mut::<AssetServer>();
-        let visual = asset_server.load("sprite/normal_gun.svg");
+        let visual = asset_server.load("sprite/normal_gun.png");
         Self { visual }
     }
 }
 
 fn spawn_visual(
     event: On<SpawnWeapon>,
-    q: Query<(&mut Svg2d, &mut Origin, &mut Transform, &WeaponVisual)>,
+    q: Query<(Entity, &mut Transform, &WeaponVisual)>,
     asset: Res<NormalGunAsset>,
+    mut commands: Commands,
 ) {
-    for (mut svg, mut origin, mut transform, weapon_visual) in q {
+    for (entity, mut transform, weapon_visual) in q {
         if weapon_visual.player_entity != event.player_entity {
             continue;
         }
-        *svg = Svg2d(asset.visual.clone());
-        *origin = Origin::TopLeft;
         transform.translation = vec3(0., 0., 1.);
+        commands
+            .entity(entity)
+            .insert(Sprite::from_image(asset.visual.clone()));
     }
 }
 

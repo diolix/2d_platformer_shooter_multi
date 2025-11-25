@@ -43,8 +43,8 @@ const GROUND_DECELERATION: f32 = 0.5;
 const AIR_ACCELERATION: f32 = 0.5;
 const AIR_MAX_SPEED: f32 = 4.;
 const AIR_DECELERATION: f32 = 0.01;
-const PLAYER_RADIUS: f32 = 1.;
-const PLAYER_HEIGHT: f32 = 2.;
+const PLAYER_RADIUS: f32 = 10.;
+const PLAYER_HEIGHT: f32 = 20.;
 const PLAYER_JUMP_IMPULSE: f32 = 60.;
 const JUMP_TIMER: u8 = 10;
 pub const PLAYER_MAX_HP: f32 = 160.;
@@ -84,7 +84,7 @@ impl Player {
 
 #[derive(Debug, Resource)]
 struct PlayerAsset {
-    svgs: HashMap<PlayerColor, Handle<Svg>>,
+    images: HashMap<PlayerColor, Handle<Image>>,
     jump_sound: Handle<AudioSource>,
     take_damage_sound: Handle<AudioSource>,
     death_sound: Handle<AudioSource>,
@@ -93,13 +93,13 @@ struct PlayerAsset {
 impl FromWorld for PlayerAsset {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource_mut::<AssetServer>();
-        let svg_path = "sprite/players/player_".to_string();
-        let mut svgs: HashMap<PlayerColor, Handle<Svg>> = HashMap::new();
+        let image_path = "sprite/players/player_".to_string();
+        let mut images: HashMap<PlayerColor, Handle<Image>> = HashMap::new();
         for player_color in PlayerColor::iter() {
             let color_string = player_color.to_string().to_lowercase();
-            svgs.insert(
+            images.insert(
                 player_color,
-                asset_server.load(format!("{svg_path}{color_string}.svg")),
+                asset_server.load(format!("{image_path}{color_string}.png")),
             );
         }
 
@@ -116,7 +116,7 @@ impl FromWorld for PlayerAsset {
         }
 
         Self {
-            svgs,
+            images,
             jump_sound,
             take_damage_sound,
             death_sound,
@@ -146,13 +146,10 @@ fn on_player_spawn(
     let player_entity = commands
         .spawn((
             Player::new(event.client_id),
-            // PlayerEjectionVelocity::default(),
             Transform {
                 translation: vec3(event.translation.x, event.translation.y, 0.),
-                scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
                 ..default()
             },
-            // Svg2d(assets.svgs[&player_client.color].clone()),
             PhysicPosition {
                 visual_translation: event.translation,
                 interpolation_factor: 20.,
@@ -167,7 +164,6 @@ fn on_player_spawn(
                 RigidBodyBuilder::dynamic()
                     .translation(event.translation)
                     .lock_rotations()
-                    .gravity_scale(1.)
                     .build(),
                 ColliderBuilder::capsule_y(PLAYER_HEIGHT / 2., PLAYER_RADIUS)
                     .collision_groups(InteractionGroups::new(
@@ -184,8 +180,8 @@ fn on_player_spawn(
 
     commands.spawn((
         Transform::default(),
-        Svg2d(assets.svgs[&player_client.color].clone()),
         ChildOf(player_entity),
+        Sprite::from_image(assets.images[&player_client.color].clone()),
         PlayerVisual { player_entity },
     ));
 }
@@ -315,13 +311,12 @@ fn handle_player_movement(
             (AIR_MAX_SPEED, AIR_DECELERATION, AIR_ACCELERATION)
         };
 
-        let linvel_norm = rb.linvel().norm();
         let relative_velocity = (rb.rotation().inverse()) * rb.linvel();
 
-        if input_dir == Vector2::zeros() && relative_velocity.x > 2. * deceleration {
+        if input_dir == Vector2::zeros() && relative_velocity.x.abs() > 2. * deceleration {
             rb.set_linvel(rb.linvel() - (rb_direction * deceleration), true);
         } else if input_dir != Vector2::zeros() {
-            if rb_direction == input_dir && linvel_norm > max_speed {
+            if rb_direction == input_dir && relative_velocity.x.abs() > max_speed {
                 continue;
             }
 

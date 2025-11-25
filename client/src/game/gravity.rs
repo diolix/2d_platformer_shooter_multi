@@ -1,4 +1,4 @@
-use crate::game::GRAVITY_FIELD_COLLISION_GROUP;
+use crate::{game::GRAVITY_FIELD_COLLISION_GROUP, utils::lerp_angle};
 use bevy::prelude::*;
 use nalgebra::{RealField, Rotation2, UnitComplex, Vector2};
 
@@ -128,11 +128,17 @@ fn handle_orbiter_orientation(
         if orbiter.has_changed_orbit {
             orbiter.prev_orbit_angle = physics.bodies[rbc_orbiter.rb_handle].rotation().angle();
             orbiter.lerp_amount = 1.;
+
+            info!(
+                "prev angle : {}, target angle : {}",
+                orbiter.prev_orbit_angle, target_angle
+            );
         }
 
         if orbiter.lerp_amount > 0. {
             orbiter.lerp_amount -= orbiter.lerp_speed;
-            let angle = target_angle.lerp(orbiter.prev_orbit_angle, orbiter.lerp_amount);
+            //let angle = target_angle.lerp(orbiter.prev_orbit_angle, orbiter.lerp_amount);
+            let angle = lerp_angle(target_angle, orbiter.prev_orbit_angle, orbiter.lerp_amount);
             physics.bodies[rbc_orbiter.rb_handle].set_rotation(UnitComplex::new(angle), true);
         } else {
             physics.bodies[rbc_orbiter.rb_handle]

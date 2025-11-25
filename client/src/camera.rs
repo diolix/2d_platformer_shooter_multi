@@ -15,7 +15,7 @@ impl Plugin for GameCameraPlugin {
 
 fn spawn_camera(mut commands: Commands) {
     let mut projection = OrthographicProjection::default_2d();
-    projection.scale = 0.06;
+    projection.scale = 1.;
     commands.spawn((
         Camera2d,
         Camera {

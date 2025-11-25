@@ -46,19 +46,15 @@ pub const GRAVITY_FIELD_COLLISION_GROUP: Group = Group::GROUP_5;
 
 pub const GRAVITY: Vector2<f32> = Vector2::new(0., 0.);
 
-const SPACE_BETWEEN_PLAYERS: f32 = 30.;
-const PLAYER_Y_POS: f32 = 0.;
+const PLAYER_POS: [Vector2<f32>; 4] = [
+    Vector2::new(-600., 0.),
+    Vector2::new(600., 0.),
+    Vector2::new(120., 30.),
+    Vector2::new(30., 0.),
+];
 
-//Main Floor
-const FLOOR_POS: Vector2<f32> = Vector2::new(0., 0.);
-const FLOOR_HEIGHT: f32 = 2.;
-const FLOOR_WIDTH: f32 = 85.;
-
-//Small Platform
-const PLATFORM_SPACING: f32 = 22.;
-const PLATFORM_WIDTH: f32 = 18.;
-const PLATFORM_HEIGHT: f32 = 2.;
-const PLATFORM_Y_POS: f32 = -8.;
+#[derive(Component)]
+struct BackgroundImage;
 
 fn despawn_level(
     mut commands: Commands,
@@ -66,6 +62,7 @@ fn despawn_level(
     q_rb: Query<(Entity, &RigidBodyComp)>,
     q_sensor: Query<(Entity, &SensorComp), Without<RigidBodyComp>>,
     q_weapon: Query<Entity, With<WeaponVisual>>,
+    q_background: Query<Entity, With<BackgroundImage>>,
 ) {
     for (entity, rbc) in q_rb {
         commands.entity(entity).despawn();
@@ -80,61 +77,161 @@ fn despawn_level(
     for entity in q_weapon {
         commands.entity(entity).despawn();
     }
+
+    for entity in q_background {
+        commands.entity(entity).despawn();
+    }
 }
 
-fn setup_level(mut commands: Commands, q: Query<&PlayerClient>) {
+fn setup_level(mut commands: Commands, q: Query<&PlayerClient>, asset_server: Res<AssetServer>) {
     info!("setup level");
-    let mut position = Vector2::new(-SPACE_BETWEEN_PLAYERS, PLAYER_Y_POS);
-    for player_client in q.iter() {
-        commands.trigger(SpawnPlayer {
-            client_id: player_client.id,
-            translation: position,
-        });
-        position.x += SPACE_BETWEEN_PLAYERS;
+    // spawn background
+    {
+        //     let background: Handle<Image> = asset_server.load("sprite/background.png");
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(0., 0., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
+
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(300., 0., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
+
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(-300., 0., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
+
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(0., 300., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
+
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(0., -300., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
+
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(300., 300., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
+
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(-300., -300., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
+
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(300., -300., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
+
+        //     commands.spawn((
+        //         Transform {
+        //             translation: vec3(-300., 300., -2.),
+        //             scale: vec3(0.1, 0.1, 1.),
+        //             ..default()
+        //         },
+        //         BackgroundImage,
+        //         Sprite::from_image(background.clone()),
+        //     ));
     }
 
+    for (index, player_client) in q.iter().enumerate() {
+        commands.trigger(SpawnPlayer {
+            client_id: player_client.id,
+            translation: PLAYER_POS[index],
+        });
+    }
+    // !!!!!!!!!!!!!!!!!!!
     commands.trigger(SpawnPlanet {
-        planet_radius: 15.,
-        gravity_field_radius: 1000.,
+        planet_radius: 1.,
+        gravity_field_radius: 10000.,
         gravity_intensity: 18.,
-        pos: Vector2::new(-100., 20.),
+        pos: Vector2::new(0., 0.),
         distance_modifier: 0.,
+        sprite_name: "planet00".to_string(),
     });
 
-    commands.trigger(SpawnPlanet {
-        planet_radius: 35.,
-        gravity_field_radius: 1000.,
-        gravity_intensity: 18.,
-        pos: Vector2::new(-10., 0.),
-        distance_modifier: -17.,
-    });
+    // commands.trigger(SpawnPlanet {
+    //     planet_radius: 35.,
+    //     gravity_field_radius: 1000.,
+    //     gravity_intensity: 18.,
+    //     pos: Vector2::new(-10., 0.),
+    //     distance_modifier: -17.,
+    //     sprite_name: "planet01".to_string(),
+    // });
 
-    commands.trigger(SpawnPlanet {
-        planet_radius: 15.,
-        gravity_field_radius: 1000.,
-        gravity_intensity: 18.,
-        pos: Vector2::new(70., -25.),
-        distance_modifier: 0.,
-    });
+    // commands.trigger(SpawnPlanet {
+    //     planet_radius: 15.,
+    //     gravity_field_radius: 1000.,
+    //     gravity_intensity: 18.,
+    //     pos: Vector2::new(70., -25.),
+    //     distance_modifier: 0.,
+    //     sprite_name: "planet02".to_string(),
+    // });
 
-    commands.trigger(SpawnPlanet {
-        planet_radius: 35.,
-        gravity_field_radius: 1000.,
-        gravity_intensity: 18.,
-        pos: Vector2::new(150., 0.),
-        distance_modifier: -17.,
-    });
+    // commands.trigger(SpawnPlanet {
+    //     planet_radius: 35.,
+    //     gravity_field_radius: 1000.,
+    //     gravity_intensity: 18.,
+    //     pos: Vector2::new(150., 0.),
+    //     distance_modifier: -17.,
+    //     sprite_name: "planet04".to_string(),
+    // });
 
-    //spawn weapon pick up
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(-125., 5.),
-    });
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(-10., 50.),
-    });
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(150., 50.),
-    });
+    // spawn weapon pick up
+    // commands.trigger(SpawnWeaponPickup {
+    //     pos: Vector2::new(-125., 5.),
+    // });
+    // commands.trigger(SpawnWeaponPickup {
+    //     pos: Vector2::new(-10., 50.),
+    // });
+    // commands.trigger(SpawnWeaponPickup {
+    //     pos: Vector2::new(150., 50.),
+    // });
 }
 
 #[derive(Debug, Event)]
@@ -144,28 +241,33 @@ struct SpawnPlanet {
     gravity_intensity: f32,
     pos: Vector2<f32>,
     distance_modifier: f32,
+    sprite_name: String,
 }
 
 fn on_spawn_planet(
     event: On<SpawnPlanet>,
     mut commands: Commands,
     mut physics: ResMut<PhysicsStates>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
+    asset_server: Res<AssetServer>,
 ) {
+    info!("spawn planet");
     let rbc = physics.register_rb(
         RigidBodyBuilder::fixed().translation(event.pos).build(),
-        ColliderBuilder::ball(event.planet_radius)
+        ColliderBuilder::ball(512. * event.planet_radius)
             .collision_groups(InteractionGroups::new(
                 TERRAIN_COLLISION_GROUP,
                 PLAYER_COLLISION_GROUP,
             ))
             .build(),
     );
+
     commands.spawn((
-        Transform::from_translation(vec3(event.pos.x, event.pos.y, 0.)),
-        Mesh2d(meshes.add(Sphere::new(event.planet_radius))),
-        MeshMaterial2d(materials.add(Color::from(SANDY_BROWN))),
+        Transform {
+            translation: vec3(event.pos.x, event.pos.y, 1.),
+            scale: vec3(event.planet_radius, event.planet_radius, 1.),
+            ..default()
+        },
+        Sprite::from_image(asset_server.load(format!("sprite/planets/{}.png", event.sprite_name))),
         Orbit {
             force_intensity: event.gravity_intensity,
             distance_modifier: event.distance_modifier,
