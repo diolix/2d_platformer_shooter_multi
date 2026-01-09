@@ -1,10 +1,8 @@
 use bevy::prelude::*;
-use bevy_svg::prelude::{Origin, Svg, Svg2d};
 use nalgebra::Vector2;
 use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBodyBuilder};
 
 use crate::{
-    SVG_SCALE,
     game::{
         GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP,
         TERRAIN_COLLISION_GROUP,
@@ -15,9 +13,9 @@ use crate::{
     physics::{PhysicPosition, PhysicsStates},
 };
 
-const PROJECTILE_RADIUS: f32 = 0.5;
-const EXPLOSION_RADIUS: f32 = 8.;
-const EXPLOSION_EJECTION_INTENSITY: f32 = 100.;
+const PROJECTILE_RADIUS: f32 = 10.;
+const EXPLOSION_RADIUS: f32 = 200.;
+const EXPLOSION_EJECTION_INTENSITY: f32 = 100000.;
 
 pub struct GrenadePlugin;
 
@@ -30,13 +28,13 @@ impl Plugin for GrenadePlugin {
 
 #[derive(Debug, Resource)]
 struct GrenadeAsset {
-    visual: Handle<Svg>,
+    visual: Handle<Image>,
 }
 
 impl FromWorld for GrenadeAsset {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource_mut::<AssetServer>();
-        let visual = asset_server.load("sprite/bullet.svg");
+        let visual = asset_server.load("sprite/bullet.png");
         Self { visual }
     }
 }
@@ -50,14 +48,13 @@ pub struct ShootGrenade {
 
 fn spawn_grenade(
     shoot_projectile: On<ShootGrenade>,
-    asset: Res<GrenadeAsset>,
+    assets: Res<GrenadeAsset>,
     mut commands: Commands,
     mut physics: ResMut<PhysicsStates>,
 ) {
     let entity = commands
         .spawn((
-            Svg2d(asset.visual.clone()),
-            Origin::TopLeft,
+            Sprite::from_image(assets.visual.clone()),
             PhysicPosition {
                 visual_translation: shoot_projectile.translation,
                 interpolation_factor: 70.,
@@ -70,7 +67,7 @@ fn spawn_grenade(
                     shoot_projectile.translation.y,
                     2.,
                 ),
-                scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
+
                 ..default()
             },
             Projectile {

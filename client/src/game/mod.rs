@@ -189,7 +189,7 @@ fn setup_level(mut commands: Commands, q: Query<&PlayerClient>, asset_server: Re
     commands.trigger(SpawnPlanet {
         planet_radius: 1.,
         gravity_field_radius: 10000.,
-        gravity_intensity: 18.,
+        gravity_intensity: 10000.,
         pos: Vector2::new(0., 0.),
         distance_modifier: 0.,
         sprite_name: "planet00".to_string(),
@@ -222,10 +222,10 @@ fn setup_level(mut commands: Commands, q: Query<&PlayerClient>, asset_server: Re
     //     sprite_name: "planet04".to_string(),
     // });
 
-    // spawn weapon pick up
-    // commands.trigger(SpawnWeaponPickup {
-    //     pos: Vector2::new(-125., 5.),
-    // });
+    //spawn weapon pick up
+    commands.trigger(SpawnWeaponPickup {
+        pos: Vector2::new(-600., 100.),
+    });
     // commands.trigger(SpawnWeaponPickup {
     //     pos: Vector2::new(-10., 50.),
     // });
@@ -256,7 +256,7 @@ fn on_spawn_planet(
         ColliderBuilder::ball(512. * event.planet_radius)
             .collision_groups(InteractionGroups::new(
                 TERRAIN_COLLISION_GROUP,
-                PLAYER_COLLISION_GROUP,
+                PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
             ))
             .build(),
     );

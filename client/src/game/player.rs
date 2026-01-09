@@ -1,17 +1,16 @@
 use std::f32;
 
 use bevy::{platform::collections::HashMap, prelude::*};
-use bevy_svg::prelude::{Svg, Svg2d};
 use nalgebra::Vector2;
 use rapier2d::prelude::{ColliderBuilder, InteractionGroups, RigidBodyBuilder};
 use shared::{ClientId, PlayerColor};
 use strum::IntoEnumIterator;
 
 use crate::{
-    PlayerClient, SVG_SCALE, SendMessage, ValidInputSchedule,
+    PlayerClient, SendMessage, ValidInputSchedule,
     game::{
-        GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
-        WEAPON_PICKUP_COLLISION_GROUP, gravity::Orbiter,
+        GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP,
+        TERRAIN_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP, gravity::Orbiter,
     },
     network::CurrentStepInputs,
     physics::{PhysicPosition, PhysicRotation, PhysicsStates, RigidBodyComp},
@@ -37,16 +36,15 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-const GROUND_ACCELERATION: f32 = 0.5;
-const GROUND_MAX_SPEED: f32 = 4.;
-const GROUND_DECELERATION: f32 = 0.5;
-const AIR_ACCELERATION: f32 = 0.5;
-const AIR_MAX_SPEED: f32 = 4.;
-const AIR_DECELERATION: f32 = 0.01;
-const PLAYER_RADIUS: f32 = 10.;
-const PLAYER_HEIGHT: f32 = 20.;
-const PLAYER_JUMP_IMPULSE: f32 = 60.;
-const JUMP_TIMER: u8 = 10;
+const GROUND_ACCELERATION: f32 = 3.;
+const GROUND_MAX_SPEED: f32 = 30.;
+const GROUND_DECELERATION: f32 = 3.;
+const AIR_ACCELERATION: f32 = 3.;
+const AIR_MAX_SPEED: f32 = 30.;
+const AIR_DECELERATION: f32 = 0.1;
+const PLAYER_RADIUS: f32 = 20.;
+const PLAYER_HEIGHT: f32 = 40.;
+const PLAYER_JUMP_IMPULSE: f32 = 60000.;
 pub const PLAYER_MAX_HP: f32 = 160.;
 
 #[derive(Debug, Component, Clone)]
@@ -61,8 +59,8 @@ pub struct Player {
 }
 
 #[derive(Debug, Component)]
-struct PlayerVisual {
-    player_entity: Entity,
+pub struct PlayerVisual {
+    pub player_entity: Entity,
 }
 
 impl Player {
@@ -142,7 +140,6 @@ fn on_player_spawn(
         .find(|player_client| player_client.id == event.client_id)
         .unwrap();
 
-    info!("spawn player {}", player_client.id);
     let player_entity = commands
         .spawn((
             Player::new(event.client_id),
@@ -171,7 +168,8 @@ fn on_player_spawn(
                         TERRAIN_COLLISION_GROUP
                             | WEAPON_PICKUP_COLLISION_GROUP
                             | PLAYER_COLLISION_GROUP
-                            | GRAVITY_FIELD_COLLISION_GROUP,
+                            | GRAVITY_FIELD_COLLISION_GROUP
+                            | PROJECTILE_COLLISION_GROUP,
                     ))
                     .build(),
             ),
@@ -179,7 +177,7 @@ fn on_player_spawn(
         .id();
 
     commands.spawn((
-        Transform::default(),
+        Transform::from_scale(Vec3::splat(0.20)),
         ChildOf(player_entity),
         Sprite::from_image(assets.images[&player_client.color].clone()),
         PlayerVisual { player_entity },
@@ -232,7 +230,7 @@ fn update_players_grounded(
                 &ball,
                 *rb.translation(),
                 &direction,
-                0.6,
+                20.,
                 vec![rb_c.rb_handle],
                 InteractionGroups::new(PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP),
             )
@@ -265,12 +263,10 @@ fn handle_player_jump(
 
         if player.is_grounded {
             player.can_double_jump = true;
-            info!("can double jump true");
         }
 
         if !player.is_grounded && player.can_double_jump {
             player.can_double_jump = false;
-            info!("can double jump false");
         }
 
         player.is_holding_jump_input = true;
@@ -347,12 +343,10 @@ fn y_flip(
             transform.rotate_axis(Dir3::Y, -f32::consts::PI);
             transform.translation = vec3(0., 0., 0.);
             player.face_right = true;
-            info!("face right");
         } else if !face_right && player.face_right {
             transform.rotate_axis(Dir3::Y, f32::consts::PI);
             transform.translation = vec3(4., 0., 0.);
             player.face_right = false;
-            info!("face left");
         }
     }
 }

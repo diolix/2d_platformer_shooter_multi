@@ -1,13 +1,14 @@
+use std::f32::consts::PI;
+
 use bevy::prelude::*;
-use bevy_svg::prelude::{Origin, Svg, Svg2d};
 
 use crate::game::{
     projectile::grenade::ShootGrenade,
     weapon::{Shoot, SpawnWeapon, WeaponEventHandler, WeaponVisual, WeaponsManager},
 };
 
-const PROJECTILE_SPEED: f32 = 25.;
-const MUNITION: u8 = 1;
+const PROJECTILE_SPEED: f32 = 150.;
+const MUNITION: u32 = 100;
 
 pub fn register_normal_gun(mut commands: Commands, mut manager: ResMut<WeaponsManager>) {
     let on_spawn = commands.spawn(()).id();
@@ -47,7 +48,8 @@ fn spawn_visual(
         if weapon_visual.player_entity != event.player_entity {
             continue;
         }
-        transform.translation = vec3(0., 0., 1.);
+        transform.translation = vec3(50., -42., 1.);
+        transform.rotation = Quat::from_rotation_z(2. * PI);
         commands
             .entity(entity)
             .insert(Sprite::from_image(asset.visual.clone()));

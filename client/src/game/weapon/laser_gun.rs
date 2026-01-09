@@ -1,3 +1,5 @@
+use std::f32::consts::PI;
+
 use bevy::prelude::*;
 
 use crate::game::{
@@ -6,7 +8,7 @@ use crate::game::{
 };
 
 const PROJECTILE_SPEED: f32 = 50.;
-pub const MUNITION: u8 = 1;
+pub const MUNITION: u32 = 100000;
 
 pub fn register_laser_gun(mut commands: Commands, mut manager: ResMut<WeaponsManager>) {
     let on_spawn = commands.spawn(()).id();
@@ -49,10 +51,11 @@ fn spawn_visual(
             continue;
         }
         info!("spawn laser gun visual");
-        transform.translation = vec3(0., 0., 1.);
-        commands
-            .entity(entity)
-            .insert(Sprite::from_image(asset.visual.clone()));
+        transform.translation = vec3(50., -42., 0.);
+        commands.entity(entity).insert((
+            Name::new("Weapon visual"),
+            Sprite::from_image(asset.visual.clone()),
+        ));
     }
 }
 

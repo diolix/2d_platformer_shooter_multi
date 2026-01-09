@@ -2,13 +2,12 @@ use std::{collections::HashMap, f32};
 
 use bevy::prelude::*;
 use bevy_rand::prelude::WyRand;
-use bevy_svg::prelude::{Origin, Svg, Svg2d};
 use nalgebra::{ComplexField, RealField, Vector2};
 use rand_core::RngCore;
 use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBody};
 
 use crate::{
-    SVG_SCALE, ValidInputSchedule,
+    ValidInputSchedule,
     game::{
         PLAYER_COLLISION_GROUP, Player, WEAPON_PICKUP_COLLISION_GROUP,
         weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
@@ -23,7 +22,6 @@ mod laser_gun;
 const SHOOT_TIMER: u8 = 60;
 const WEAPON_LOCAL_Y: f32 = 0.;
 const WEAPON_LOCAL_X: f32 = 0.;
-const WEAPON_LOCAL_FRONT_OFFSET: f32 = 0.5;
 const WEAPON_PICKUP_TIMER: u64 = 400;
 const NO_WEAPON_ID: &'static str = "no weapon";
 
@@ -42,7 +40,7 @@ impl Plugin for WeaponPlugin {
                     handle_weapon_pickup_by_player,
                 ),
             )
-            .add_systems(Update, (interpolate_weapon_transform, y_flip))
+            .add_systems(Update, interpolate_weapon_transform)
             .add_observer(on_player_spawn)
             .add_observer(on_spawn_weapon_pickup)
             .add_observer(on_player_despawn);
@@ -59,7 +57,7 @@ pub struct WeaponEventHandler {
 
 #[derive(Debug, Resource)]
 pub struct WeaponsManager {
-    weapons: HashMap<WeaponId, (u8, WeaponEventHandler)>,
+    weapons: HashMap<WeaponId, (u32, WeaponEventHandler)>,
 }
 
 impl Default for WeaponsManager {
@@ -82,7 +80,7 @@ impl WeaponsManager {
     pub fn register_weapon(
         &mut self,
         id: String,
-        munition: u8,
+        munition: u32,
         events_handler: WeaponEventHandler,
     ) {
         self.weapons.insert(id, (munition, events_handler));
@@ -111,7 +109,7 @@ impl FromWorld for WeaponPickupAsset {
 struct PlayerWeapon {
     id: WeaponId,
     shoot_step_timer: u8,
-    munition: u8,
+    munition: u32,
 }
 
 impl Default for PlayerWeapon {
@@ -151,7 +149,7 @@ pub struct Shoot {
     pub player_coll: ColliderHandle,
 }
 
-fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server: Res<AssetServer>) {
+fn on_player_spawn(event: On<Add, Player>, mut commands: Commands) {
     commands
         .entity(event.entity)
         .insert(PlayerWeapon::default());
@@ -172,10 +170,7 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands, asset_server:
             player_entity: event.entity,
         },
         ChildOf(rotor_entity),
-        Transform {
-            scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
-            ..default()
-        },
+        Transform { ..default() },
     ));
 }
 
@@ -239,7 +234,6 @@ fn handle_shoot(
     q_rotor: Query<&WeaponRotor>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
-    asset_server: Res<AssetServer>,
 ) {
     for (weapon_entity, weapon_visual) in q_weapon {
         let (player, mut player_weapon, player_rbc, player_pos) =
@@ -272,11 +266,13 @@ fn handle_shoot(
                 .find(|rotor| rotor.player_entity == weapon_visual.player_entity)
                 .unwrap();
 
-            let rotor_pos = Vector2::new(rotor.translation.x, rotor.translation.y);
             let direction = Vector2::new(
                 ComplexField::cos(rotor.angle),
                 ComplexField::sin(rotor.angle),
             );
+            let rotor_pos =
+                Vector2::new(rotor.translation.x, rotor.translation.y) + (direction * 10.);
+
             commands.trigger(Shoot {
                 entity: shoot_event_entity,
                 rotor_pos,
@@ -311,16 +307,14 @@ pub struct SpawnWeaponPickup {
 fn on_spawn_weapon_pickup(
     event: On<SpawnWeaponPickup>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
     mut physics: ResMut<PhysicsStates>,
+    assets: Res<WeaponPickupAsset>,
 ) {
     commands.spawn((
-        Svg2d(asset_server.load("sprite/weapon_pickup.svg")),
-        Origin::Center,
+        Sprite::from_image(assets.available_visual.clone()),
         WeaponPickUp::new(),
         Transform {
             translation: vec3(event.pos.x, event.pos.y, -1.),
-            scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
             ..default()
         },
         PhysicPosition {
@@ -382,7 +376,7 @@ fn handle_weapon_pickup_by_player(
                 weapon_id_vec.sort_by(|a, b| a.cmp(b));
                 let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
                 let weapon_id = &weapon_id_vec[weapon_id_index];
-                // let weapon_id = &&"laser gun".to_string();
+                let weapon_id = &&"grenade launcher".to_string();
                 if let Some((munition, events_handler)) = manager.weapons.get(*weapon_id) {
                     weapon.id = weapon_id.to_string();
                     commands.trigger(SpawnWeapon {
@@ -394,17 +388,6 @@ fn handle_weapon_pickup_by_player(
                     weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
                 }
             }
-        }
-    }
-}
-
-fn y_flip(q_weapon_visual: Query<(&mut Transform, &WeaponVisual)>, q_player: Query<&Player>) {
-    for (mut transform, weapon_visual) in q_weapon_visual {
-        let player = q_player.get(weapon_visual.player_entity).unwrap();
-        if player.face_right {
-            transform.rotation = Quat::from_rotation_x(f32::consts::PI);
-        } else {
-            transform.rotation = Quat::default();
         }
     }
 }

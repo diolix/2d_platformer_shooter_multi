@@ -46,12 +46,15 @@ fn projectile_contact(
 
         for (projectile_entity, projectile_rbc, projectile) in q_projectile {
             let projectile_coll = projectile_rbc.coll_handle;
-            let contact_pairs = narrow_phase.contact_pairs_with(projectile_coll);
+            let contact_pairs = narrow_phase
+                .contact_pairs_with(projectile_coll)
+                .filter(|pair| pair.has_any_active_contact);
 
             for contact_pair in contact_pairs {
                 if projectile.ignore_coll.contains(&contact_pair.collider1)
                     || projectile.ignore_coll.contains(&contact_pair.collider2)
                 {
+                    info!("ignore projectlie contact");
                     continue;
                 }
 
@@ -68,7 +71,7 @@ fn projectile_contact(
                 } else {
                     contact_pair.collider2.clone()
                 };
-
+                info!("Projectile hit {other_collider:?}");
                 commands.trigger(ProjectileHit {
                     entity: projectile_entity,
                     hit_collider: other_collider,

@@ -4,7 +4,7 @@ use nalgebra::Vector2;
 use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBodyBuilder};
 
 use crate::{
-    SVG_SCALE, ValidInputSchedule,
+    ValidInputSchedule,
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         player::{Player, PlayerTakeDamage},
@@ -29,13 +29,13 @@ impl Plugin for LaserPlugin {
 
 #[derive(Debug, Resource)]
 struct LaserAsset {
-    visual: Handle<Svg>,
+    visual: Handle<Image>,
 }
 
 impl FromWorld for LaserAsset {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource_mut::<AssetServer>();
-        let visual = asset_server.load("sprite/laser.svg");
+        let visual = asset_server.load("sprite/laser.png");
         Self { visual }
     }
 }
@@ -58,8 +58,7 @@ fn spawn_laser(
 ) {
     let projectile_entity = commands
         .spawn((
-            Svg2d(asset.visual.clone()),
-            Origin::Center,
+            Sprite::from_image(asset.visual.clone()),
             PhysicPosition {
                 visual_translation: shoot_projectile.translation,
                 interpolation_factor: 70.,
@@ -71,7 +70,7 @@ fn spawn_laser(
                     shoot_projectile.translation.y,
                     2.,
                 ),
-                scale: vec3(SVG_SCALE, SVG_SCALE, 1.),
+
                 ..default()
             },
             Projectile {
