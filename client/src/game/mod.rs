@@ -102,98 +102,6 @@ fn setup_level(
         Sprite::from_image(asset_server.load("sprite/background.png")),
         ChildOf(q_cam.into_inner()),
     ));
-    {
-        //     let background: Handle<Image> = asset_server.load("sprite/background.png");
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(0., 0., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(300., 0., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(-300., 0., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(0., 300., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(0., -300., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(300., 300., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(-300., -300., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(300., -300., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-
-        //     commands.spawn((
-        //         Transform {
-        //             translation: vec3(-300., 300., -2.),
-        //             scale: vec3(0.1, 0.1, 1.),
-        //             ..default()
-        //         },
-        //         BackgroundImage,
-        //         Sprite::from_image(background.clone()),
-        //     ));
-    }
 
     for (index, player_client) in q_player.iter().enumerate() {
         commands.trigger(SpawnPlayer {
@@ -201,57 +109,52 @@ fn setup_level(
             translation: PLAYER_POS[index],
         });
     }
-    // !!!!!!!!!!!!!!!!!!!
+
     commands.trigger(SpawnPlanet {
+        planet_name: "planet1".to_string(),
         planet_radius: 1.,
         gravity_field_radius: 10000.,
-        gravity_intensity: 10000.,
+        gravity_intensity: 9000.,
         pos: Vector2::new(0., 0.),
         distance_modifier: 0.,
         sprite_name: "planet00".to_string(),
     });
 
-    // commands.trigger(SpawnPlanet {
-    //     planet_radius: 35.,
-    //     gravity_field_radius: 1000.,
-    //     gravity_intensity: 18.,
-    //     pos: Vector2::new(-10., 0.),
-    //     distance_modifier: -17.,
-    //     sprite_name: "planet01".to_string(),
-    // });
+    commands.trigger(SpawnPlanet {
+        planet_name: "planet2".to_string(),
+        planet_radius: 0.6,
+        gravity_field_radius: 10000.,
+        gravity_intensity: 10000.,
+        pos: Vector2::new(-1250., 0.),
+        distance_modifier: 300.,
+        sprite_name: "planet01".to_string(),
+    });
 
-    // commands.trigger(SpawnPlanet {
-    //     planet_radius: 15.,
-    //     gravity_field_radius: 1000.,
-    //     gravity_intensity: 18.,
-    //     pos: Vector2::new(70., -25.),
-    //     distance_modifier: 0.,
-    //     sprite_name: "planet02".to_string(),
-    // });
-
-    // commands.trigger(SpawnPlanet {
-    //     planet_radius: 35.,
-    //     gravity_field_radius: 1000.,
-    //     gravity_intensity: 18.,
-    //     pos: Vector2::new(150., 0.),
-    //     distance_modifier: -17.,
-    //     sprite_name: "planet04".to_string(),
-    // });
+    commands.trigger(SpawnPlanet {
+        planet_name: "planet3".to_string(),
+        planet_radius: 1.,
+        gravity_field_radius: 10000.,
+        gravity_intensity: 9000.,
+        pos: Vector2::new(-2500., 500.),
+        distance_modifier: 0.,
+        sprite_name: "planet02".to_string(),
+    });
 
     //spawn weapon pick up
     commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(-600., 100.),
+        pos: Vector2::new(0., 800.),
     });
-    // commands.trigger(SpawnWeaponPickup {
-    //     pos: Vector2::new(-10., 50.),
-    // });
-    // commands.trigger(SpawnWeaponPickup {
-    //     pos: Vector2::new(150., 50.),
-    // });
+    commands.trigger(SpawnWeaponPickup {
+        pos: Vector2::new(-1250., 500.),
+    });
+    commands.trigger(SpawnWeaponPickup {
+        pos: Vector2::new(-3200., 500.),
+    });
 }
 
 #[derive(Debug, Event)]
 struct SpawnPlanet {
+    planet_name: String,
     planet_radius: f32,
     gravity_field_radius: f32,
     gravity_intensity: f32,
@@ -278,6 +181,7 @@ fn on_spawn_planet(
     );
 
     commands.spawn((
+        Name::new(event.planet_name.clone()),
         Transform {
             translation: vec3(event.pos.x, event.pos.y, 1.),
             scale: vec3(event.planet_radius, event.planet_radius, 1.),

@@ -10,14 +10,15 @@ use crate::{
 pub struct GravityPlugin;
 impl Plugin for GravityPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.register_type::<Orbit>().add_systems(
             ValidInputSchedule,
             (handle_gravity, handle_orbiter_orientation),
         );
     }
 }
 
-#[derive(Debug, Component)]
+#[derive(Debug, Component, Reflect)]
+#[reflect(Component)]
 pub struct Orbit {
     pub force_intensity: f32,
     pub distance_modifier: f32,
