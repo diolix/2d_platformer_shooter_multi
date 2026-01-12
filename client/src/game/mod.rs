@@ -1,4 +1,4 @@
-use bevy::{color::palettes::css::SANDY_BROWN, prelude::*};
+use bevy::prelude::*;
 use nalgebra::Vector2;
 use rapier2d::prelude::{ColliderBuilder, Group, InteractionGroups, RigidBodyBuilder};
 
@@ -54,7 +54,7 @@ const PLAYER_POS: [Vector2<f32>; 4] = [
 ];
 
 #[derive(Component)]
-struct BackgroundImage;
+pub struct BackgroundImage;
 
 fn despawn_level(
     mut commands: Commands,
@@ -83,9 +83,25 @@ fn despawn_level(
     }
 }
 
-fn setup_level(mut commands: Commands, q: Query<&PlayerClient>, asset_server: Res<AssetServer>) {
+fn setup_level(
+    mut commands: Commands,
+    q_player: Query<&PlayerClient>,
+    q_cam: Single<Entity, With<Camera>>,
+    asset_server: Res<AssetServer>,
+) {
     info!("setup level");
-    // spawn background
+
+    //spawn background
+    commands.spawn((
+        Transform {
+            translation: vec3(0., 0., -2.),
+            scale: vec3(1., 1., 1.),
+            ..default()
+        },
+        BackgroundImage,
+        Sprite::from_image(asset_server.load("sprite/background.png")),
+        ChildOf(q_cam.into_inner()),
+    ));
     {
         //     let background: Handle<Image> = asset_server.load("sprite/background.png");
         //     commands.spawn((
@@ -179,7 +195,7 @@ fn setup_level(mut commands: Commands, q: Query<&PlayerClient>, asset_server: Re
         //     ));
     }
 
-    for (index, player_client) in q.iter().enumerate() {
+    for (index, player_client) in q_player.iter().enumerate() {
         commands.trigger(SpawnPlayer {
             client_id: player_client.id,
             translation: PLAYER_POS[index],
