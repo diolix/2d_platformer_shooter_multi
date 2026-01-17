@@ -1,4 +1,5 @@
 use anyhow::Result;
+use clap::Parser;
 use shared::ClientId;
 use shared::ClientToServerMessage;
 use shared::CustomSerialisation;
@@ -8,6 +9,7 @@ use shared::Participant;
 use shared::PlayerColor;
 use shared::ServerToClientMessage;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 use std::vec;
 use tokio::sync::mpsc;
@@ -45,18 +47,41 @@ struct CreateClientAsyncMsg {
     recv_stream: RecvStream,
 }
 
+/// Configuration du serveur WebTransport
+#[derive(Parser, Debug)]
+#[command(version, about, long_about = None)]
+struct Args {
+    /// Utiliser certificat Let's Encrypt (au lieu d'auto-signé)
+    #[arg(long, default_value_t = false)]
+    cert: bool,
+
+    /// Chemin vers fullchain.pem (Let's Encrypt)
+    #[arg(long, value_parser)]
+    cert_file: Option<PathBuf>,
+
+    /// Chemin vers privkey.pem (Let's Encrypt)
+    #[arg(long, value_parser)]
+    key_file: Option<PathBuf>,
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     init_logging();
 
-    let identity = Identity::self_signed(["localhost"]).unwrap();
+    let args = Args::parse();
 
-    let cert_digest = identity.certificate_chain().as_slice()[0].hash();
+    let identity = if args.cert {
+        let cert_path = args.cert_file.unwrap();
+        let key_path = args.key_file.unwrap();
+        println!(
+            "Chargement certificat Let's Encrypt: {}",
+            cert_path.display()
+        );
 
-    info!(
-        "Server certificate SHA-256: {:?}",
-        cert_digest.fmt(wtransport::tls::Sha256DigestFmt::BytesArray)
-    );
+        Identity::load_pemfiles(cert_path, key_path).await.unwrap()
+    } else {
+        Identity::self_signed(["localhost"]).unwrap()
+    };
 
     let config = ServerConfig::builder()
         .with_bind_default(4433)

@@ -31,7 +31,7 @@ pub mod utils;
 fn main() {
     let mut valid_input_schedule = Schedule::new(ValidInputSchedule);
     valid_input_schedule.set_executor_kind(ExecutorKind::SingleThreaded);
-
+    println!("test");
     App::new()
         .add_schedule(valid_input_schedule)
         .add_plugins((
@@ -40,7 +40,7 @@ fn main() {
             EntropyPlugin::<WyRand>::default(),
             NetworkPlugin,
             PhysicsPlugin {
-                show_debug_gizmo: true,
+                show_debug_gizmo: false,
             },
             GameUiPlugin,
             SvgPlugin,

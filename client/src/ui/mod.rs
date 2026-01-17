@@ -5,7 +5,7 @@ mod lobbies_selection;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
-use bevy_inspector_egui::quick::WorldInspectorPlugin;
+//use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::ui::{
     connection::ConnectionUiPlugin, in_lobby::InLobbyUiPlugin, in_match::InMatchUiPlugin,
@@ -18,7 +18,7 @@ impl Plugin for GameUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             EguiPlugin::default(),
-            WorldInspectorPlugin::new(),
+            //WorldInspectorPlugin::new(),
             InMatchUiPlugin,
             InLobbyUiPlugin,
             ConnectionUiPlugin,

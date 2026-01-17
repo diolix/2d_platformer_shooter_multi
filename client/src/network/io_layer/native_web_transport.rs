@@ -72,7 +72,12 @@ fn on_start_connection(
         async_channel::unbounded::<Vec<u8>>();
     let (to_send_streams_sender, to_send_streams_receiver) = async_channel::unbounded::<Vec<u8>>();
     let cert_digest = t.cert_digest.clone();
-    let url = format!("https://{}:4433", t.ip_adress);
+    let ip_adress = if t.ip_adress.is_empty() {
+        "76.13.5.119"
+    } else {
+        &t.ip_adress
+    };
+    let url = format!("https://{}:4433", ip_adress);
 
     runtime.spawn(async move {
         connect_client(
@@ -103,7 +108,7 @@ async fn connect_client(
 ) -> Result<()> {
     let client_config = ClientConfig::builder()
         .with_bind_default()
-        .with_no_cert_validation()
+        .with_native_certs()
         .build();
 
     info!("start connection");
