@@ -54,15 +54,10 @@ struct Args {
     /// Utiliser certificat Let's Encrypt (au lieu d'auto-signé)
     #[arg(long, default_value_t = false)]
     cert: bool,
-
-    /// Chemin vers fullchain.pem (Let's Encrypt)
-    #[arg(long, value_parser)]
-    cert_file: Option<PathBuf>,
-
-    /// Chemin vers privkey.pem (Let's Encrypt)
-    #[arg(long, value_parser)]
-    key_file: Option<PathBuf>,
 }
+
+const FULLCHAIN_PATH: &'static str = "/etc/letsencrypt/live/wstefini.cloud/fullchain.pem";
+const PRIVATE_KEY_PATH: &'static str = "/etc/letsencrypt/live/wstefini.cloud/privkey.pem";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -71,14 +66,12 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     let identity = if args.cert {
-        let cert_path = args.cert_file.unwrap();
-        let key_path = args.key_file.unwrap();
-        println!(
-            "Chargement certificat Let's Encrypt: {}",
-            cert_path.display()
-        );
-
-        Identity::load_pemfiles(cert_path, key_path).await.unwrap()
+        Identity::load_pemfiles(
+            PathBuf::from(FULLCHAIN_PATH),
+            PathBuf::from(PRIVATE_KEY_PATH),
+        )
+        .await
+        .unwrap()
     } else {
         Identity::self_signed(["localhost"]).unwrap()
     };
