@@ -108,7 +108,7 @@ async fn connect_client(
 ) -> Result<()> {
     let client_config = ClientConfig::builder()
         .with_bind_default()
-        .with_native_certs()
+        .with_no_cert_validation()
         .build();
 
     info!("start connection");
