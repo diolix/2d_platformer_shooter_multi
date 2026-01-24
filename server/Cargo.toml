@@ -12,3 +12,4 @@ tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 anyhow = "1.0.100"
 wyrand = "0.3.2"
 clap = {version = "4.5.54", features = ["derive"] }
+uuid = {version = "1.19.0", features = ["v4"]}

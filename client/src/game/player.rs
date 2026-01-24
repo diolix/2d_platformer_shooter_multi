@@ -142,7 +142,7 @@ fn on_player_spawn(
 
     let player_entity = commands
         .spawn((
-            Player::new(event.client_id),
+            Player::new(event.client_id.clone()),
             Transform {
                 translation: vec3(event.translation.x, event.translation.y, 0.),
                 ..default()

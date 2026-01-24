@@ -4,7 +4,7 @@ use bevy::{prelude::*, window::PrimaryWindow};
 use nalgebra::Vector2;
 use shared::{
     ClientId, CustomSerialisation, DatagramPacketClientReceived, DatagramsPacketClientSend, Input,
-    ServerToClientMessage, Step,
+    LobbyId, ServerToClientMessage, Step,
 };
 
 use crate::{
@@ -86,7 +86,7 @@ fn setup_lockstep_state(
             continue;
         }
         info!("create input buffer for client {}", client.id);
-        other_clients.insert(client.id, OtherClientState::default());
+        other_clients.insert(client.id.clone(), OtherClientState::default());
     }
 
     *lock_step_state = LockStepProtocolState {
@@ -114,7 +114,7 @@ impl CurrentStepInputs {
         }
         self.step_inputs
             .inputs
-            .get(&*client_id)
+            .get(client_id)
             .expect(&format!("try to get input for unknown client {client_id}"))
     }
 }
@@ -190,7 +190,7 @@ fn handle_received_packets(
         HashMap::new();
 
     for other_client_id in state.other_clients.keys() {
-        packets_deserialized.insert(*other_client_id, vec![]);
+        packets_deserialized.insert(other_client_id.clone(), vec![]);
     }
 
     for packet_bytes in received_packets.drain(..) {
@@ -252,11 +252,11 @@ fn handle_next_step(
 
         let mut step_inputs: HashMap<ClientId, Input> = HashMap::new();
         let self_input = state.playout_input_buffer.remove(&current_step).unwrap();
-        step_inputs.insert(**self_id, self_input);
+        step_inputs.insert(self_id.0.clone(), self_input);
 
         for (client_id, other_client) in state.other_clients.iter_mut() {
             let input = other_client.inputs.remove(&current_step).unwrap();
-            step_inputs.insert(*client_id, input);
+            step_inputs.insert(client_id.clone(), input);
         }
 
         current_step_inputs.step_inputs = StepInputs {
@@ -287,7 +287,7 @@ fn send_packets(
 
         for (client_id, client_state) in &state.other_clients {
             let packet = DatagramsPacketClientSend {
-                to_client: *client_id,
+                to_client: client_id.clone(),
                 ack: client_state.self_ack,
                 step: *most_recent_input_step,
                 inputs: inputs_vec.clone(),

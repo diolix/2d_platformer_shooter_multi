@@ -64,7 +64,7 @@ fn projectile_contact(
                         contact_pair.collider1 == player_rbc.coll_handle
                             || contact_pair.collider2 == player_rbc.coll_handle
                     })
-                    .map(|(_, player)| player.id);
+                    .map(|(_, player)| player.id.clone());
 
                 let other_collider = if contact_pair.collider1 != projectile_rbc.coll_handle {
                     contact_pair.collider1.clone()

@@ -108,7 +108,7 @@ fn on_received_server_message(
     match &message.0 {
         ServerToClientMessage::Connected { client_id } => {
             next_global_state.set(GlobalState::LobbySelection);
-            commands.insert_resource(SelfId(*client_id));
+            commands.insert_resource(SelfId(client_id.clone()));
         }
         ServerToClientMessage::MatchStart => next_global_state.set(GlobalState::InMatch),
         ServerToClientMessage::LobbyJoined {
@@ -117,8 +117,8 @@ fn on_received_server_message(
             owner,
         } => {
             commands.insert_resource(CurrentLobby {
-                id: *lobby_id,
-                owner: *owner,
+                id: lobby_id.clone(),
+                owner: owner.clone(),
             });
             next_global_state.set(GlobalState::InLobby);
             **global_rand = WyRand::seed_from_u64(*seed);
@@ -134,7 +134,7 @@ fn on_received_server_message(
                     Some(mut player_client) => player_client.ready = participant.ready,
                     None => {
                         commands.spawn(PlayerClient {
-                            id: participant.client_id,
+                            id: participant.client_id.clone(),
                             ready: participant.ready,
                             pseudo: participant.pseudo.clone(),
                             color: participant.color,
@@ -163,15 +163,15 @@ fn on_test_gameplay(
     mut commands: Commands,
 ) {
     next_global_state.set(GlobalState::InLocalTesting);
-    commands.insert_resource(SelfId(1));
+    commands.insert_resource(SelfId("test1".into()));
     commands.spawn(PlayerClient {
-        id: 1,
+        id: "test1".into(),
         ready: true,
         pseudo: "test1".to_string(),
         color: PlayerColor::Blue,
     });
     commands.spawn(PlayerClient {
-        id: 2,
+        id: "test2".to_string(),
         ready: true,
         pseudo: "test2".to_string(),
         color: PlayerColor::Red,
@@ -197,8 +197,8 @@ fn local_gameplay_testing(
     let input_p_1 = create_input_for_local_player(&key_input_res, &mouse_input_res, &cursor_pos);
     let input_p_2 = Input::default();
     let mut inputs: HashMap<ClientId, Input> = HashMap::new();
-    inputs.insert(1, input_p_1);
-    inputs.insert(2, input_p_2);
+    inputs.insert("test1".into(), input_p_1);
+    inputs.insert("test2".into(), input_p_2);
 
     current_step_input.step_inputs = StepInputs { step: 0, inputs };
     current_step_input.is_valid = true;

@@ -1,5 +1,5 @@
 use bevy::{color::palettes::tailwind::RED_400, prelude::*};
-use shared::ClientId;
+use shared::{ClientId, LobbyId};
 
 use crate::{
     GlobalState, PlayerClient,
@@ -24,7 +24,7 @@ struct RootNode;
 fn spawn_match_ui(mut commands: Commands, q: Query<&PlayerClient>) {
     let clients_id: Vec<(ClientId, String)> = q
         .iter()
-        .map(|player_client| (player_client.id, player_client.pseudo.clone()))
+        .map(|player_client| (player_client.id.clone(), player_client.pseudo.clone()))
         .collect();
 
     commands.spawn((

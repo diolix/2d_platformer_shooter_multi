@@ -5,6 +5,7 @@ use shared::ClientToServerMessage;
 use shared::CustomSerialisation;
 use shared::DatagramPacketClientReceived;
 use shared::DatagramsPacketClientSend;
+use shared::LobbyId;
 use shared::Participant;
 use shared::PlayerColor;
 use shared::ServerToClientMessage;
@@ -145,7 +146,7 @@ fn create_client(
     });
 
     tokio::spawn(recv_stream_client(
-        client_id,
+        client_id.clone(),
         msg.recv_stream,
         tx_received_stream,
     ));
@@ -231,7 +232,7 @@ fn on_participant_update(
             }
             client.has_datagram_connection = true;
             tokio::spawn(broad_cast_datagram(
-                participant.client_id,
+                participant.client_id.clone(),
                 client.connection.clone(),
                 other_clients,
             ));
@@ -257,7 +258,7 @@ fn on_create_lobby(
     client.tx_send_stream.try_send(SendStreamAsyncMsg(
         ServerToClientMessage::LobbyJoined {
             lobby_id: lobby_id_created,
-            owner: *client_id,
+            owner: client_id.clone(),
             seed,
         }
         .serialise(),
@@ -273,7 +274,7 @@ fn on_create_lobby(
 fn on_joined_lobby(
     client_id: &ClientId,
     pseudo: String,
-    lobby_id: &ClientId,
+    lobby_id: &LobbyId,
     clients: &mut Clients,
     lobbies: &mut Lobbies,
 ) -> Result<()> {
@@ -282,7 +283,7 @@ fn on_joined_lobby(
 
     client.in_lobby = Some(*lobby_id);
     lobby.participants.push(Participant {
-        client_id: *client_id,
+        client_id: client_id.clone(),
         ready: false,
         pseudo,
         color: PlayerColor::Red,
@@ -291,7 +292,7 @@ fn on_joined_lobby(
     client.tx_send_stream.try_send(SendStreamAsyncMsg(
         ServerToClientMessage::LobbyJoined {
             lobby_id: *lobby_id,
-            owner: lobby.owner,
+            owner: lobby.owner.clone(),
             seed: lobby.rand_seed,
         }
         .serialise(),
@@ -303,7 +304,7 @@ fn on_joined_lobby(
         .try_send(SendStreamAsyncMsg(
             ServerToClientMessage::LobbyJoined {
                 lobby_id: *lobby_id,
-                owner: lobby.owner,
+                owner: lobby.owner.clone(),
                 seed: lobby.rand_seed,
             }
             .serialise(),
@@ -323,7 +324,6 @@ fn on_match_finished(
     let client = clients.get(&client_id);
     if let Some(lobby_id) = client.in_lobby {
         let lobby = lobbies.get_mut(&lobby_id);
-
         for participant in lobby.participants.iter_mut() {
             participant.ready = false;
         }
@@ -366,7 +366,13 @@ async fn recv_stream_client(
 
         let value = buffer[..len].to_vec();
 
-        match tx.send(ReceivedStreamAsyncMsg { client_id, value }).await {
+        match tx
+            .send(ReceivedStreamAsyncMsg {
+                client_id: client_id.clone(),
+                value,
+            })
+            .await
+        {
             Ok(_) => (),
             Err(e) => {
                 error!("{e:?}");
@@ -405,7 +411,7 @@ async fn broad_cast_datagram(
             let (packet_received, bytes_read) =
                 DatagramsPacketClientSend::deserialize(slice.to_vec());
             let packet_to_send = DatagramPacketClientReceived {
-                from_client: client_id,
+                from_client: client_id.clone(),
                 ack: packet_received.ack,
                 step: packet_received.step,
                 inputs: packet_received.inputs,

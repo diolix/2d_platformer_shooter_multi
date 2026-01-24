@@ -82,7 +82,7 @@ fn on_spawn_explosion(
             .find(|(_, rbc, _)| rbc.coll_handle == coll_handle)
         {
             commands.trigger(PlayerTakeDamage {
-                client_id: player.id,
+                client_id: player.id.clone(),
                 amount: EXPLOSION_DAMAGE,
             });
         }

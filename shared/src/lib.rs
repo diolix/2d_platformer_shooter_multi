@@ -1,7 +1,7 @@
 use bincode::{Decode, Encode, config, decode_from_slice};
 use strum_macros::{Display, EnumIter};
 
-pub type ClientId = u8;
+pub type ClientId = String;
 pub type LobbyId = u8;
 
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]

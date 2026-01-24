@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use bevy_svg::prelude::{Origin, Svg, Svg2d};
 use nalgebra::Vector2;
 use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBodyBuilder};
 
@@ -99,13 +98,13 @@ fn spawn_laser(
 
 fn on_hit(event: On<ProjectileHit>, mut commands: Commands, mut q_player: Query<&mut Player>) {
     commands.entity(event.entity).despawn();
-    if let Some(client_id) = event.opt_player_hit {
+    if let Some(client_id) = &event.opt_player_hit {
         let player = q_player
             .iter_mut()
-            .find(|player| player.id == client_id)
+            .find(|player| player.id == *client_id)
             .unwrap();
         commands.trigger(PlayerTakeDamage {
-            client_id: player.id,
+            client_id: player.id.clone(),
             amount: LASER_DAMAGE,
         });
     }

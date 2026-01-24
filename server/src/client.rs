@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::SendStreamAsyncMsg;
 use shared::{ClientId, LobbyId};
 use tokio::sync::mpsc;
+use uuid::Uuid;
 use wtransport::Connection;
 
 pub struct Client {
@@ -11,19 +12,9 @@ pub struct Client {
     pub tx_send_stream: mpsc::Sender<SendStreamAsyncMsg>,
     pub in_lobby: Option<LobbyId>,
 }
-
+#[derive(Default)]
 pub struct Clients {
     clients: HashMap<ClientId, Client>,
-    next_client_id: ClientId,
-}
-
-impl Default for Clients {
-    fn default() -> Self {
-        Self {
-            clients: Default::default(),
-            next_client_id: 1,
-        }
-    }
 }
 
 impl Clients {
@@ -36,9 +27,8 @@ impl Clients {
             .expect(&format!("client {id} unknown"))
     }
     pub fn insert(&mut self, client: Client) -> ClientId {
-        self.clients.insert(self.next_client_id, client);
-        let id_client_inserted = self.next_client_id;
-        self.next_client_id += 1;
+        let id_client_inserted: ClientId = Uuid::new_v4().into();
+        self.clients.insert(id_client_inserted.clone(), client);
         id_client_inserted
     }
 }

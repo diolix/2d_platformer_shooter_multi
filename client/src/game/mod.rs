@@ -105,7 +105,7 @@ fn setup_level(
 
     for (index, player_client) in q_player.iter().enumerate() {
         commands.trigger(SpawnPlayer {
-            client_id: player_client.id,
+            client_id: player_client.id.clone(),
             translation: PLAYER_POS[index],
         });
     }
