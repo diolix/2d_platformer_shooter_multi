@@ -8,7 +8,6 @@ use bevy::{
 };
 use bevy_hanabi::HanabiPlugin;
 use bevy_rand::{global::GlobalRng, plugin::EntropyPlugin, prelude::WyRand};
-use bevy_svg::SvgPlugin;
 use nalgebra::Vector2;
 use rand_core::SeedableRng;
 use shared::{ClientId, ClientToServerMessage, Input, LobbyId, PlayerColor, ServerToClientMessage};
@@ -43,7 +42,6 @@ fn main() {
                 show_debug_gizmo: false,
             },
             GameUiPlugin,
-            SvgPlugin,
             GameCameraPlugin,
             GamePlugin,
         ))

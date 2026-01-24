@@ -3,10 +3,38 @@ name = "client"
 version = "0.1.0"
 edition = "2024"
 
+[dependencies.bevy]
+version = "0.17.2"
+default-features = false
+features = [
+    "mp3",
+    "bevy_asset",
+    "bevy_audio",
+    "bevy_camera",
+    "bevy_color",
+    "bevy_core_pipeline",
+    "bevy_gizmos",
+    "bevy_image",
+    "bevy_log",
+    "bevy_render",
+    "bevy_sprite",
+    "bevy_sprite_render",
+    "bevy_state",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_window",
+    "bevy_winit",
+    "debug",
+    "default_font",
+    "multi_threaded",
+    "png",
+    "std",
+    "x11"
+]
+
 [dependencies]
 shared = { path = "../shared" }
-bevy = { version = "0.17.2", features = ["mp3"] }
-bevy_svg = "0.17.0"
 bevy_egui = "0.37"
 bevy-inspector-egui = "0.34"
 bevy_simple_text_input = "0.12"
