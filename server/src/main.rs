@@ -56,10 +56,15 @@ struct Args {
     /// Utiliser certificat Let's Encrypt (au lieu d'auto-signé)
     #[arg(long, default_value_t = false)]
     cert: bool,
-}
 
-const FULLCHAIN_PATH: &'static str = "/etc/letsencrypt/live/wstefini.cloud/fullchain.pem";
-const PRIVATE_KEY_PATH: &'static str = "/etc/letsencrypt/live/wstefini.cloud/privkey.pem";
+    /// Chemin vers le certificat (fullchain.pem)
+    #[arg(long, value_name = "PATH")]
+    cert_path: Option<PathBuf>,
+
+    /// Chemin vers la clé privée (privkey.pem)
+    #[arg(long, value_name = "PATH")]
+    key_path: Option<PathBuf>,
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -68,12 +73,14 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     let identity = if args.cert {
-        Identity::load_pemfiles(
-            PathBuf::from(FULLCHAIN_PATH),
-            PathBuf::from(PRIVATE_KEY_PATH),
-        )
-        .await
-        .unwrap()
+        let cert_path = args
+            .cert_path
+            .expect("Missing --cert-path when --cert is set");
+        let key_path = args
+            .key_path
+            .expect("Missing --key-path when --cert is set");
+
+        Identity::load_pemfiles(cert_path, key_path).await.unwrap()
     } else {
         Identity::self_signed(["localhost"]).unwrap()
     };

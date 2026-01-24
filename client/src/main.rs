@@ -62,6 +62,8 @@ fn main() {
         .run();
 }
 
+pub const DOMAIN_NAME: &'static str = "wstefini.cloud";
+
 #[derive(ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
 pub struct ValidInputSchedule;
 
@@ -230,8 +232,9 @@ impl PlayerClient {
 
 #[derive(Debug, Event)]
 pub struct StartConnection {
-    pub cert_digest: Vec<u8>,
-    pub ip_adress: String,
+    pub ip: String,
+    pub port: u16,
+    pub secure_connection: bool,
 }
 
 #[derive(Debug, Event, Deref)]

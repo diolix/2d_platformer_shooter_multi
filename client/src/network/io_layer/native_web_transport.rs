@@ -60,7 +60,7 @@ impl Default for TokioRuntime {
 }
 
 fn on_start_connection(
-    t: On<StartConnection>,
+    event: On<StartConnection>,
     runtime: Res<TokioRuntime>,
     mut commands: Commands,
     mut connection_next_state: ResMut<NextState<ConnectionState>>,
@@ -71,13 +71,8 @@ fn on_start_connection(
     let (received_streams_sender, received_streams_receiver) =
         async_channel::unbounded::<Vec<u8>>();
     let (to_send_streams_sender, to_send_streams_receiver) = async_channel::unbounded::<Vec<u8>>();
-    let cert_digest = t.cert_digest.clone();
-    let ip_adress = if t.ip_adress.is_empty() {
-        "76.13.5.119"
-    } else {
-        &t.ip_adress
-    };
-    let url = format!("https://{}:4433", ip_adress);
+    let url = format!("https://{}:4433", event.ip);
+    let secure_connection = event.secure_connection;
 
     runtime.spawn(async move {
         connect_client(
@@ -86,7 +81,7 @@ fn on_start_connection(
             received_streams_sender,
             to_send_streams_receiver,
             &url,
-            cert_digest,
+            secure_connection,
         )
         .await
         .unwrap();
@@ -104,12 +99,19 @@ async fn connect_client(
     received_streams_sender: Sender<Vec<u8>>,
     to_send_streams_receiver: Receiver<Vec<u8>>,
     url: &str,
-    cert_digest: Vec<u8>,
+    secure_connection: bool,
 ) -> Result<()> {
-    let client_config = ClientConfig::builder()
-        .with_bind_default()
-        .with_no_cert_validation()
-        .build();
+    let client_config = if secure_connection {
+        ClientConfig::builder()
+            .with_bind_default()
+            .with_native_certs()
+            .build()
+    } else {
+        ClientConfig::builder()
+            .with_bind_default()
+            .with_no_cert_validation()
+            .build()
+    };
 
     info!("start connection");
     let connection = Endpoint::client(client_config)
