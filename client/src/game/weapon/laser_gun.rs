@@ -1,5 +1,3 @@
-use std::f32::consts::PI;
-
 use bevy::prelude::*;
 
 use crate::game::{
@@ -8,7 +6,7 @@ use crate::game::{
 };
 
 const PROJECTILE_SPEED: f32 = 50.;
-pub const MUNITION: u32 = 100000;
+pub const MUNITION: u32 = 10;
 
 pub fn register_laser_gun(mut commands: Commands, mut manager: ResMut<WeaponsManager>) {
     let on_spawn = commands.spawn(()).id();

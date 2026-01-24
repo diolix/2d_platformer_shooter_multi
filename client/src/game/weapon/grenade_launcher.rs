@@ -8,7 +8,7 @@ use crate::game::{
 };
 
 const PROJECTILE_SPEED: f32 = 150.;
-const MUNITION: u32 = 100;
+const MUNITION: u32 = 10;
 
 pub fn register_normal_gun(mut commands: Commands, mut manager: ResMut<WeaponsManager>) {
     let on_spawn = commands.spawn(()).id();
