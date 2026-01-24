@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 use std::vec;
+use tiny_id::ShortCodeGenerator;
 use tokio::sync::mpsc;
 use tracing::error;
 use tracing::info;
@@ -91,7 +92,10 @@ async fn main() -> Result<()> {
     tokio::spawn(handle_new_connection(tx_create_client, server));
 
     let mut clients: Clients = Clients::default();
-    let mut lobbies: Lobbies = Lobbies::default();
+    let mut lobbies: Lobbies = Lobbies {
+        lobbies: Default::default(),
+        code_generator: ShortCodeGenerator::new_alphanumeric(6),
+    };
 
     let mut rng = WyRand::new(Default::default());
 
@@ -193,6 +197,7 @@ fn on_participant_update(
     let lobby_id = clients
         .get(&client_id)
         .in_lobby
+        .clone()
         .expect(&format!("client {client_id} is not in a lobby"));
 
     let lobby = lobbies.get_mut(&lobby_id);
@@ -254,10 +259,10 @@ fn on_create_lobby(
     let lobby_id_created = lobbies.insert(lobby);
 
     let client = clients.get_mut(&client_id);
-    client.in_lobby = Some(lobby_id_created);
+    client.in_lobby = Some(lobby_id_created.clone());
     client.tx_send_stream.try_send(SendStreamAsyncMsg(
         ServerToClientMessage::LobbyJoined {
-            lobby_id: lobby_id_created,
+            lobby_id: lobby_id_created.clone(),
             owner: client_id.clone(),
             seed,
         }
@@ -281,7 +286,7 @@ fn on_joined_lobby(
     let client = clients.get_mut(client_id);
     let lobby = lobbies.get_mut(lobby_id);
 
-    client.in_lobby = Some(*lobby_id);
+    client.in_lobby = Some(lobby_id.clone());
     lobby.participants.push(Participant {
         client_id: client_id.clone(),
         ready: false,
@@ -291,7 +296,7 @@ fn on_joined_lobby(
 
     client.tx_send_stream.try_send(SendStreamAsyncMsg(
         ServerToClientMessage::LobbyJoined {
-            lobby_id: *lobby_id,
+            lobby_id: lobby_id.clone(),
             owner: lobby.owner.clone(),
             seed: lobby.rand_seed,
         }
@@ -303,7 +308,7 @@ fn on_joined_lobby(
         .tx_send_stream
         .try_send(SendStreamAsyncMsg(
             ServerToClientMessage::LobbyJoined {
-                lobby_id: *lobby_id,
+                lobby_id: lobby_id.clone(),
                 owner: lobby.owner.clone(),
                 seed: lobby.rand_seed,
             }
@@ -322,7 +327,7 @@ fn on_match_finished(
     lobbies: &mut Lobbies,
 ) -> Result<()> {
     let client = clients.get(&client_id);
-    if let Some(lobby_id) = client.in_lobby {
+    if let Some(lobby_id) = client.in_lobby.clone() {
         let lobby = lobbies.get_mut(&lobby_id);
         for participant in lobby.participants.iter_mut() {
             participant.ready = false;

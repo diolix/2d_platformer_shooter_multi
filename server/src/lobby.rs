@@ -1,5 +1,6 @@
 use anyhow::Result;
 use std::collections::HashMap;
+use tiny_id::ShortCodeGenerator;
 
 use shared::{ClientId, CustomSerialisation, LobbyId, Participant, ServerToClientMessage};
 
@@ -47,16 +48,7 @@ impl Lobby {
 #[derive(Debug)]
 pub struct Lobbies {
     pub lobbies: HashMap<LobbyId, Lobby>,
-    pub next_lobby_id: LobbyId,
-}
-
-impl Default for Lobbies {
-    fn default() -> Self {
-        Self {
-            lobbies: Default::default(),
-            next_lobby_id: 1,
-        }
-    }
+    pub code_generator: ShortCodeGenerator<char>,
 }
 
 impl Lobbies {
@@ -69,9 +61,8 @@ impl Lobbies {
             .expect(&format!("lobby {id} unknown"))
     }
     pub fn insert(&mut self, lobby: Lobby) -> LobbyId {
-        self.lobbies.insert(self.next_lobby_id, lobby);
-        let id_lobby_inserted = self.next_lobby_id;
-        self.next_lobby_id += 1;
+        let id_lobby_inserted = self.code_generator.next_string();
+        self.lobbies.insert(id_lobby_inserted.clone(), lobby);
         id_lobby_inserted
     }
 }

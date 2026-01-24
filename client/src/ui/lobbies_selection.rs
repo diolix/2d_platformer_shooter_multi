@@ -37,7 +37,7 @@ fn ui(mut contexts: EguiContexts, mut commands: Commands, mut ui_state: ResMut<U
                 ui.text_edit_singleline(&mut ui_state.lobby_id);
 
                 if ui.button("Join Lobby").clicked() {
-                    let lobby_id = ui_state.lobby_id.parse::<u8>().unwrap();
+                    let lobby_id = ui_state.lobby_id.clone();
                     commands.trigger(SendMessage(ClientToServerMessage::JoinLobby {
                         lobby_id,
                         pseudo: ui_state.pseudo.clone(),

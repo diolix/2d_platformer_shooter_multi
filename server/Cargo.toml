@@ -13,3 +13,4 @@ anyhow = "1.0.100"
 wyrand = "0.3.2"
 clap = {version = "4.5.54", features = ["derive"] }
 uuid = {version = "1.19.0", features = ["v4"]}
+tiny_id = "0.1.6"

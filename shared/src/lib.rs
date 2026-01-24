@@ -2,7 +2,7 @@ use bincode::{Decode, Encode, config, decode_from_slice};
 use strum_macros::{Display, EnumIter};
 
 pub type ClientId = String;
-pub type LobbyId = u8;
+pub type LobbyId = String;
 
 #[derive(Debug, PartialEq, Encode, Decode, Clone)]
 pub struct Participant {

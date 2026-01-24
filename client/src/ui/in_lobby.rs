@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use shared::ClientToServerMessage;
 
-use crate::{GlobalState, PlayerClient, SelfId, SendMessage};
+use crate::{CurrentLobby, GlobalState, PlayerClient, SelfId, SendMessage};
 
 pub struct InLobbyUiPlugin;
 
@@ -20,15 +20,16 @@ fn ui(
     q_player: Query<&PlayerClient>,
     self_id: Res<SelfId>,
     mut commands: Commands,
+    current_lobby: Res<CurrentLobby>,
 ) {
     match contexts.ctx_mut() {
         Ok(contexts) => {
-            egui::Window::new("Lobby").show(contexts, |ui| {
+            egui::Window::new(format!("Lobby - Code: {}", current_lobby.id)).show(contexts, |ui| {
                 // Liste de tous les joueurs
                 for player in q_player.iter() {
                     // Détermine le label selon le rôle
-                    let label = player.pseudo.to_string();
 
+                    let label = player.pseudo.clone();
                     let color = match player.color {
                         shared::PlayerColor::Blue => egui::Color32::BLUE,
                         shared::PlayerColor::Green => egui::Color32::GREEN,

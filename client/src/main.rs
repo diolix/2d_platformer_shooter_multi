@@ -78,9 +78,9 @@ pub enum GlobalState {
 }
 
 #[derive(Resource)]
-struct CurrentLobby {
-    id: LobbyId,
-    owner: ClientId,
+pub struct CurrentLobby {
+    pub id: LobbyId,
+    pub owner: ClientId,
 }
 
 fn valid_input_schedule_runner(world: &mut World) {
