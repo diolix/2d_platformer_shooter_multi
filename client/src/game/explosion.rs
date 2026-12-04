@@ -3,7 +3,10 @@ use bevy::prelude::*;
 use bevy_hanabi::EffectAsset;
 use bevy_hanabi::prelude::*;
 
-use crate::game::player::{Player, PlayerTakeDamage};
+use crate::game::{
+    asteroid::{Asteroid, AsteroidTakeDamage},
+    player::{Player, PlayerTakeDamage},
+};
 
 pub struct ExplosionPlugin;
 
@@ -14,7 +17,7 @@ impl Plugin for ExplosionPlugin {
     }
 }
 
-const EXPLOSION_DAMAGE: f32 = 10.;
+pub(crate) const EXPLOSION_DAMAGE: f32 = 10.;
 
 #[derive(Debug, Resource)]
 struct ExplosionAssets {
@@ -40,7 +43,13 @@ fn on_spawn_explosion(
     event: On<SpawnExplosion>,
     mut commands: Commands,
     assets: Res<ExplosionAssets>,
-    mut q: Query<(&Position, &mut LinearVelocity, &ComputedMass, Option<&Player>)>,
+    mut q: Query<(
+        &Position,
+        &mut LinearVelocity,
+        &ComputedMass,
+        Option<&Player>,
+        Option<&Asteroid>,
+    )>,
     spatial_query: SpatialQuery,
 ) {
     commands.spawn((
@@ -54,7 +63,9 @@ fn on_spawn_explosion(
     for collider_entity in
         spatial_query.shape_intersections(&shape, event.position, Rotation::default(), &filter)
     {
-        let Ok((position, mut linvel, mass, opt_player)) = q.get_mut(collider_entity) else {
+        let Ok((position, mut linvel, mass, opt_player, opt_asteroid)) =
+            q.get_mut(collider_entity)
+        else {
             continue;
         };
 
@@ -65,6 +76,13 @@ fn on_spawn_explosion(
 
         if opt_player.is_some() {
             commands.trigger(PlayerTakeDamage {
+                entity: collider_entity,
+                amount: EXPLOSION_DAMAGE,
+            });
+        }
+
+        if opt_asteroid.is_some() {
+            commands.trigger(AsteroidTakeDamage {
                 entity: collider_entity,
                 amount: EXPLOSION_DAMAGE,
             });

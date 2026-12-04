@@ -27,7 +27,10 @@ impl Plugin for PlayerPlugin {
                     handle_player_jump,
                     handle_player_movement,
                     handle_player_respawn,
-                ),
+                )
+                    // Ordre explicite : le sol est détecté avant que le saut et
+                    // le déplacement ne lisent `is_grounded` / `ground_entity`.
+                    .chain(),
             )
             .add_systems(
                 // Après le pas : `y_flip` lit la `Rotation` fraîche du tick.
@@ -84,6 +87,12 @@ pub struct Player {
     pub is_holding_jump_input: bool,
     pub can_double_jump: bool,
     pub face_right: bool,
+    /// Entité du support sous le joueur (planète, astéroïde), si au sol.
+    ground_entity: Option<Entity>,
+    /// Vitesse du support actuellement transmise au joueur. Retirée avant le
+    /// calcul de déplacement, pour que celui-ci ne porte que sur la vitesse
+    /// *propre* du joueur.
+    carried_velocity: Vec2,
 }
 
 #[derive(Debug, Component)]
@@ -100,6 +109,8 @@ impl Player {
             is_holding_jump_input: false,
             can_double_jump: false,
             face_right: true,
+            ground_entity: None,
+            carried_velocity: Vec2::ZERO,
         }
     }
 }
@@ -227,25 +238,27 @@ fn update_players_grounded(
         let filter = SpatialQueryFilter::from_mask(TERRAIN_COLLISION_GROUP)
             .with_excluded_entities([entity]);
 
-        player_state.is_grounded = Dir2::new(direction)
-            .ok()
-            .and_then(|dir| {
-                spatial_query.cast_shape(
-                    &ball,
-                    position.0,
-                    *rotation,
-                    dir,
-                    // `target_distance: 20.` = « au sol si le terrain est à moins
-                    // de 20 unités », la sémantique de l'ancien appel rapier.
-                    &ShapeCastConfig {
-                        max_distance: 0.5,
-                        target_distance: 20.,
-                        ..default()
-                    },
-                    &filter,
-                )
-            })
-            .is_some();
+        let hit = Dir2::new(direction).ok().and_then(|dir| {
+            spatial_query.cast_shape(
+                &ball,
+                position.0,
+                *rotation,
+                dir,
+                // `target_distance: 20.` = « au sol si le terrain est à moins
+                // de 20 unités », la sémantique de l'ancien appel rapier.
+                &ShapeCastConfig {
+                    max_distance: 0.5,
+                    target_distance: 20.,
+                    ..default()
+                },
+                &filter,
+            )
+        });
+
+        player_state.is_grounded = hit.is_some();
+        // L'entité de sol permet de transporter le joueur quand elle bouge
+        // (astéroïde en orbite) ; voir `handle_player_movement`.
+        player_state.ground_entity = hit.map(|hit| hit.entity);
     }
 }
 
@@ -287,12 +300,19 @@ fn handle_player_jump(
 }
 
 fn handle_player_movement(
-    q: Query<(&Player, &Rotation, &mut LinearVelocity)>,
+    mut q: Query<(&mut Player, &Rotation, &mut LinearVelocity)>,
+    // `Without<Player>` : disjoint du `&mut LinearVelocity` des joueurs, sinon
+    // Bevy refuse les deux requêtes comme conflictuelles.
+    q_ground_velocity: Query<&LinearVelocity, Without<Player>>,
     local_input: Res<LocalInput>,
 ) {
     let input = &local_input.0;
 
-    for (player, rotation, mut linvel) in q {
+    for (mut player, rotation, mut linvel) in &mut q {
+        // Retire la vitesse transmise au tick précédent : tout le calcul qui
+        // suit ne porte que sur la vitesse propre du joueur.
+        linvel.0 -= player.carried_velocity;
+
         let right = *rotation * Vec2::X;
         let dot_product = linvel.0.dot(right);
         let rb_direction = if dot_product > 0. { right } else { -right };
@@ -316,12 +336,25 @@ fn handle_player_movement(
 
         if input_dir == Vec2::ZERO && relative_velocity_x.abs() > 2. * deceleration {
             linvel.0 -= rb_direction * deceleration;
-        } else if input_dir != Vec2::ZERO {
-            if rb_direction == input_dir && relative_velocity_x.abs() > max_speed {
-                continue;
-            }
-
+        } else if input_dir != Vec2::ZERO
+            && !(rb_direction == input_dir && relative_velocity_x.abs() > max_speed)
+        {
             linvel.0 += input_dir * acceleration;
+        }
+
+        // Transport : posé sur un support mobile, le joueur hérite de sa
+        // vitesse (`RigidBody::Kinematic` en orbite). On ne ré-applique qu'au
+        // sol : en quittant le support, la vitesse transmise reste acquise
+        // (l'élan est conservé au saut).
+        if player.ground_entity.is_some() {
+            let carry = player
+                .ground_entity
+                .and_then(|entity| q_ground_velocity.get(entity).ok())
+                .map_or(Vec2::ZERO, |velocity| velocity.0);
+            linvel.0 += carry;
+            player.carried_velocity = carry;
+        } else {
+            player.carried_velocity = Vec2::ZERO;
         }
     }
 }
@@ -362,6 +395,57 @@ fn y_flip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Le joueur posé sur un support mobile atteint la vitesse de ce support.
+    ///
+    /// C'est le contrat « transporté » : le frottement d'Avian ne suffit pas
+    /// (le corps plafonne à une fraction de la vitesse du support), donc
+    /// `handle_player_movement` ajoute explicitement la vitesse du sol.
+    #[test]
+    fn player_is_carried_by_moving_ground() {
+        use crate::physics::{PhysicsPlugin, finish_avian, fixed_step};
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(PlayerPlugin)
+            .init_resource::<LocalInput>()
+            .insert_resource(RespawnPoint(Vec2::ZERO));
+        finish_avian(&mut app);
+
+        let speed = 60.;
+        app.world_mut().spawn((
+            RigidBody::Kinematic,
+            Collider::rectangle(4000., 40.),
+            CollisionLayers::from_bits(TERRAIN_COLLISION_GROUP, PLAYER_COLLISION_GROUP),
+            Position(Vec2::new(0., 0.)),
+            LinearVelocity(Vec2::new(speed, 0.)),
+        ));
+
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(),
+                RigidBody::Dynamic,
+                Collider::circle(PLAYER_RADIUS),
+                Position(Vec2::new(0., 40.)),
+                Rotation::default(),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        for _ in 0..30 {
+            fixed_step(&mut app);
+        }
+
+        let velocity = app.world().get::<LinearVelocity>(player).unwrap().0;
+        assert!(
+            (velocity.x - speed).abs() < 1.,
+            "le joueur doit atteindre la vitesse du sol : {velocity:?}"
+        );
+    }
 
     /// Le joueur atteint sa vitesse maximale au sol en 10 ticks.
     ///

@@ -2,6 +2,7 @@ use avian2d::prelude::*;
 use bevy::prelude::*;
 
 use crate::game::{
+    asteroid::{AsteroidPlugin, spawn_asteroid_ring},
     explosion::ExplosionPlugin,
     gravity::{GravityPlugin, Orbit},
     player::{PLAYER_RADIUS, PlayerPlugin, SpawnPlayer},
@@ -10,6 +11,7 @@ use crate::game::{
     weapon::WeaponPlugin,
 };
 
+mod asteroid;
 mod explosion;
 mod gravity;
 pub mod player;
@@ -27,6 +29,7 @@ impl Plugin for GamePlugin {
             ExplosionPlugin,
             ProjectilePlugin,
             PlayerPlugin,
+            AsteroidPlugin,
         ))
         .insert_resource(RespawnPoint(PLAYER_SPAWN))
         .init_resource::<Visuals>()
@@ -60,7 +63,7 @@ const PLANET_SCALE: f32 = 10.;
 /// rayon `PLANET_BASE_RADIUS` ; Avian applique le `Transform.scale`
 /// (`PLANET_SCALE`) au collider, comme le mesh, donc les deux valent
 /// `PLANET_BASE_RADIUS * PLANET_SCALE`.
-const PLANET_RADIUS: f32 = PLANET_BASE_RADIUS * PLANET_SCALE;
+pub(crate) const PLANET_RADIUS: f32 = PLANET_BASE_RADIUS * PLANET_SCALE;
 
 /// Dégagement entre la surface de la planète et le joueur au spawn.
 const PLAYER_SPAWN_MARGIN: f32 = 40.;
@@ -103,6 +106,9 @@ fn setup_level(mut commands: Commands) {
         distance_modifier: 0.,
         color: PLANET_COLOR,
     });
+
+    // Anneau d'astéroïdes destructibles autour de la planète (game::asteroid).
+    spawn_asteroid_ring(&mut commands, PLANET_CENTER);
 }
 
 #[derive(Debug, Event)]

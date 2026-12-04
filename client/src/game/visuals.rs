@@ -9,7 +9,11 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use strum::IntoEnumIterator;
 
 use crate::{
-    game::{player::{PLAYER_HEIGHT, PLAYER_RADIUS}, projectile::PROJECTILE_RADIUS},
+    game::{
+        asteroid::ASTEROID_RADIUS,
+        player::{PLAYER_HEIGHT, PLAYER_RADIUS},
+        projectile::PROJECTILE_RADIUS,
+    },
     profile::PlayerColor,
 };
 
@@ -31,6 +35,12 @@ pub const PROJECTILE_COLOR: Color = Color::srgb(0.15, 0.15, 0.18);
 /// Teinte du visuel de l'arme « grenade launcher ».
 pub const GRENADE_LAUNCHER_COLOR: Color = Color::srgb(0.75, 0.55, 0.20);
 
+/// Teinte des astéroïdes en orbite (`game::asteroid`).
+pub const ASTEROID_COLOR: Color = Color::srgb(0.55, 0.50, 0.45);
+
+/// Nombre de côtés du polygone régulier qui dessine un astéroïde.
+const ASTEROID_SIDES: u32 = 7;
+
 /// Teinte de la planète unique du niveau (`game::setup_level`).
 pub const PLANET_COLOR: Color = Color::srgb(0.35, 0.45, 0.65);
 
@@ -43,21 +53,24 @@ pub struct Visuals {
     pub projectile_mesh: Handle<Mesh>,
     pub projectile_material: Handle<ColorMaterial>,
     pub gun_mesh: Handle<Mesh>,
+    pub asteroid_mesh: Handle<Mesh>,
+    pub asteroid_material: Handle<ColorMaterial>,
 }
 
 impl FromWorld for Visuals {
     fn from_world(world: &mut World) -> Self {
-        let (player_mesh, planet_mesh, projectile_mesh, gun_mesh) = {
+        let (player_mesh, planet_mesh, projectile_mesh, gun_mesh, asteroid_mesh) = {
             let mut meshes = world.resource_mut::<Assets<Mesh>>();
             (
                 meshes.add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT)),
                 meshes.add(Circle::new(PLANET_BASE_RADIUS)),
                 meshes.add(Circle::new(PROJECTILE_RADIUS)),
                 meshes.add(Rectangle::from_size(GUN_VISUAL_SIZE)),
+                meshes.add(RegularPolygon::new(ASTEROID_RADIUS, ASTEROID_SIDES)),
             )
         };
 
-        let (player_materials, projectile_material) = {
+        let (player_materials, projectile_material, asteroid_material) = {
             let mut materials = world.resource_mut::<Assets<ColorMaterial>>();
             let mut player_materials = HashMap::new();
             for color in PlayerColor::iter() {
@@ -67,6 +80,7 @@ impl FromWorld for Visuals {
             (
                 player_materials,
                 materials.add(ColorMaterial::from(PROJECTILE_COLOR)),
+                materials.add(ColorMaterial::from(ASTEROID_COLOR)),
             )
         };
 
@@ -77,6 +91,8 @@ impl FromWorld for Visuals {
             projectile_mesh,
             projectile_material,
             gun_mesh,
+            asteroid_mesh,
+            asteroid_material,
         }
     }
 }
