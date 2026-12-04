@@ -75,7 +75,7 @@ pub(crate) const ASTEROID_ORBIT_SPRING_PERIOD: f32 = 3.;
 pub(crate) const ASTEROID_ORBIT_TANGENT_PERIOD: f32 = 1.;
 
 /// Amas : nombre d'amas, et rochers par amas.
-pub(crate) const ASTEROID_CLUSTER_COUNT: usize = 12;
+pub(crate) const ASTEROID_CLUSTER_COUNT: usize = 24;
 pub(crate) const ASTEROID_CLUSTER_SIZE: usize = 10;
 
 /// Grille implicite d'un amas : ses membres se posent sur une grille
@@ -93,9 +93,9 @@ const ASTEROID_CLUSTER_ROWS: usize = 3;
 const ASTEROID_CLUSTER_JITTER: f32 = 0.35;
 
 /// Rochers solitaires, répartis sur tout l'anneau.
-pub(crate) const ASTEROID_LONE_COUNT: usize = 40;
+pub(crate) const ASTEROID_LONE_COUNT: usize = 80;
 
-/// Nombre total d'astéroïdes : `12 × 10 + 40 = 160`.
+/// Nombre total d'astéroïdes : `24 × 10 + 80 = 320`.
 pub(crate) const ASTEROID_COUNT: usize =
     ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE + ASTEROID_LONE_COUNT;
 
@@ -119,13 +119,31 @@ pub(crate) const ASTEROID_MAX_ALTITUDE: f32 = 900.;
 pub(crate) const ASTEROID_CLUSTER_ANGLE_SPREAD: f32 = 0.05;
 pub(crate) const ASTEROID_CLUSTER_ALTITUDE_SPREAD: f32 = 200.;
 
-/// Période de révolution, en secondes simulées.
+/// Période de révolution **nominale**, en secondes simulées.
 ///
-/// Lente et **identique pour tous** : à `PLANET_RADIUS + 200`, la vitesse
-/// tangentielle vaut `2π × 5320 / 600` ≈ `56 u/s`, très en dessous de la vitesse
-/// maximale du joueur (`450 u/s`), qui peut donc rester posé dessus. Comme la
-/// vitesse angulaire est commune, les amas se déplacent sans se déformer.
+/// La vitesse tangentielle correspondante vaut `2π × 5320 / 600` ≈ `56 u/s`,
+/// très en dessous de la vitesse maximale du joueur (`450 u/s`), qui peut donc
+/// rester posé dessus. Chaque amas et chaque solitaire s'en écarte de
+/// `ASTEROID_ORBIT_PERIOD_VARIATION`.
 pub(crate) const ASTEROID_ORBIT_PERIOD: f32 = 600.;
+
+/// Variation relative de la période d'orbite, et donc de la vitesse.
+///
+/// Chaque amas et chaque solitaire tire sa propre période dans
+/// `[P·(1-v), P·(1+v)]` (`600 × [0.6, 1.4]` = `[360, 840] s`, soit des vitesses
+/// tangentielles de `≈ 40` à `≈ 93 u/s`) et son propre **sens** de rotation
+/// (horaire ou anti-horaire).
+pub(crate) const ASTEROID_ORBIT_PERIOD_VARIATION: f32 = 0.4;
+
+/// Désordre interne d'un amas : variation relative de période appliquée par
+/// membre, **par-dessus** celle de son amas.
+///
+/// Très faible à dessein : à `0.02`, les rochers d'un même amas (vitesse de base
+/// `≈ 56 u/s`, soit `ω ≈ 0.0105 rad/s`) se décalent angulairement de `≈ 0.02 ·
+/// ω · t` ; il faut plusieurs dizaines de secondes pour qu'un amas se déforme
+/// visiblement, et il reste reconnaissable plusieurs minutes. C'est ce qui
+/// distingue « un amas qui vit » d'« un amas qui se dissout ».
+const ASTEROID_CLUSTER_PERIOD_JITTER: f32 = 0.02;
 
 pub struct AsteroidPlugin;
 
@@ -159,6 +177,9 @@ pub struct Asteroid {
 pub struct SpawnAsteroid {
     pub position: Vec2,
     pub orbit_center: Vec2,
+    /// Vitesse angulaire **signée**, en radians par seconde : le signe porte le
+    /// sens de rotation (négatif = sens horaire).
+    pub angular_speed: f32,
 }
 
 /// Dégâts infligés à l'astéroïde `entity`.
@@ -168,12 +189,14 @@ pub struct AsteroidTakeDamage {
     pub amount: f32,
 }
 
-/// Place d'un astéroïde sur son orbite : un angle et une altitude au-dessus de
-/// la surface.
+/// Place d'un astéroïde sur son orbite : un angle, une altitude au-dessus de la
+/// surface, et la vitesse angulaire **signée** (le signe porte le sens de
+/// rotation, négatif = sens horaire).
 #[derive(Debug, Clone, Copy)]
 struct OrbitalSlot {
     angle: f32,
     altitude: f32,
+    angular_speed: f32,
 }
 
 impl OrbitalSlot {
@@ -202,6 +225,25 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// Période d'orbite **signée** d'un astéroïde, en secondes simulées.
+///
+/// Le signe porte le sens de rotation : Avian intègre `ω · r` signé, et la loi
+/// de commande n'utilise `ω` que via `ω·r` (vitesse tangentielle cible) et
+/// `ω²·r` (centripète, donc toujours rentrante), si bien qu'une période négative
+/// fait simplement tourner le rocher dans l'autre sens.
+///
+/// Tirée d'une graine entière : déterministe, pas de RNG (`bevy_rand` est
+/// retiré). `variation` est la variation relative de période.
+fn orbit_period(seed: u32, variation: f32) -> f32 {
+    let period = ASTEROID_ORBIT_PERIOD * (1. + (rand01(seed) * 2. - 1.) * variation);
+    let direction = if rand01(seed ^ 0x5bf0_3635) < 0.5 {
+        -1.
+    } else {
+        1.
+    };
+    direction * period
+}
+
 /// Répartition déterministe des astéroïdes : des amas denses et des solitaires,
 /// à des altitudes variées.
 ///
@@ -214,6 +256,10 @@ fn asteroid_slots() -> Vec<OrbitalSlot> {
     let slot_width = TAU / ASTEROID_CLUSTER_COUNT as f32;
     for cluster in 0..ASTEROID_CLUSTER_COUNT {
         let seed = cluster as u32 * 2;
+        // Vitesse et sens **de l'amas** : ses membres partagent cette base, donc
+        // l'amas reste un groupe. Les solitaires, eux, tirent les leurs.
+        let cluster_period =
+            orbit_period(0x7000 + cluster as u32, ASTEROID_ORBIT_PERIOD_VARIATION);
         let base_angle = slot_width * cluster as f32 + (rand01(seed) - 0.5) * slot_width * 0.4;
         let base_altitude = lerp(
             ASTEROID_MIN_ALTITUDE + ASTEROID_CLUSTER_ALTITUDE_SPREAD / 2.,
@@ -240,11 +286,24 @@ fn asteroid_slots() -> Vec<OrbitalSlot> {
                     / ASTEROID_CLUSTER_ROWS as f32
                     * ASTEROID_CLUSTER_JITTER)
                 .clamp(ASTEROID_MIN_ALTITUDE, ASTEROID_MAX_ALTITUDE);
-            slots.push(OrbitalSlot { angle, altitude });
+
+            // Désordre interne : le membre dérive très légèrement de la vitesse
+            // de son amas. Le facteur reste positif (`>= 0.98`), donc le sens de
+            // l'amas est conservé.
+            let jitter =
+                1. + (rand01(0xa000 + (cluster * ASTEROID_CLUSTER_SIZE + member) as u32) * 2. - 1.)
+                    * ASTEROID_CLUSTER_PERIOD_JITTER;
+
+            slots.push(OrbitalSlot {
+                angle,
+                altitude,
+                angular_speed: TAU / (cluster_period * jitter),
+            });
         }
     }
 
-    // Solitaires : répartis sur tout l'anneau, altitude libre dans la bande.
+    // Solitaires : répartis sur tout l'anneau, altitude libre dans la bande, et
+    // chacun sa vitesse et son sens.
     for lone in 0..ASTEROID_LONE_COUNT {
         let seed = 0x5000 + lone as u32 * 2;
         let angle = TAU * (lone as f32 + rand01(seed)) / ASTEROID_LONE_COUNT as f32;
@@ -253,26 +312,24 @@ fn asteroid_slots() -> Vec<OrbitalSlot> {
             ASTEROID_MAX_ALTITUDE,
             rand01(seed + 1),
         );
-        slots.push(OrbitalSlot { angle, altitude });
+        let period = orbit_period(0xb000 + lone as u32, ASTEROID_ORBIT_PERIOD_VARIATION);
+        slots.push(OrbitalSlot {
+            angle,
+            altitude,
+            angular_speed: TAU / period,
+        });
     }
 
     slots
 }
 
-/// Positions des astéroïdes autour de `center`.
-pub(crate) fn asteroid_positions(center: Vec2) -> Vec<Vec2> {
-    asteroid_slots()
-        .into_iter()
-        .map(|slot| slot.position(center))
-        .collect()
-}
-
 /// Émet les `SpawnAsteroid` des astéroïdes du niveau.
 pub(crate) fn spawn_asteroids(commands: &mut Commands, center: Vec2) {
-    for position in asteroid_positions(center) {
+    for slot in asteroid_slots() {
         commands.trigger(SpawnAsteroid {
-            position,
+            position: slot.position(center),
             orbit_center: center,
+            angular_speed: slot.angular_speed,
         });
     }
 }
@@ -284,9 +341,10 @@ fn on_spawn_asteroid(
 ) {
     let offset = event.position - event.orbit_center;
     let orbit_radius = offset.length();
-    let angular_speed = TAU / ASTEROID_ORBIT_PERIOD;
+    let angular_speed = event.angular_speed;
     // Vitesse initiale = vitesse de l'orbite nominale : le rocher démarre **sur**
-    // son orbite, sans que le rappel ait à le rattraper.
+    // son orbite, sans que le rappel ait à le rattraper. `angular_speed` est
+    // signé, donc le sens est déjà le bon.
     let tangent = Vec2::new(-offset.y, offset.x).normalize_or_zero();
     let velocity = tangent * angular_speed * orbit_radius;
 
@@ -415,6 +473,15 @@ mod tests {
     use super::*;
     use crate::{game::explosion::EXPLOSION_DAMAGE, physics::PhysicsPlugin};
 
+    /// Positions des astéroïdes autour de `center` (le niveau tel qu'il est
+    /// construit), pour les tests de répartition.
+    fn asteroid_positions(center: Vec2) -> Vec<Vec2> {
+        asteroid_slots()
+            .into_iter()
+            .map(|slot| slot.position(center))
+            .collect()
+    }
+
     /// Une explosion suffit à détruire un astéroïde. C'est le réglage « pas
     /// beaucoup de vie » : si l'un des deux change, ce test le dit.
     #[test]
@@ -485,7 +552,7 @@ mod tests {
         gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let widest = gaps.last().copied().unwrap();
         assert!(
-            widest > 0.15,
+            widest > 0.1,
             "aucune zone vide (écart max {widest}) : tout serait en amas"
         );
     }
@@ -535,14 +602,82 @@ mod tests {
         );
     }
 
+    /// La vitesse et le sens varient : les deux sens de rotation sont
+    /// représentés, et les vitesses (en valeur absolue) s'étalent.
+    #[test]
+    fn orbit_speeds_and_directions_vary() {
+        let speeds: Vec<f32> = asteroid_slots().iter().map(|s| s.angular_speed).collect();
+
+        let clockwise = speeds.iter().filter(|speed| **speed < 0.).count();
+        assert!(
+            clockwise > 0 && clockwise < speeds.len(),
+            "un seul sens représenté : {clockwise} horaires sur {}",
+            speeds.len()
+        );
+
+        let slowest = speeds.iter().fold(f32::MAX, |acc, s| acc.min(s.abs()));
+        let fastest = speeds.iter().fold(0.0_f32, |acc, s| acc.max(s.abs()));
+        assert!(
+            fastest / slowest > 1.5,
+            "vitesses trop uniformes : {slowest}..{fastest} rad/s"
+        );
+
+        // Le sens de l'amas doit être partagé par tous ses membres : c'est ce
+        // qui l'empêche de se dissoudre instantanément.
+        let clustered = &speeds[..ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE];
+        for (cluster, members) in clustered.chunks(ASTEROID_CLUSTER_SIZE).enumerate() {
+            let sign = members[0].is_sign_positive();
+            assert!(
+                members.iter().all(|speed| speed.is_sign_positive() == sign),
+                "l'amas {cluster} part dans les deux sens à la fois"
+            );
+        }
+    }
+
+    /// Le niveau réel — ses 320 rochers, avec leurs vitesses et leurs sens tirés
+    /// du hash — tient son orbite : aucun ne spirale, ni dans un sens ni dans
+    /// l'autre.
+    #[test]
+    fn every_varied_orbit_holds() {
+        let mut app = test_app();
+        let center = Vec2::ZERO;
+
+        let spawned: Vec<(Entity, f32)> = asteroid_slots()
+            .into_iter()
+            .map(|slot| {
+                let position = slot.position(center);
+                (
+                    spawn_test_asteroid(&mut app, position, center, slot.angular_speed),
+                    position.length(),
+                )
+            })
+            .collect();
+        assert_eq!(spawned.len(), ASTEROID_COUNT);
+
+        // 1800 ticks = 30 s simulées : une spirale lente se voit, et le coût
+        // reste acceptable même avec 320 corps dynamiques.
+        for _ in 0..1800 {
+            crate::physics::fixed_step(&mut app);
+        }
+
+        for (entity, radius) in spawned {
+            let drift = (position_of(&app, entity) - center).length() - radius;
+            assert!(drift.abs() < 1.0, "orbite dérivée de {drift} u");
+        }
+    }
+
     /// Un astéroïde du niveau, configuré exactement comme `on_spawn_asteroid`.
     ///
     /// Dynamique, masse explicite, rotation verrouillée, et lancé sur sa vitesse
     /// d'orbite nominale.
-    fn spawn_test_asteroid(app: &mut App, position: Vec2, center: Vec2) -> Entity {
+    fn spawn_test_asteroid(
+        app: &mut App,
+        position: Vec2,
+        center: Vec2,
+        angular_speed: f32,
+    ) -> Entity {
         let offset = position - center;
         let radius = offset.length();
-        let angular_speed = TAU / ASTEROID_ORBIT_PERIOD;
         let tangent = Vec2::new(-offset.y, offset.x).normalize_or_zero();
 
         app.world_mut()
@@ -559,6 +694,14 @@ mod tests {
                 Mass(ASTEROID_MASS),
                 NoAutoMass,
                 ConstantLinearAcceleration(Vec2::ZERO),
+                // Mêmes couches que `on_spawn_asteroid` : les rochers ne se
+                // collisionnent pas entre eux. Sans elles (couches par défaut),
+                // les 320 corps se poussent et le test mesurerait les contacts,
+                // pas la loi d'orbite.
+                CollisionLayers::from_bits(
+                    TERRAIN_COLLISION_GROUP,
+                    PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
+                ),
                 Position(position),
                 LinearVelocity(tangent * angular_speed * radius),
             ))
@@ -592,7 +735,7 @@ mod tests {
         let start = asteroid_positions(center)[0];
         let start_radius = start.length();
         let start_angle = start.y.atan2(start.x);
-        let asteroid = spawn_test_asteroid(&mut app, start, center);
+        let asteroid = spawn_test_asteroid(&mut app, start, center, TAU / ASTEROID_ORBIT_PERIOD);
 
         // 600 ticks = 10 s simulées.
         let seconds = 10.;
@@ -731,6 +874,7 @@ mod tests {
         app.world_mut().trigger(SpawnAsteroid {
             position: asteroid_positions(Vec2::ZERO)[0],
             orbit_center: Vec2::ZERO,
+            angular_speed: TAU / ASTEROID_ORBIT_PERIOD,
         });
         app.update();
 
@@ -754,7 +898,7 @@ mod tests {
         let center = Vec2::ZERO;
         let start = asteroid_positions(center)[3];
         let start_radius = start.length();
-        let asteroid = spawn_test_asteroid(&mut app, start, center);
+        let asteroid = spawn_test_asteroid(&mut app, start, center, TAU / ASTEROID_ORBIT_PERIOD);
 
         for _ in 0..1200 {
             crate::physics::fixed_step(&mut app);
@@ -775,7 +919,7 @@ mod tests {
         let center = Vec2::ZERO;
         let start = asteroid_positions(center)[0];
         let start_radius = start.length();
-        let asteroid = spawn_test_asteroid(&mut app, start, center);
+        let asteroid = spawn_test_asteroid(&mut app, start, center, TAU / ASTEROID_ORBIT_PERIOD);
 
         // Coup radial sortant, comme celui d'une grenade qui explose sous le
         // rocher.
@@ -855,7 +999,7 @@ mod tests {
         let center = Vec2::ZERO;
         let start = asteroid_positions(center)[0];
         let start_radius = start.length();
-        let asteroid = spawn_test_asteroid(&mut app, start, center);
+        let asteroid = spawn_test_asteroid(&mut app, start, center, TAU / ASTEROID_ORBIT_PERIOD);
 
         app.world_mut()
             .entity_mut(asteroid)
@@ -895,7 +1039,7 @@ mod tests {
 
         let center = Vec2::ZERO;
         let start = asteroid_positions(center)[0];
-        let asteroid = spawn_test_asteroid(&mut app, start, center);
+        let asteroid = spawn_test_asteroid(&mut app, start, center, TAU / ASTEROID_ORBIT_PERIOD);
         // Le rocher survit à cette explosion : on veut lire sa vitesse après.
         app.world_mut().get_mut::<Asteroid>(asteroid).unwrap().hp =
             ASTEROID_MAX_HP + EXPLOSION_DAMAGE;

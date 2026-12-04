@@ -24,10 +24,13 @@
   et ils n'en portent pas. Leur orbite est **pilotée** : `handle_asteroid_orbit`
   écrit une `ConstantLinearAcceleration` (centripète de l'orbite nominale + deux
   ressorts amortis), donc un rocher encaissé par une explosion est projeté puis
-  **se réorbite**. Le joueur posé dessus est **transporté** (sa vitesse propre +
-  celle du support, voir `client/src/game/player.rs`) et ne peut pas le pousser.
-  Le « hasard » de la répartition est un **hash** déterministe, pas un RNG
-  (`bevy_rand` est retiré).
+  **se réorbite**. La **vitesse et le sens** de rotation varient (chaque amas et
+  chaque solitaire tire sa période dans `±40 %` de la période nominale, et son
+  sens ; les membres d'un amas partagent la vitesse de leur amas à `±2 %` près,
+  donc l'amas vit sans se dissoudre). Le joueur posé dessus est **transporté** (sa
+  vitesse propre + celle du support, voir `client/src/game/player.rs`) et ne peut
+  pas le pousser. Le « hasard » de la répartition est un **hash** déterministe,
+  pas un RNG (`bevy_rand` est retiré).
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
 - **Aucun fichier d'asset.** Tous les visuels sont des placeholders procéduraux
