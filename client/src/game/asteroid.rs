@@ -24,25 +24,30 @@ use crate::game::{
 
 /// Rayon de l'astéroïde (visuel et collider).
 ///
-/// Doit rester supérieur au déplacement du projectile par tick
-/// (`PROJECTILE_SPEED * FIXED_DT` = `2250 / 60` = `37.5`), sinon la grenade
-/// peut traverser le rocher sans contact.
-pub(crate) const ASTEROID_RADIUS: f32 = 50.;
+/// Choix de rendu, **pas** une contrainte physique : le projectile est un corps
+/// dynamique rapide (`PROJECTILE_SPEED * FIXED_DT` = `37.5` u/tick) et
+/// l'astéroïde un corps kinématique, donc le swept CCD d'Avian (`CcdPlugin`,
+/// ajouté par `PhysicsPlugins::default()`) balaie le trajet et empêche la
+/// grenade de traverser, même un rocher plus petit que le pas du projectile.
+/// Voir le test `grenade_does_not_tunnel_through_asteroid`.
+pub(crate) const ASTEROID_RADIUS: f32 = 30.;
 
 /// Points de vie d'un astéroïde : une seule explosion le détruit.
 pub(crate) const ASTEROID_MAX_HP: f32 = 10.;
 
 /// Nombre d'astéroïdes de l'anneau.
-pub(crate) const ASTEROID_COUNT: usize = 12;
+pub(crate) const ASTEROID_COUNT: usize = 32;
 
-/// Distance de l'anneau au centre de la planète : au-dessus de la surface, dans
-/// le champ de gravité (`gravity_field_radius` = `10000`).
-pub(crate) const ASTEROID_RING_RADIUS: f32 = PLANET_RADIUS + 600.;
+/// Distance de l'anneau au centre de la planète : juste au-dessus de la surface
+/// (le bord interne est à `PLANET_RADIUS + 200 - ASTEROID_RADIUS` = `5290`, un
+/// peu plus haut que le spawn du joueur à `5180`), et dans le champ de gravité
+/// (`gravity_field_radius` = `10000`).
+pub(crate) const ASTEROID_RING_RADIUS: f32 = PLANET_RADIUS + 200.;
 
 /// Période de révolution, en secondes simulées.
 ///
 /// Lente à dessein : à `ASTEROID_RING_RADIUS`, la vitesse tangentielle vaut
-/// `2π × 5720 / 600` ≈ `60 u/s`, très en dessous de la vitesse maximale du
+/// `2π × 5320 / 600` ≈ `56 u/s`, très en dessous de la vitesse maximale du
 /// joueur (`450 u/s`), qui peut donc rester posé dessus.
 pub(crate) const ASTEROID_ORBIT_PERIOD: f32 = 600.;
 
@@ -131,9 +136,9 @@ fn on_spawn_asteroid(
         // vitesse qu'on écrit dans `handle_asteroid_orbit`.
         RigidBody::Kinematic,
         Collider::circle(ASTEROID_RADIUS),
-        // Adhérence maximale : le joueur posé sur un astéroïde en mouvement doit
-        // être entraîné par le frottement (le joueur n'a pas de matière propre,
-        // la friction combinée vaut `(1.0 + 0.5) / 2` = 0.75).
+        // Adhérence maximale sur le rocher. Le transport du joueur est assuré
+        // explicitement par `handle_player_movement`, le frottement ne fait
+        // qu'éviter de glisser sur place (Avian combine `(1.0 + 0.5) / 2`).
         Friction::new(1.0),
         CollisionLayers::from_bits(
             TERRAIN_COLLISION_GROUP,
@@ -293,6 +298,76 @@ mod tests {
             app.world().get_entity(asteroid).is_err(),
             "l'astéroïde détruit doit être désinséré"
         );
+    }
+
+    /// La grenade touche l'astéroïde, quelle que soit la phase d'arrivée.
+    ///
+    /// Vérifie la chaîne de contact projectile → astéroïde : un corps dynamique
+    /// rapide face à un corps kinématique. Avian balaie le trajet par swept CCD,
+    /// donc le contact est détecté même quand la fenêtre de contact est plus
+    /// étroite que le pas discret ; le balayage des phases le vérifie sur
+    /// plusieurs échantillonnages.
+    #[test]
+    fn grenade_does_not_tunnel_through_asteroid() {
+        use crate::game::{projectile::PROJECTILE_RADIUS, weapon::PROJECTILE_SPEED};
+        use crate::physics::{FIXED_DT, PhysicsPlugin, finish_avian, fixed_step};
+
+        let step = PROJECTILE_SPEED * FIXED_DT;
+
+        for phase in 0..10 {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .add_plugins(PhysicsPlugin {
+                    show_debug_gizmo: false,
+                });
+            finish_avian(&mut app);
+
+            app.world_mut().spawn((
+                RigidBody::Kinematic,
+                Collider::circle(ASTEROID_RADIUS),
+                CollisionLayers::from_bits(
+                    TERRAIN_COLLISION_GROUP,
+                    PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
+                ),
+                Position(Vec2::ZERO),
+            ));
+
+            // Décalage de la position de départ d'une fraction de pas : fait
+            // varier l'échantillonnage discret du créneau de contact.
+            let start_x = -500. - phase as f32 * step / 10.;
+            let projectile = app
+                .world_mut()
+                .spawn((
+                    RigidBody::Dynamic,
+                    Collider::circle(PROJECTILE_RADIUS),
+                    CollisionLayers::from_bits(
+                        PROJECTILE_COLLISION_GROUP,
+                        PLAYER_COLLISION_GROUP | TERRAIN_COLLISION_GROUP,
+                    ),
+                    Position(Vec2::new(start_x, 0.)),
+                    LinearVelocity(Vec2::new(PROJECTILE_SPEED, 0.)),
+                    CollidingEntities::default(),
+                ))
+                .id();
+
+            let mut hit = false;
+            for _ in 0..80 {
+                fixed_step(&mut app);
+                if app
+                    .world()
+                    .get::<CollidingEntities>(projectile)
+                    .is_some_and(|colliding| !colliding.0.is_empty())
+                {
+                    hit = true;
+                    break;
+                }
+            }
+
+            assert!(
+                hit,
+                "phase {phase}: la grenade a traversé l'astéroïde (rayon {ASTEROID_RADIUS})"
+            );
+        }
     }
 
     /// Les astéroïdes spawnent avec une échelle unitaire : le rayon physique vit

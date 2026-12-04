@@ -13,7 +13,7 @@ use crate::{
 };
 
 // Vitesse ×15 : voir le commentaire des constantes dans `game::player`.
-const PROJECTILE_SPEED: f32 = 2250.;
+pub(crate) const PROJECTILE_SPEED: f32 = 2250.;
 const SHOOT_TIMER: u8 = 60;
 const WEAPON_LOCAL_Y: f32 = 0.;
 const WEAPON_LOCAL_X: f32 = 0.;

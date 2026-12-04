@@ -39,6 +39,12 @@ pub const GRENADE_LAUNCHER_COLOR: Color = Color::srgb(0.75, 0.55, 0.20);
 pub const ASTEROID_COLOR: Color = Color::srgb(0.55, 0.50, 0.45);
 
 /// Nombre de côtés du polygone régulier qui dessine un astéroïde.
+///
+/// Le polygone est construit avec `ASTEROID_RADIUS` comme **circumradius**, donc
+/// ses sommets touchent le cercle du collider mais ses arêtes passent à
+/// l'intérieur (apothème `≈ 0.90 × rayon`) : visuellement, entre deux sommets, le
+/// contact se fait ~10 % à l'intérieur du dessin. Détail de rendu à trancher à
+/// l'œil (côtés plus nombreux = écart plus faible).
 const ASTEROID_SIDES: u32 = 7;
 
 /// Teinte de la planète unique du niveau (`game::setup_level`).
