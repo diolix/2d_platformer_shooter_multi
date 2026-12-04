@@ -6,6 +6,7 @@ use crate::game::{
     gravity::{GravityPlugin, Orbit},
     player::{PlayerPlugin, SpawnPlayer},
     projectile::ProjectilePlugin,
+    visuals::{PLANET_BASE_RADIUS, PLANET_COLORS, Visuals},
     weapon::{SpawnWeaponPickup, WeaponPlugin},
 };
 
@@ -13,6 +14,7 @@ mod explosion;
 mod gravity;
 pub mod player;
 mod projectile;
+pub mod visuals;
 mod weapon;
 
 pub struct GamePlugin;
@@ -27,9 +29,10 @@ impl Plugin for GamePlugin {
             PlayerPlugin,
         ))
         .insert_resource(RespawnPoint(PLAYER_POS))
-        // `PostStartup` : la caméra (créée dans `Startup`) doit exister, sinon le
-        // `Single<Entity, With<Camera>>` de `setup_level` invalide le système et
-        // le niveau n'est jamais monté.
+        .init_resource::<Visuals>()
+        // `PostStartup` : la caméra est créée dans `Startup` et l'observateur
+        // `on_player_spawn` (qui règle la cible qu'elle suit) a besoin qu'elle
+        // existe. En montant le niveau ici, le joueur naît après la caméra.
         .add_systems(PostStartup, setup_level)
         .add_observer(on_spawn_planet);
     }
@@ -48,27 +51,11 @@ pub const PROJECTILE_COLLISION_GROUP: u32 = 1 << 3;
 
 const PLAYER_POS: Vec2 = Vec2::new(-600., 0.);
 
-#[derive(Component)]
-pub struct BackgroundImage;
-
-fn setup_level(
-    mut commands: Commands,
-    q_cam: Single<Entity, With<Camera>>,
-    asset_server: Res<AssetServer>,
-) {
+fn setup_level(mut commands: Commands) {
     info!("setup level");
 
-    //spawn background
-    commands.spawn((
-        Transform {
-            translation: vec3(0., 0., -2.),
-            scale: vec3(1., 1., 1.),
-            ..default()
-        },
-        BackgroundImage,
-        Sprite::from_image(asset_server.load("sprite/background.png")),
-        ChildOf(q_cam.into_inner()),
-    ));
+    // Le fond n'est plus une entité : la `Camera2d` porte une couleur de
+    // nettoyage sombre (voir `camera.rs`).
 
     // Un seul joueur : il n'y a plus de roster de clients à parcourir.
     commands.trigger(SpawnPlayer {
@@ -82,7 +69,7 @@ fn setup_level(
         gravity_intensity: 9000.,
         pos: Vec2::new(0., 0.),
         distance_modifier: 0.,
-        sprite_name: "planet00".to_string(),
+        color: PLANET_COLORS[0],
     });
 
     commands.trigger(SpawnPlanet {
@@ -92,7 +79,7 @@ fn setup_level(
         gravity_intensity: 10000.,
         pos: Vec2::new(-1250., 0.),
         distance_modifier: 300.,
-        sprite_name: "planet01".to_string(),
+        color: PLANET_COLORS[1],
     });
 
     commands.trigger(SpawnPlanet {
@@ -102,7 +89,7 @@ fn setup_level(
         gravity_intensity: 9000.,
         pos: Vec2::new(-2500., 500.),
         distance_modifier: 0.,
-        sprite_name: "planet02".to_string(),
+        color: PLANET_COLORS[2],
     });
 
     //spawn weapon pick up
@@ -125,13 +112,14 @@ struct SpawnPlanet {
     gravity_intensity: f32,
     pos: Vec2,
     distance_modifier: f32,
-    sprite_name: String,
+    color: Color,
 }
 
 fn on_spawn_planet(
     event: On<SpawnPlanet>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
+    visuals: Res<Visuals>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
     info!("spawn planet");
     commands.spawn((
@@ -141,14 +129,15 @@ fn on_spawn_planet(
             scale: vec3(event.planet_radius, event.planet_radius, 1.),
             ..default()
         },
-        Sprite::from_image(asset_server.load(format!("sprite/planets/{}.png", event.sprite_name))),
+        Mesh2d(visuals.planet_mesh.clone()),
+        MeshMaterial2d(materials.add(ColorMaterial::from(event.color))),
         Orbit {
             force_intensity: event.gravity_intensity,
             distance_modifier: event.distance_modifier,
             field_radius: event.gravity_field_radius,
         },
         RigidBody::Static,
-        Collider::circle(512. * event.planet_radius),
+        Collider::circle(PLANET_BASE_RADIUS * event.planet_radius),
         CollisionLayers::from_bits(
             TERRAIN_COLLISION_GROUP,
             PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,

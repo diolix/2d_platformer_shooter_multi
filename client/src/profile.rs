@@ -14,7 +14,19 @@ pub enum PlayerColor {
     Yellow,
 }
 
-/// Profil du joueur unique : sert au chargement des sprites et au HUD.
+impl PlayerColor {
+    /// Couleur du placeholder procédural associé (il n'y a plus de sprite).
+    pub fn to_color(self) -> Color {
+        match self {
+            PlayerColor::Blue => Color::srgb(0.20, 0.55, 0.95),
+            PlayerColor::Green => Color::srgb(0.20, 0.80, 0.35),
+            PlayerColor::Red => Color::srgb(0.90, 0.25, 0.25),
+            PlayerColor::Yellow => Color::srgb(0.95, 0.80, 0.20),
+        }
+    }
+}
+
+/// Profil du joueur unique : sert à la couleur du placeholder et au HUD.
 #[derive(Debug, Clone, Resource)]
 pub struct LocalPlayerProfile {
     pub pseudo: String,

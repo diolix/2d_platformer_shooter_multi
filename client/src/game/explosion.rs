@@ -18,21 +18,14 @@ const EXPLOSION_DAMAGE: f32 = 10.;
 
 #[derive(Debug, Resource)]
 struct ExplosionAssets {
-    sound: Handle<AudioSource>,
     explosion_effect: Handle<EffectAsset>,
 }
 
 impl FromWorld for ExplosionAssets {
     fn from_world(world: &mut World) -> Self {
-        let sound = world
-            .resource_mut::<AssetServer>()
-            .load("sound/explosion.mp3");
         let effects = world.resource_mut::<Assets<EffectAsset>>();
         let explosion_effect = explosion_effect(effects);
-        Self {
-            sound,
-            explosion_effect,
-        }
+        Self { explosion_effect }
     }
 }
 
@@ -50,11 +43,6 @@ fn on_spawn_explosion(
     mut q: Query<(&Position, &mut LinearVelocity, &ComputedMass, Option<&Player>)>,
     spatial_query: SpatialQuery,
 ) {
-    commands.spawn((
-        AudioPlayer::new(assets.sound.clone()),
-        PlaybackSettings::DESPAWN,
-    ));
-
     commands.spawn((
         ParticleEffect::new(assets.explosion_effect.clone()),
         Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),

@@ -6,6 +6,7 @@ use crate::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         player::PlayerTakeDamage,
         projectile::{Projectile, ProjectileHit},
+        visuals::Visuals,
     },
     physics::{PhysicPosition, PhysicsStepSet},
 };
@@ -18,25 +19,11 @@ const LASER_LIFETIME: u32 = 120;
 
 impl Plugin for LaserPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LaserAsset>()
-            .add_observer(spawn_laser)
+        app.add_observer(spawn_laser)
             .add_systems(
                 FixedUpdate,
                 handle_laser_lifetime.after(PhysicsStepSet),
             );
-    }
-}
-
-#[derive(Debug, Resource)]
-struct LaserAsset {
-    visual: Handle<Image>,
-}
-
-impl FromWorld for LaserAsset {
-    fn from_world(world: &mut World) -> Self {
-        let asset_server = world.resource_mut::<AssetServer>();
-        let visual = asset_server.load("sprite/laser.png");
-        Self { visual }
     }
 }
 
@@ -52,12 +39,13 @@ struct LaserLifeTime(u32);
 
 fn spawn_laser(
     shoot_projectile: On<ShootLaser>,
-    asset: Res<LaserAsset>,
+    visuals: Res<Visuals>,
     mut commands: Commands,
 ) {
     let projectile_entity = commands
         .spawn((
-            Sprite::from_image(asset.visual.clone()),
+            Mesh2d(visuals.laser_mesh.clone()),
+            MeshMaterial2d(visuals.laser_material.clone()),
             PhysicPosition {
                 visual_translation: shoot_projectile.translation,
                 interpolation_factor: 70.,

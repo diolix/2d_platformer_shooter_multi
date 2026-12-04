@@ -10,6 +10,7 @@ use rand_core::Rng;
 use crate::{
     game::{
         PLAYER_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP, player::Player,
+        visuals::Visuals,
         weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
     },
     input::LocalInput,
@@ -31,7 +32,6 @@ impl Plugin for WeaponPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, (register_laser_gun, register_normal_gun))
             .init_resource::<WeaponsManager>()
-            .init_resource::<WeaponPickupAsset>()
             .add_systems(
                 FixedUpdate,
                 (
@@ -85,24 +85,6 @@ impl WeaponsManager {
         events_handler: WeaponEventHandler,
     ) {
         self.weapons.insert(id, (munition, events_handler));
-    }
-}
-
-#[derive(Debug, Resource)]
-struct WeaponPickupAsset {
-    available_visual: Handle<Image>,
-    loading_visual: Handle<Image>,
-}
-
-impl FromWorld for WeaponPickupAsset {
-    fn from_world(world: &mut World) -> Self {
-        let asset_server = world.resource_mut::<AssetServer>();
-        let available_visual = asset_server.load("sprite/weapon_pickup.png");
-        let loading_visual = asset_server.load("sprite/weapon_pickup_loading.png");
-        Self {
-            available_visual,
-            loading_visual,
-        }
     }
 }
 
@@ -163,6 +145,9 @@ fn on_player_spawn(event: On<Add<Player>>, mut commands: Commands) {
                 translation: Vec2::ZERO,
                 player_entity: event.event_target(),
             },
+            // Le visuel d'arme est un `Mesh2d` enfant : la visibilité doit
+            // pouvoir se propager depuis ce parent.
+            Visibility::default(),
             Transform::default(),
         ))
         .id();
@@ -272,7 +257,10 @@ fn handle_shoot(
             });
 
             if player_weapon.munition == 0 {
-                commands.entity(weapon_entity).remove::<Sprite>();
+                commands
+                    .entity(weapon_entity)
+                    .remove::<Mesh2d>()
+                    .remove::<MeshMaterial2d<ColorMaterial>>();
                 player_weapon.id = NO_WEAPON_ID.to_string();
             }
         }
@@ -298,10 +286,11 @@ pub struct SpawnWeaponPickup {
 fn on_spawn_weapon_pickup(
     event: On<SpawnWeaponPickup>,
     mut commands: Commands,
-    assets: Res<WeaponPickupAsset>,
+    visuals: Res<Visuals>,
 ) {
     commands.spawn((
-        Sprite::from_image(assets.available_visual.clone()),
+        Mesh2d(visuals.pickup_mesh.clone()),
+        MeshMaterial2d(visuals.pickup_available.clone()),
         WeaponPickUp::new(),
         Transform {
             translation: vec3(event.pos.x, event.pos.y, -1.),
@@ -321,21 +310,21 @@ fn on_spawn_weapon_pickup(
 }
 
 fn handle_weapon_pickup_by_player(
-    q_pickup: Query<(&mut WeaponPickUp, &CollidingEntities, &mut Sprite)>,
+    q_pickup: Query<(&mut WeaponPickUp, &CollidingEntities, &mut MeshMaterial2d<ColorMaterial>)>,
     mut q_player: Query<(Entity, &mut PlayerWeapon)>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
-    weapon_pickup_asset: Res<WeaponPickupAsset>,
+    visuals: Res<Visuals>,
     mut rand: Single<&mut WyRand>,
 ) {
-    for (mut weapon_pick_up, pickup_colliding, mut sprite) in q_pickup {
+    for (mut weapon_pick_up, pickup_colliding, mut material) in q_pickup {
         if weapon_pick_up.timer > 0 {
-            sprite.image = weapon_pickup_asset.loading_visual.clone();
+            material.0 = visuals.pickup_loading.clone();
             weapon_pick_up.timer -= 1;
             continue;
         }
 
-        sprite.image = weapon_pickup_asset.available_visual.clone();
+        material.0 = visuals.pickup_available.clone();
 
         for player_entity in pickup_colliding.0.iter().copied() {
             let (player_entity, mut weapon) = match q_player.get_mut(player_entity) {

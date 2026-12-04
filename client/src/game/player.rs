@@ -1,26 +1,25 @@
 use std::f32;
 
 use avian2d::prelude::*;
-use bevy::{platform::collections::HashMap, prelude::*};
-use strum::IntoEnumIterator;
+use bevy::prelude::*;
 
 use crate::{
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         WEAPON_PICKUP_COLLISION_GROUP, RespawnPoint,
         gravity::Orbiter,
+        visuals::Visuals,
     },
     input::LocalInput,
     physics::{PhysicPosition, PhysicRotation, PhysicsStepSet},
-    profile::{LocalPlayerProfile, PlayerColor},
+    profile::LocalPlayerProfile,
 };
 
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PlayerAsset>()
-            .init_resource::<PlayerRespawn>()
+        app.init_resource::<PlayerRespawn>()
             .add_systems(
                 FixedUpdate,
                 (
@@ -51,8 +50,8 @@ const GROUND_DECELERATION: f32 = 3. / 15.;
 const AIR_ACCELERATION: f32 = 3. / 15.;
 const AIR_MAX_SPEED: f32 = 30.;
 const AIR_DECELERATION: f32 = 0.1 / 15.;
-const PLAYER_RADIUS: f32 = 20.;
-const PLAYER_HEIGHT: f32 = 40.;
+pub(crate) const PLAYER_RADIUS: f32 = 20.;
+pub(crate) const PLAYER_HEIGHT: f32 = 40.;
 const PLAYER_JUMP_IMPULSE: f32 = 60000.;
 pub const PLAYER_MAX_HP: f32 = 160.;
 
@@ -93,39 +92,6 @@ impl Default for Player {
     }
 }
 
-#[derive(Debug, Resource)]
-struct PlayerAsset {
-    images: HashMap<PlayerColor, Handle<Image>>,
-    jump_sound: Handle<AudioSource>,
-    take_damage_sound: Handle<AudioSource>,
-    death_sound: Handle<AudioSource>,
-}
-
-impl FromWorld for PlayerAsset {
-    fn from_world(world: &mut World) -> Self {
-        let asset_server = world.resource_mut::<AssetServer>();
-        let image_path = "sprite/players/player_".to_string();
-        let mut images: HashMap<PlayerColor, Handle<Image>> = HashMap::new();
-        for player_color in PlayerColor::iter() {
-            let color_string = player_color.to_string().to_lowercase();
-            images.insert(
-                player_color,
-                asset_server.load(format!("{image_path}{color_string}.png")),
-            );
-        }
-
-        let jump_sound = asset_server.load("sound/jump.mp3");
-        let take_damage_sound = asset_server.load("sound/take_damage.mp3");
-        let death_sound = asset_server.load("sound/player_death.mp3");
-
-        Self {
-            images,
-            jump_sound,
-            take_damage_sound,
-            death_sound,
-        }
-    }
-}
 
 /// Consomme `SpawnPlayer` et crée le joueur (corps physique + visuel).
 #[derive(Debug, Event)]
@@ -142,12 +108,15 @@ pub struct PlayerRespawn {
 fn on_player_spawn(
     event: On<SpawnPlayer>,
     profile: Res<LocalPlayerProfile>,
+    visuals: Res<Visuals>,
     mut commands: Commands,
-    assets: Res<PlayerAsset>,
 ) {
     let player_entity = commands
         .spawn((
             Player::new(),
+            // `Visibility` sur le parent : le visuel enfant porte un `Mesh2d`,
+            // dont les composants de visibilité sont propagés par la hiérarchie.
+            Visibility::default(),
             Transform {
                 translation: vec3(event.translation.x, event.translation.y, 0.),
                 ..default()
@@ -177,9 +146,10 @@ fn on_player_spawn(
         .id();
 
     commands.spawn((
-        Transform::from_scale(Vec3::splat(0.20)),
+        Transform::default(),
         ChildOf(player_entity),
-        Sprite::from_image(assets.images[&profile.color].clone()),
+        Mesh2d(visuals.player_mesh.clone()),
+        MeshMaterial2d(visuals.player_materials[&profile.color].clone()),
         PlayerVisual { player_entity },
     ));
 }
@@ -196,7 +166,6 @@ fn on_player_take_damage(
     mut q: Query<&mut Player>,
     mut respawn: ResMut<PlayerRespawn>,
     mut commands: Commands,
-    assets: Res<PlayerAsset>,
 ) {
     let Ok(mut player) = q.get_mut(event.entity) else {
         return;
@@ -207,15 +176,6 @@ fn on_player_take_damage(
     if player.hp <= 0.0 {
         commands.entity(event.entity).despawn();
         respawn.timer = RESPAWN_DELAY_TICKS;
-        commands.spawn((
-            AudioPlayer::new(assets.death_sound.clone()),
-            PlaybackSettings::DESPAWN,
-        ));
-    } else {
-        commands.spawn((
-            AudioPlayer::new(assets.take_damage_sound.clone()),
-            PlaybackSettings::DESPAWN,
-        ));
     }
 }
 
@@ -278,8 +238,6 @@ fn update_players_grounded(
 fn handle_player_jump(
     mut q: Query<(&mut Player, &Rotation, &ComputedMass, &mut LinearVelocity)>,
     local_input: Res<LocalInput>,
-    mut commands: Commands,
-    assets: Res<PlayerAsset>,
 ) {
     let input = &local_input.0;
 
@@ -311,10 +269,6 @@ fn handle_player_jump(
         // donc directement `LinearVelocity`.
         let jump_direction = *rotation * Vec2::new(0., PLAYER_JUMP_IMPULSE);
         linvel.0 += jump_direction * mass.inverse();
-        commands.spawn((
-            AudioPlayer::new(assets.jump_sound.clone()),
-            PlaybackSettings::DESPAWN,
-        ));
     }
 }
 

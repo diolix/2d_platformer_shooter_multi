@@ -26,8 +26,8 @@ now runs locally at a fixed 60 Hz.
 
 ## How to Run
 - Ensure you have Rust installed (edition 2024 toolchain).
-- The game requires the `assets/` directory inside `client/` for visuals and
-  audio. Without it, the game runs but you won't see sprites or hear sounds.
+- No asset files are required: every visual is a procedural placeholder
+  (a Bevy `Mesh2d` + `ColorMaterial`) generated in code, and there is no audio.
 - Run it with:
 
 ```
@@ -36,6 +36,6 @@ cargo run -p client
 
 ## Technologies Used
 - **Rust (edition 2024)**
-- **Bevy 0.20** for game logic, rendering, sound, input
+- **Bevy 0.20** for game logic, rendering and input
 - **Avian2D 0.8** for physics simulation
 - **Hanabi** for particle effects

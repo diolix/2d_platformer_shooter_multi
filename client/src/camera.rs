@@ -19,7 +19,8 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Camera2d,
         Camera {
-            clear_color: Color::BLACK.into(),
+            // Fond uni sombre, à la place de l'ancien fond image.
+            clear_color: Color::srgb(0.05, 0.06, 0.09).into(),
             ..default()
         },
         Projection::Orthographic(projection),

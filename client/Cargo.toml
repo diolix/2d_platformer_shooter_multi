@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 # ============================================================================
-# Bevy — 2D + UI + audio
+# Bevy — 2D + UI
 # ============================================================================
 # `default-features = false` : on ne compile QUE ce dont le jeu a besoin. Le
 # preset par défaut active `["2d", "3d", "ui", "audio"]`, donc tout le moteur
@@ -12,10 +12,11 @@ edition = "2024"
 # platformer 2D n'en touche pas une ligne.
 #
 # Les features sont VOLONTAIREMENT celles de `../merchant-rpg`, plus `mp3`
-# (comme `../auto-battler`, dont les cinq sons de ce jeu sont des MP3). Ce n'est
-# pas une coquetterie : le `target-dir` est partagé entre les prototypes Bevy de
-# ~/Projects/bevy (`.cargo/config.toml`) et toute différence de features change
-# le hash des artefacts, donc recompile Bevy entier pour ce projet seul.
+# (comme `../auto-battler`). Le jeu ne joue plus aucun son depuis le passage en
+# solo sans assets, mais la liste reste identique : ce n'est pas une coquetterie,
+# le `target-dir` est partagé entre les prototypes Bevy de ~/Projects/bevy
+# (`.cargo/config.toml`) et toute différence de features change le hash des
+# artefacts, donc recompile Bevy entier pour ce projet seul.
 #
 # Les agrégats ci-dessous tirent des chaînes de features cohérentes maintenues
 # par Bevy :
@@ -26,8 +27,8 @@ edition = "2024"
 #   - `audio`-> bevy_audio + vorbis (décodeur .ogg)
 #
 # Les formats d'image en plus de `png` (impliqué par `2d`) sont déclarés bien
-# que le jeu ne charge aujourd'hui que des PNG : c'est le prix assumé du cache
-# partagé avec `merchant-rpg`.
+# que le jeu ne charge plus aucune image : c'est le prix assumé du cache partagé
+# avec `merchant-rpg`.
 [dependencies.bevy]
 version = "0.20.1"
 default-features = false

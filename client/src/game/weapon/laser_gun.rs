@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::game::{
     projectile::laser::ShootLaser,
+    visuals::{LASER_GUN_COLOR, Visuals},
     weapon::{Shoot, SpawnWeapon, WeaponEventHandler, WeaponVisual, WeaponsManager},
 };
 
@@ -19,29 +20,13 @@ pub fn register_laser_gun(mut commands: Commands, mut manager: ResMut<WeaponsMan
         MUNITION,
         WeaponEventHandler { on_spawn, on_shoot },
     );
-
-    commands.init_resource::<WeaponAsset>();
-}
-
-#[derive(Debug, Resource)]
-struct WeaponAsset {
-    visual: Handle<Image>,
-    shot_sound: Handle<AudioSource>,
-}
-
-impl FromWorld for WeaponAsset {
-    fn from_world(world: &mut World) -> Self {
-        let asset_server = world.resource_mut::<AssetServer>();
-        let visual = asset_server.load("sprite/laser_gun.png");
-        let shot_sound = asset_server.load("sound/laser.mp3");
-        Self { visual, shot_sound }
-    }
 }
 
 fn spawn_visual(
     event: On<SpawnWeapon>,
     q: Query<(Entity, &mut Transform, &WeaponVisual)>,
-    asset: Res<WeaponAsset>,
+    visuals: Res<Visuals>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
     mut commands: Commands,
 ) {
     for (entity, mut transform, weapon_visual) in q {
@@ -52,12 +37,13 @@ fn spawn_visual(
         transform.translation = vec3(50., -42., 0.);
         commands.entity(entity).insert((
             Name::new("Weapon visual"),
-            Sprite::from_image(asset.visual.clone()),
+            Mesh2d(visuals.gun_mesh.clone()),
+            MeshMaterial2d(materials.add(ColorMaterial::from(LASER_GUN_COLOR))),
         ));
     }
 }
 
-fn shoot(event: On<Shoot>, mut commands: Commands, asset: Res<WeaponAsset>) {
+fn shoot(event: On<Shoot>, mut commands: Commands) {
     let projectile_translation = event.rotor_pos + event.direction;
     let lin_vel = event.direction * PROJECTILE_SPEED;
 
@@ -66,9 +52,4 @@ fn shoot(event: On<Shoot>, mut commands: Commands, asset: Res<WeaponAsset>) {
         lin_vel,
         ignore: vec![event.player_coll],
     });
-
-    commands.spawn((
-        AudioPlayer::new(asset.shot_sound.clone()),
-        PlaybackSettings::DESPAWN,
-    ));
 }
