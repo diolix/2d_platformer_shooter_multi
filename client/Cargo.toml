@@ -54,14 +54,21 @@ rand_core = "0.10"
 bevy_hanabi = "0.20"
 
 #physics
-# Lot A : rapier et nalgebra restent en 0.29 / 0.34. La conversion
-# `convert-glam030` est RETIRÉE : elle ne servait qu'à l'unique conversion
-# nalgebra -> Vec<bevy> de `physics.rs`, désormais écrite à la main
-# (`Vec2::new(v.x, v.y)`). On évite ainsi de faire suivre rapier jusqu'à 0.36,
-# dont l'API a changé (`Rot2`, `Pose2`) — travail rendu inutile par le Lot B qui
-# remplace rapier entièrement.
-nalgebra = "0.34.1"
-rapier2d = { version = "0.29.0", features = ["enhanced-determinism"] }
+# Lot B : `avian2d` remplace `rapier2d`. `enhanced-determinism` est OBLIGATOIRE
+# ici : sans lui avian utilise les flottants/libm de la plateforme, dont les
+# résultats peuvent diverger entre architectures (natif vs wasm) — la seule
+# divergence que le lockstep ne sait pas absorber, puisque aucun état de monde
+# ne circule entre les clients.
+#
+# `default-features = false` comme `../auto-battler` : on garde `2d` + `parry-f32`
+# (colliders par défaut) + `debug-plugin` (rendu debug avian, activé par
+# `--physics-debug`), et on coupe `bevy_scene`, `parallel`, `xpbd_joints`.
+avian2d = { version = "0.8", default-features = false, features = [
+    "2d",
+    "parry-f32",
+    "enhanced-determinism",
+    "debug-plugin",
+] }
 
 #network
 anyhow = "1.0.100"

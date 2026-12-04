@@ -1,16 +1,14 @@
+use avian2d::prelude::*;
 use bevy::prelude::*;
-use nalgebra::Vector2;
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBodyBuilder};
 
 use crate::{
     game::{
-        GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP,
-        TERRAIN_COLLISION_GROUP,
+        PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         explosion::SpawnExplosion,
-        gravity::{Orbit, Orbiter},
+        gravity::Orbiter,
         projectile::{Projectile, ProjectileHit},
     },
-    physics::{PhysicPosition, PhysicsStates},
+    physics::PhysicPosition,
 };
 
 const PROJECTILE_RADIUS: f32 = 10.;
@@ -41,16 +39,15 @@ impl FromWorld for GrenadeAsset {
 
 #[derive(Debug, Event)]
 pub struct ShootGrenade {
-    pub translation: Vector2<f32>,
-    pub lin_vel: Vector2<f32>,
-    pub ignore: Vec<ColliderHandle>,
+    pub translation: Vec2,
+    pub lin_vel: Vec2,
+    pub ignore: Vec<Entity>,
 }
 
 fn spawn_grenade(
     shoot_projectile: On<ShootGrenade>,
     assets: Res<GrenadeAsset>,
     mut commands: Commands,
-    mut physics: ResMut<PhysicsStates>,
 ) {
     let entity = commands
         .spawn((
@@ -73,21 +70,16 @@ fn spawn_grenade(
             Projectile {
                 ignore_coll: shoot_projectile.ignore.clone(),
             },
-            physics.register_rb(
-                RigidBodyBuilder::dynamic()
-                    .translation(shoot_projectile.translation)
-                    .linvel(shoot_projectile.lin_vel)
-                    .lock_rotations()
-                    .build(),
-                ColliderBuilder::ball(PROJECTILE_RADIUS)
-                    .collision_groups(InteractionGroups::new(
-                        PROJECTILE_COLLISION_GROUP,
-                        PLAYER_COLLISION_GROUP
-                            | TERRAIN_COLLISION_GROUP
-                            | GRAVITY_FIELD_COLLISION_GROUP,
-                    ))
-                    .build(),
+            RigidBody::Dynamic,
+            Collider::circle(PROJECTILE_RADIUS),
+            CollisionLayers::from_bits(
+                PROJECTILE_COLLISION_GROUP,
+                PLAYER_COLLISION_GROUP | TERRAIN_COLLISION_GROUP,
             ),
+            LockedAxes::ROTATION_LOCKED,
+            Position(shoot_projectile.translation),
+            LinearVelocity(shoot_projectile.lin_vel),
+            CollidingEntities::default(),
         ))
         .id();
 

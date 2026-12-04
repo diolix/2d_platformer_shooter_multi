@@ -1,6 +1,5 @@
+use avian2d::prelude::*;
 use bevy::prelude::*;
-use nalgebra::Vector2;
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBodyBuilder};
 
 use crate::{
     ValidInputSchedule,
@@ -9,7 +8,7 @@ use crate::{
         player::{Player, PlayerTakeDamage},
         projectile::{Projectile, ProjectileHit},
     },
-    physics::{PhysicPosition, PhysicsStates},
+    physics::{PhysicPosition, PhysicsStepSet},
 };
 
 pub struct LaserPlugin;
@@ -22,7 +21,10 @@ impl Plugin for LaserPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LaserAsset>()
             .add_observer(spawn_laser)
-            .add_systems(ValidInputSchedule, handle_laser_lifetime);
+            .add_systems(
+                ValidInputSchedule,
+                handle_laser_lifetime.after(PhysicsStepSet),
+            );
     }
 }
 
@@ -41,9 +43,9 @@ impl FromWorld for LaserAsset {
 
 #[derive(Debug, Event)]
 pub struct ShootLaser {
-    pub translation: Vector2<f32>,
-    pub lin_vel: Vector2<f32>,
-    pub ignore: Vec<ColliderHandle>,
+    pub translation: Vec2,
+    pub lin_vel: Vec2,
+    pub ignore: Vec<Entity>,
 }
 
 #[derive(Debug, Component, Deref, DerefMut)]
@@ -53,7 +55,6 @@ fn spawn_laser(
     shoot_projectile: On<ShootLaser>,
     asset: Res<LaserAsset>,
     mut commands: Commands,
-    mut physics: ResMut<PhysicsStates>,
 ) {
     let projectile_entity = commands
         .spawn((
@@ -76,20 +77,19 @@ fn spawn_laser(
                 ignore_coll: shoot_projectile.ignore.clone(),
             },
             LaserLifeTime(LASER_LIFETIME),
-            physics.register_rb(
-                RigidBodyBuilder::dynamic()
-                    .translation(shoot_projectile.translation)
-                    .linvel(shoot_projectile.lin_vel)
-                    .gravity_scale(0.)
-                    .lock_rotations()
-                    .build(),
-                ColliderBuilder::ball(LASER_RADIUS)
-                    .collision_groups(InteractionGroups::new(
-                        PROJECTILE_COLLISION_GROUP,
-                        PLAYER_COLLISION_GROUP | TERRAIN_COLLISION_GROUP,
-                    ))
-                    .build(),
+            RigidBody::Dynamic,
+            Collider::circle(LASER_RADIUS),
+            CollisionLayers::from_bits(
+                PROJECTILE_COLLISION_GROUP,
+                PLAYER_COLLISION_GROUP | TERRAIN_COLLISION_GROUP,
             ),
+            LockedAxes::ROTATION_LOCKED,
+            // Le laser ignore la gravité des planètes (comme `gravity_scale(0.)`
+            // chez rapier).
+            GravityScale(0.),
+            Position(shoot_projectile.translation),
+            LinearVelocity(shoot_projectile.lin_vel),
+            CollidingEntities::default(),
         ))
         .id();
 

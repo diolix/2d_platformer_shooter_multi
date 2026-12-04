@@ -1,19 +1,18 @@
 use std::f32;
 
+use avian2d::prelude::*;
 use bevy::{platform::collections::HashMap, prelude::*};
-use nalgebra::Vector2;
-use rapier2d::prelude::{ColliderBuilder, InteractionGroups, RigidBodyBuilder};
 use shared::{ClientId, PlayerColor};
 use strum::IntoEnumIterator;
 
 use crate::{
     PlayerClient, SendMessage, ValidInputSchedule,
     game::{
-        GRAVITY_FIELD_COLLISION_GROUP, PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP,
-        TERRAIN_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP, gravity::Orbiter,
+        PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
+        WEAPON_PICKUP_COLLISION_GROUP, gravity::Orbiter,
     },
     network::CurrentStepInputs,
-    physics::{PhysicPosition, PhysicRotation, PhysicsStates, RigidBodyComp},
+    physics::{PhysicPosition, PhysicRotation, PhysicsStepSet},
 };
 
 pub struct PlayerPlugin;
@@ -29,7 +28,8 @@ impl Plugin for PlayerPlugin {
                     handle_player_movement,
                     handle_dead_players,
                     y_flip,
-                ),
+                )
+                    .after(PhysicsStepSet),
             )
             .add_observer(on_player_spawn)
             .add_observer(on_player_take_damage);
@@ -125,7 +125,7 @@ impl FromWorld for PlayerAsset {
 #[derive(Debug, Event)]
 pub struct SpawnPlayer {
     pub client_id: ClientId,
-    pub translation: Vector2<f32>,
+    pub translation: Vec2,
 }
 
 fn on_player_spawn(
@@ -133,7 +133,6 @@ fn on_player_spawn(
     q: Query<&PlayerClient>,
     mut commands: Commands,
     assets: Res<PlayerAsset>,
-    mut physics_state: ResMut<PhysicsStates>,
 ) {
     let player_client = q
         .iter()
@@ -150,29 +149,24 @@ fn on_player_spawn(
             PhysicPosition {
                 visual_translation: event.translation,
                 interpolation_factor: 20.,
-                offset: Vector2::new(-1., 2.),
+                offset: Vec2::new(-1., 2.),
             },
             PhysicRotation {
                 angle: 0.,
                 interpolation_factor: 20.,
             },
             Orbiter::new(0.06),
-            physics_state.register_rb(
-                RigidBodyBuilder::dynamic()
-                    .translation(event.translation)
-                    .lock_rotations()
-                    .build(),
-                ColliderBuilder::capsule_y(PLAYER_HEIGHT / 2., PLAYER_RADIUS)
-                    .collision_groups(InteractionGroups::new(
-                        PLAYER_COLLISION_GROUP,
-                        TERRAIN_COLLISION_GROUP
-                            | WEAPON_PICKUP_COLLISION_GROUP
-                            | PLAYER_COLLISION_GROUP
-                            | GRAVITY_FIELD_COLLISION_GROUP
-                            | PROJECTILE_COLLISION_GROUP,
-                    ))
-                    .build(),
+            RigidBody::Dynamic,
+            Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
+            CollisionLayers::from_bits(
+                PLAYER_COLLISION_GROUP,
+                TERRAIN_COLLISION_GROUP
+                    | WEAPON_PICKUP_COLLISION_GROUP
+                    | PLAYER_COLLISION_GROUP
+                    | PROJECTILE_COLLISION_GROUP,
             ),
+            LockedAxes::ROTATION_LOCKED,
+            Position(event.translation),
         ))
         .id();
 
@@ -218,34 +212,44 @@ fn on_player_take_damage(
 }
 
 fn update_players_grounded(
-    q: Query<(&RigidBodyComp, &mut Player)>,
-    physics_state: Res<PhysicsStates>,
+    q: Query<(Entity, &Position, &Rotation, &mut Player)>,
+    spatial_query: SpatialQuery,
 ) {
-    for (rb_c, mut player_state) in q {
-        let ball = rapier2d::prelude::Ball::new(PLAYER_RADIUS);
-        let rb = &physics_state.bodies[rb_c.rb_handle];
-        let direction = rb.rotation() * Vector2::new(0., -1.);
-        player_state.is_grounded = physics_state
-            .cast_shape(
-                &ball,
-                *rb.translation(),
-                &direction,
-                20.,
-                vec![rb_c.rb_handle],
-                InteractionGroups::new(PLAYER_COLLISION_GROUP, TERRAIN_COLLISION_GROUP),
-            )
+    for (entity, position, rotation, mut player_state) in q {
+        let ball = Collider::circle(PLAYER_RADIUS);
+        let direction = *rotation * Vec2::NEG_Y;
+        let filter = SpatialQueryFilter::from_mask(TERRAIN_COLLISION_GROUP)
+            .with_excluded_entities([entity]);
+
+        player_state.is_grounded = Dir2::new(direction)
+            .ok()
+            .and_then(|dir| {
+                spatial_query.cast_shape(
+                    &ball,
+                    position.0,
+                    *rotation,
+                    dir,
+                    // `target_distance: 20.` = « au sol si le terrain est à moins
+                    // de 20 unités », la sémantique de l'ancien appel rapier.
+                    &ShapeCastConfig {
+                        max_distance: 0.5,
+                        target_distance: 20.,
+                        ..default()
+                    },
+                    &filter,
+                )
+            })
             .is_some();
     }
 }
 
 fn handle_player_jump(
-    q: Query<(&mut Player, &RigidBodyComp)>,
-    mut physics: ResMut<PhysicsStates>,
+    mut q: Query<(&mut Player, &Rotation, &ComputedMass, &mut LinearVelocity)>,
     step_inputs: Res<CurrentStepInputs>,
     mut commands: Commands,
     assets: Res<PlayerAsset>,
 ) {
-    for (mut player, rbc) in q {
+    for (mut player, rotation, mass, mut linvel) in &mut q {
         let input = step_inputs.get_input(&player.id);
 
         if !input.jump && player.is_holding_jump_input {
@@ -270,9 +274,11 @@ fn handle_player_jump(
         }
 
         player.is_holding_jump_input = true;
-        let rb = &mut physics.bodies[rbc.rb_handle];
-        let jump_direction = rb.rotation() * Vector2::new(0., PLAYER_JUMP_IMPULSE);
-        rb.apply_impulse(jump_direction, true);
+        // Impulsion -> variation de vitesse : `impulsion * (1/masse)`, ce que
+        // rapier faisait en interne. Avian n'a pas d'`apply_impulse`, on écrit
+        // donc directement `LinearVelocity`.
+        let jump_direction = *rotation * Vec2::new(0., PLAYER_JUMP_IMPULSE);
+        linvel.0 += jump_direction * mass.inverse();
         commands.spawn((
             AudioPlayer::new(assets.jump_sound.clone()),
             PlaybackSettings::DESPAWN,
@@ -281,24 +287,21 @@ fn handle_player_jump(
 }
 
 fn handle_player_movement(
-    q: Query<(&Player, &RigidBodyComp)>,
-    mut physics: ResMut<PhysicsStates>,
+    q: Query<(&Player, &Rotation, &mut LinearVelocity)>,
     step_inputs: Res<CurrentStepInputs>,
 ) {
-    for (player, rbc) in q {
+    for (player, rotation, mut linvel) in q {
         let input = step_inputs.get_input(&player.id);
 
-        let rb = &mut physics.bodies[rbc.rb_handle];
-
-        let right = rb.rotation() * Vector2::new(1., 0.);
-        let dot_product = rb.linvel().dot(&right);
+        let right = *rotation * Vec2::X;
+        let dot_product = linvel.0.dot(right);
         let rb_direction = if dot_product > 0. { right } else { -right };
         let input_dir = if input.left {
             -right
         } else if input.right {
             right
         } else {
-            Vector2::zeros()
+            Vec2::ZERO
         };
 
         let (max_speed, deceleration, acceleration) = if player.is_grounded {
@@ -307,37 +310,36 @@ fn handle_player_movement(
             (AIR_MAX_SPEED, AIR_DECELERATION, AIR_ACCELERATION)
         };
 
-        let relative_velocity = (rb.rotation().inverse()) * rb.linvel();
+        // Ancien `(rb.rotation().inverse() * rb.linvel()).x` : la composante
+        // longitudinale de la vitesse dans le repère local du corps.
+        let relative_velocity_x = right.dot(linvel.0);
 
-        if input_dir == Vector2::zeros() && relative_velocity.x.abs() > 2. * deceleration {
-            rb.set_linvel(rb.linvel() - (rb_direction * deceleration), true);
-        } else if input_dir != Vector2::zeros() {
-            if rb_direction == input_dir && relative_velocity.x.abs() > max_speed {
+        if input_dir == Vec2::ZERO && relative_velocity_x.abs() > 2. * deceleration {
+            linvel.0 -= rb_direction * deceleration;
+        } else if input_dir != Vec2::ZERO {
+            if rb_direction == input_dir && relative_velocity_x.abs() > max_speed {
                 continue;
             }
 
-            rb.set_linvel(rb.linvel() + (input_dir * acceleration), true);
+            linvel.0 += input_dir * acceleration;
         }
     }
 }
 
 fn y_flip(
-    mut q_player: Query<(&mut Player, &RigidBodyComp)>,
+    mut q_player: Query<(&mut Player, &Position, &Rotation)>,
     q_player_visuals: Query<(&mut Transform, &PlayerVisual)>,
     inputs: Res<CurrentStepInputs>,
-    physics: Res<PhysicsStates>,
 ) {
     for (mut transform, player_visual) in q_player_visuals {
-        let (mut player, rbc) = q_player.get_mut(player_visual.player_entity).unwrap();
+        let (mut player, position, rotation) = q_player.get_mut(player_visual.player_entity).unwrap();
 
         let mouse_pos = &inputs.get_input(&player.id).mouse_pos;
-        let mouse_pos = Vector2::new(mouse_pos.x, mouse_pos.y);
+        let mouse_pos = Vec2::new(mouse_pos.x, mouse_pos.y);
 
-        let rb = &physics.bodies[rbc.rb_handle];
-
-        let up_direction = rb.rotation() * Vector2::x();
-        let mouse_diretion = mouse_pos - rb.translation();
-        let face_right = up_direction.dot(&mouse_diretion) > 0.;
+        let up_direction = *rotation * Vec2::X;
+        let mouse_diretion = mouse_pos - position.0;
+        let face_right = up_direction.dot(mouse_diretion) > 0.;
 
         if face_right && !player.face_right {
             transform.rotate_axis(Dir3::Y, -f32::consts::PI);

@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use bevy::{prelude::*, window::PrimaryWindow};
-use nalgebra::Vector2;
 use shared::{
     ClientId, CustomSerialisation, DatagramPacketClientReceived, DatagramsPacketClientSend, Input,
     LobbyId, ServerToClientMessage, Step,
@@ -167,11 +166,9 @@ fn feed_playout_input_buffer(
             Some(cursor_viewport) => {
                 let (cam, cam_t) = q_cam.into_inner();
                 let cursor_pos = cam.viewport_to_world_2d(cam_t, cursor_viewport).unwrap();
-                // Conversion bevy -> nalgebra écrite à la main : la feature
-                // `convert-glam030` de nalgebra a été retirée (voir `Cargo.toml`).
-                Vector2::new(cursor_pos.x, cursor_pos.y)
+                cursor_pos
             }
-            None => Vector2::new(0., 0.),
+            None => Vec2::new(0., 0.),
         };
 
         let input = create_input_for_local_player(&key_input_res, &mouse_input_res, &cursor_pos);

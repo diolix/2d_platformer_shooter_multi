@@ -1,8 +1,83 @@
-use bevy::{color::palettes::tailwind::GREEN_400, prelude::*};
-use nalgebra::Vector2;
-use rapier2d::{parry::query::ShapeCastOptions, prelude::*};
+//! Intégration d'Avian (physique 2D) dans le **pas lockstep**.
+//!
+//! ## Le problème
+//!
+//! Par défaut, Avian avance dans `FixedPostUpdate` : il lit le delta de l'horloge
+//! ambiante et fait son pas à son propre rythme. C'est exactement ce qui ne doit
+//! **pas** arriver ici. Dans ce projet, le monde ne doit avancer que lorsqu'un pas
+//! lockstep est *valide*, c'est-à-dire quand les inputs de **tous** les
+//! participants sont connus (`ValidInputSchedule`). Un pas physique en trop, ou
+//! un en moins, et les clients divergent — sans que rien ne le signale, puisque
+//! aucun état de monde ne circule.
+//!
+//! La solution tient en une phrase : **donner à Avian un schedule que Bevy
+//! n'exécute jamais**, et déclencher `PhysicsSchedule` à la main depuis
+//! `ValidInputSchedule`.
+//!
+//! ```text
+//!   FixedUpdate
+//!     └── valid_input_schedule_runner
+//!           └── ValidInputSchedule            <- seulement si le pas est valide
+//!                 ├── (inputs -> LinearVelocity / ConstantForce / Rotation)
+//!                 └── step_physics            (world.run_schedule(PhysicsSchedule))
+//! ```
+//!
+//! ## Le delta vient de `FIXED_DT`, jamais de l'horloge
+//!
+//! Avian calcule son `timestep` depuis l'horloge ambiante puis avance
+//! `Time<Physics>`. Ici on ne s'en sert pas : `step_physics` avance
+//! `Time<Physics>` lui-même de `FIXED_DT`, puis déclenche `PhysicsSchedule`.
+//! `FIXED_DT` est la **seule** source de vérité du pas de temps.
+//!
+//! `FIXED_DT = 1/4` n'est pas un choix esthétique : l'ancienne intégration
+//! rapier utilisait `IntegrationParameters { dt: 1. / 4., .. }`. Conserver cette
+//! valeur garde le *ressenti* du jeu (les vitesses ont été réglées pour ce pas).
+//! La conséquence vérifiée : **une** exécution de `ValidInputSchedule` produit
+//! **exactement un** pas physique de `FIXED_DT`.
+//!
+//! ## Déterminisme
+//!
+//! `avian2d` est compilé avec la feature `enhanced-determinism` (voir
+//! `client/Cargo.toml`). Sans elle, Avian utilise les flottants/libm de la
+//! plateforme, dont les résultats peuvent différer entre architectures — la
+//! seule divergence que le lockstep ne sait pas absorber.
 
-use crate::{ValidInputSchedule, game::GRAVITY};
+use core::time::Duration;
+
+use avian2d::prelude::*;
+use bevy::prelude::*;
+
+use crate::ValidInputSchedule;
+
+/// Pas de temps physique fixe, en secondes.
+///
+/// Voir l'en-tête du module : `1/4` reproduit le `dt` de l'ancienne intégration
+/// rapier, donc les constantes de gameplay (impulsions, accélérations, vitesse
+/// des projectiles) restent valides.
+pub const FIXED_DT: f32 = 1. / 4.;
+
+/// Label du **schedule factice** dans lequel Avian installe ses systèmes.
+///
+/// Personne ne l'exécute : c'est justement le but. `PhysicsPlugins::new`
+/// y enregistre `run_physics_schedule` (le système qui avance `Time<Physics>`
+/// puis exécute `PhysicsSchedule`), et en choisissant un schedule que Bevy
+/// n'exécute jamais, on garantit qu'Avian **ne peut pas** avancer tout seul.
+///
+/// Le derive est importé par son chemin complet : `avian2d::prelude::*`
+/// ré-exporte un type `ScheduleLabel` (le type, pas le derive) qui masque celui
+/// de `bevy::prelude`.
+#[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
+pub struct AvianUnusedSchedule;
+
+/// Ensemble de systèmes repérant le pas physique dans `ValidInputSchedule`.
+///
+/// Tous les autres systèmes de jeu s'ordonnent `.after(PhysicsStepSet)` : la
+/// physique avance d'abord, puis le jeu lit son état. Sans cette contrainte
+/// explicite, un système exclusif comme `step_physics` (qui prend `&mut World`)
+/// n'a aucune arête de conflit de données et le scheduler pourrait le placer
+/// n'importe où.
+#[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone)]
+pub struct PhysicsStepSet;
 
 pub struct PhysicsPlugin {
     pub show_debug_gizmo: bool,
@@ -10,270 +85,69 @@ pub struct PhysicsPlugin {
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PhysicsStates>()
+        // Le schedule factice doit exister avant que `PhysicsPlugins` y
+        // configure ses system sets, sinon Avian panique.
+        app.add_schedule(Schedule::new(AvianUnusedSchedule))
+            .add_plugins(PhysicsPlugins::new(AvianUnusedSchedule))
+            // Rapier avait une gravité globale nulle ; on reproduit ce réglage
+            // pour que la seule gravité soit celle des planètes (voir
+            // `game::gravity`).
+            .insert_resource(Gravity(Vec2::ZERO))
+            .add_systems(ValidInputSchedule, step_physics.in_set(PhysicsStepSet))
             .add_systems(
                 ValidInputSchedule,
-                (do_physics_step, update_pos, update_rotation),
-            )
-            .add_systems(
-                Update,
-                (sync_pos_with_transform, sync_rotation_with_transform),
-            )
-            .add_observer(on_rigid_body_comp_despawn);
+                (update_pos, update_rotation).after(PhysicsStepSet),
+            );
 
         if self.show_debug_gizmo {
-            app.add_systems(Update, show_gizmos);
+            // Rendu debug d'Avian : colliders, AABBs, contacts, joints. Ajouté
+            // après `DefaultPlugins` (donc après `GizmoPlugin`) par l'ordre des
+            // plugins dans `main`.
+            app.add_plugins(PhysicsDebugPlugin);
         }
     }
 }
 
-#[derive(Resource)]
-pub struct PhysicsStates {
-    pub islands: IslandManager,
-    pub broad_phase: DefaultBroadPhase,
-    pub narrow_phase: NarrowPhase,
-    pub bodies: RigidBodySet,
-    pub colliders: ColliderSet,
-    pub impulse_joints: ImpulseJointSet,
-    pub multibody_joints: MultibodyJointSet,
-    pub ccd_solver: CCDSolver,
-    pub integration_parameters: IntegrationParameters,
-    pub gravity: Vector<f32>,
+/// Contraint Avian à finir son initialisation pour un `App` piloté **à la main**.
+///
+/// Certaines ressources Avian sont créées dans `Plugin::finish`, appelé par
+/// `App::finish()`, que la boucle événementielle (winit) invoque une fois tous
+/// les plugins installés. Un jeu fenêtré ne voit donc jamais le problème, mais
+/// tout usage **headless** (les tests) qui pilote le schedule directement et
+/// n'appelle pas `App::finish()` fait exploser le monde physique au premier pas.
+///
+/// `App::finish` est idempotent : l'appeler ici puis à nouveau depuis la boucle
+/// événementielle n'a aucun effet de bord.
+pub fn finish_avian(app: &mut App) {
+    app.finish();
 }
 
-impl Default for PhysicsStates {
-    fn default() -> Self {
-        Self {
-            islands: Default::default(),
-            broad_phase: Default::default(),
-            narrow_phase: Default::default(),
-            bodies: Default::default(),
-            colliders: Default::default(),
-            impulse_joints: Default::default(),
-            multibody_joints: Default::default(),
-            ccd_solver: Default::default(),
-            integration_parameters: IntegrationParameters {
-                dt: 1. / 4.,
-                ..default()
-            },
-            gravity: GRAVITY,
-        }
-    }
+/// Avance le monde physique d'**exactement un pas**, et seulement sur un pas valide.
+///
+/// Système exclusif (`&mut World`) : `run_schedule` exige un accès complet au
+/// monde. C'est acceptable, la simulation est de toute façon mono-threadée.
+///
+/// Le pas est [`FIXED_DT`] et **rien d'autre** : ni `Time<Fixed>`, ni `Time`, ni
+/// un delta d'horloge.
+pub fn step_physics(world: &mut World) {
+    world
+        .resource_mut::<Time<Physics>>()
+        .advance_by(Duration::from_secs_f32(FIXED_DT));
+
+    // Un pas, une exécution. `PhysicsSchedule` n'est lancé nulle part ailleurs.
+    world.run_schedule(PhysicsSchedule);
 }
 
-impl PhysicsStates {
-    pub fn do_step(&mut self) {
-        let physics_hooks = ();
-        let event_handler = ();
-
-        PhysicsPipeline::new().step(
-            &mut self.gravity,
-            &mut self.integration_parameters,
-            &mut self.islands,
-            &mut self.broad_phase,
-            &mut self.narrow_phase,
-            &mut self.bodies,
-            &mut self.colliders,
-            &mut self.impulse_joints,
-            &mut self.multibody_joints,
-            &mut self.ccd_solver,
-            &physics_hooks,
-            &event_handler,
-        );
-    }
-
-    pub fn register_rb(&mut self, rb: RigidBody, collider: Collider) -> RigidBodyComp {
-        let rb_handle = self.bodies.insert(rb);
-        let coll_handle = self
-            .colliders
-            .insert_with_parent(collider, rb_handle, &mut self.bodies);
-        RigidBodyComp {
-            rb_handle,
-            coll_handle,
-        }
-    }
-
-    pub fn register_sensor(&mut self, mut collider: Collider) -> SensorComp {
-        collider.set_sensor(true);
-        let coll_handle = self.colliders.insert(collider);
-        SensorComp { coll_handle }
-    }
-
-    pub fn register_sensor_with_parent(
-        &mut self,
-        mut collider: Collider,
-        rb_handle: RigidBodyHandle,
-    ) -> SensorComp {
-        collider.set_sensor(true);
-        let coll_handle = self
-            .colliders
-            .insert_with_parent(collider, rb_handle, &mut self.bodies);
-        SensorComp { coll_handle }
-    }
-
-    pub fn remove_rb(&mut self, rb_handle: RigidBodyHandle) {
-        self.bodies.remove(
-            rb_handle,
-            &mut self.islands,
-            &mut self.colliders,
-            &mut self.impulse_joints,
-            &mut self.multibody_joints,
-            true,
-        );
-    }
-
-    pub fn remove_sensor(&mut self, coll_handle: ColliderHandle) {
-        self.colliders
-            .remove(coll_handle, &mut self.islands, &mut self.bodies, true);
-    }
-
-    pub fn cast_shape(
-        &self,
-        shape: &dyn Shape,
-        pos: Vector2<f32>,
-        dir: &Vector<f32>,
-        distance: f32,
-        excludes_rb: Vec<RigidBodyHandle>,
-        collision_groups: InteractionGroups,
-    ) -> Option<(ColliderHandle, ShapeCastHit)> {
-        let shape_pos = Isometry::new(pos, 0.);
-        let mut filter = QueryFilter::new();
-        for rb in excludes_rb {
-            filter = filter.exclude_rigid_body(rb).groups(collision_groups);
-        }
-
-        let query_pipeline = self.broad_phase.as_query_pipeline(
-            self.narrow_phase.query_dispatcher(),
-            &self.bodies,
-            &self.colliders,
-            filter,
-        );
-
-        let options = ShapeCastOptions {
-            max_time_of_impact: 0.5,
-            target_distance: distance,
-            stop_at_penetration: false,
-            compute_impact_geometry_on_penetration: false,
-        };
-
-        query_pipeline.cast_shape(&shape_pos, dir, shape, options)
-    }
-
-    pub fn intersection_shape(
-        &self,
-        shape: &dyn Shape,
-        pos: Vector2<f32>,
-        excludes_rb: Vec<RigidBodyHandle>,
-    ) -> Vec<ColliderHandle> {
-        let shape_pos = Isometry::new(pos, 0.);
-        let mut filter = QueryFilter::new();
-        for rb in excludes_rb {
-            filter = filter.exclude_rigid_body(rb);
-        }
-
-        let query_pipeline = self.broad_phase.as_query_pipeline(
-            self.narrow_phase.query_dispatcher(),
-            &self.bodies,
-            &self.colliders,
-            filter,
-        );
-
-        query_pipeline
-            .intersect_shape(shape_pos, shape)
-            .map(|(coll_handle, _)| coll_handle.clone())
-            .collect()
-    }
-
-    pub fn intersection_collider(&self, coll: ColliderHandle) -> Vec<ColliderHandle> {
-        let mut res = Vec::<ColliderHandle>::new();
-        for (c_1, c_2, intersecting) in self.narrow_phase.intersection_pairs_with(coll) {
-            if !intersecting {
-                continue;
-            }
-
-            let to_add = if c_1 == coll { c_2 } else { c_1 };
-            res.push(to_add);
-        }
-
-        res
-    }
-
-    pub fn apply_impulse(
-        &mut self,
-        rb_handle: RigidBodyHandle,
-        vec: Vector<rapier2d::prelude::Real>,
-    ) {
-        self.bodies[rb_handle].apply_impulse(vec, true);
-    }
-}
-
-fn show_gizmos(physic: Res<PhysicsStates>, mut gizmos: Gizmos) {
-    let color = Color::from(GREEN_400);
-    for (_, collider) in physic.colliders.iter() {
-        let translation = collider.position().translation;
-        let translation = vec2(translation.x, translation.y);
-        let rotation = Rot2::radians(collider.rotation().angle());
-        let isometry = Isometry2d::new(translation, rotation);
-        match collider.shape().as_typed_shape() {
-            rapier2d::prelude::TypedShape::Ball(ball) => {
-                gizmos.circle_2d(isometry, ball.radius, color);
-            }
-            rapier2d::prelude::TypedShape::Cuboid(cuboid) => {
-                let half_extents = cuboid.half_extents;
-                gizmos.rect_2d(
-                    isometry,
-                    vec2(half_extents.x * 2., half_extents.y * 2.),
-                    color,
-                );
-            }
-            rapier2d::prelude::TypedShape::Capsule(capsule) => {
-                let radius = capsule.radius;
-                let height = capsule.segment.b.y;
-
-                let end_pos_rotated = collider.rotation() * Vector2::new(0., -height);
-                let start_pos_rotated = collider.rotation() * Vector2::new(0., height);
-                let translation = isometry.translation;
-                gizmos.circle_2d(
-                    Isometry2d::from_translation(
-                        vec2(start_pos_rotated.x, start_pos_rotated.y) + translation,
-                    ),
-                    radius,
-                    color,
-                );
-
-                let end_isometry = Isometry2d::from_translation(
-                    vec2(end_pos_rotated.x, end_pos_rotated.y) + translation,
-                );
-                gizmos.circle_2d(end_isometry, radius, color);
-
-                gizmos.rect_2d(isometry, vec2(radius * 2., height * 2.), color);
-            }
-            _ => (),
-        }
-    }
-}
-
-fn do_physics_step(mut physics_state: ResMut<PhysicsStates>) {
-    physics_state.do_step();
-}
-
-#[derive(Component, Clone)]
-#[require(PhysicPosition, PhysicRotation)]
-pub struct RigidBodyComp {
-    pub rb_handle: RigidBodyHandle,
-    pub coll_handle: ColliderHandle,
-}
-
-#[derive(Component, Clone)]
-pub struct SensorComp {
-    pub coll_handle: ColliderHandle,
-}
-
+/// Position *visuelle* d'une entité physique, découplée de sa position simulée.
+///
+/// Le rendu interpole `Transform` vers `visual_translation` (voir
+/// `sync_pos_with_transform`) pour lisser le pas physique, qui est grossier
+/// (`FIXED_DT = 1/4`).
 #[derive(Component, Default)]
 pub struct PhysicPosition {
-    pub visual_translation: Vector2<f32>,
+    pub visual_translation: Vec2,
     pub interpolation_factor: f32,
-    pub offset: Vector2<f32>,
+    pub offset: Vec2,
 }
 
 #[derive(Component, Default)]
@@ -282,48 +156,26 @@ pub struct PhysicRotation {
     pub interpolation_factor: f32,
 }
 
-fn on_rigid_body_comp_despawn(
-    despawned: On<Despawn<RigidBodyComp>>,
-    mut physics: ResMut<PhysicsStates>,
-    q: Query<&RigidBodyComp>,
-) {
-    let rb_c = q.get(despawned.event_target()).unwrap();
-    physics.remove_rb(rb_c.rb_handle);
-}
-
-fn update_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Res<PhysicsStates>) {
-    for (mut physic_pos, rb_comp) in q {
-        if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
-            physic_pos.visual_translation = rb.translation() + (rb.rotation() * physic_pos.offset);
-        } else {
-            warn!("rb {:?} not registered", rb_comp.rb_handle);
-        }
+/// Copie la position simulée d'Avian dans `PhysicPosition`.
+fn update_pos(q: Query<(&mut PhysicPosition, &Position, &Rotation)>) {
+    for (mut physic_pos, position, rotation) in q {
+        physic_pos.visual_translation = position.0 + (*rotation * physic_pos.offset);
     }
 }
 
 fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>, time: Res<Time>) {
     for (mut transform, physic_pos) in q {
-        // Conversion nalgebra -> bevy écrite à la main : la feature
-        // `convert-glam030` de nalgebra a été retirée (voir `Cargo.toml`).
-        let pos_as_vec2: Vec2 =
-            Vec2::new(physic_pos.visual_translation.x, physic_pos.visual_translation.y);
         transform.translation = transform.translation.lerp(
-            pos_as_vec2.extend(0.),
+            physic_pos.visual_translation.extend(0.),
             physic_pos.interpolation_factor * time.delta_secs(),
         );
     }
 }
 
-fn update_rotation(
-    q: Query<(&mut PhysicRotation, &RigidBodyComp)>,
-    physics_state: Res<PhysicsStates>,
-) {
-    for (mut rot, rb_comp) in q {
-        if let Some(rb) = physics_state.bodies.get(rb_comp.rb_handle) {
-            rot.angle = rb.rotation().angle();
-        } else {
-            warn!("rb {:?} not registered", rb_comp.rb_handle);
-        }
+/// Copie l'orientation simulée d'Avian dans `PhysicRotation`.
+fn update_rotation(q: Query<(&mut PhysicRotation, &Rotation)>) {
+    for (mut rot, rotation) in q {
+        rot.angle = rotation.as_radians();
     }
 }
 
@@ -332,6 +184,67 @@ fn sync_rotation_with_transform(q: Query<(&mut Transform, &PhysicRotation)>, tim
         transform.rotation = transform.rotation.slerp(
             Quat::from_rotation_z(rot.angle),
             time.delta_secs() * rot.interpolation_factor,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Critère de fini du Lot B : **une** exécution de `ValidInputSchedule`
+    /// produit **exactement un** pas physique de `FIXED_DT`.
+    ///
+    /// On lance un corps à vitesse constante, sans gravité, et on vérifie que sa
+    /// position a avancé de `vitesse * FIXED_DT` après une seule exécution du
+    /// schedule. Si un deuxième pas avait lieu (Avian laissé dans
+    /// `FixedPostUpdate`, par exemple), la position serait le double.
+    #[test]
+    fn one_valid_step_is_exactly_one_physics_step() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_schedule(Schedule::new(ValidInputSchedule))
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            });
+
+        let speed = Vec2::new(3., 0.);
+        let entity = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::circle(1.),
+                Position::default(),
+                Rotation::default(),
+                LinearVelocity(speed),
+                // Un corps dynamique s'endort au repos ; un pas suffit ici, mais
+                // on désactive explicitement le sommeil pour que le test reste
+                // vrai si on en ajoute d'autres.
+                SleepingDisabled,
+            ))
+            .id();
+
+        // Les ressources créées dans `Plugin::finish` (diagnostics Avian) ne
+        // sont pas là sans cet appel, et le premier pas paniquerait.
+        finish_avian(&mut app);
+
+        app.world_mut().run_schedule(ValidInputSchedule);
+
+        let position = app.world().get::<Position>(entity).unwrap().0;
+        let expected = speed * FIXED_DT;
+        assert!(
+            (position - expected).length() < 1e-3,
+            "après un pas : position = {position:?}, attendu {expected:?}"
+        );
+
+        // Deuxième exécution : encore un pas. La linéarité est la vraie preuve
+        // qu'on n'a ni zéro ni deux pas par exécution.
+        app.world_mut().run_schedule(ValidInputSchedule);
+        let position = app.world().get::<Position>(entity).unwrap().0;
+        let expected = speed * FIXED_DT * 2.;
+        assert!(
+            (position - expected).length() < 1e-3,
+            "après deux pas : position = {position:?}, attendu {expected:?}"
         );
     }
 }

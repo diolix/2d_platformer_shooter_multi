@@ -1,12 +1,11 @@
 use bevy::prelude::*;
 
-use nalgebra::Vector2;
 use shared::{Input, SerializedVector2};
 
 pub fn create_input_for_local_player(
     key_input_res: &ButtonInput<KeyCode>,
     mouse_input_res: &ButtonInput<MouseButton>,
-    mouse_pos: &Vector2<f32>,
+    mouse_pos: &Vec2,
 ) -> Input {
     let mut input = Input::default();
     if key_input_res.pressed(KeyCode::KeyA) {

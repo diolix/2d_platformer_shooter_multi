@@ -1,10 +1,10 @@
-use crate::{game::GRAVITY_FIELD_COLLISION_GROUP, utils::lerp_angle};
+use avian2d::prelude::*;
 use bevy::prelude::*;
-use nalgebra::{RealField, Rotation2, UnitComplex, Vector2};
 
 use crate::{
     ValidInputSchedule,
-    physics::{PhysicsStates, RigidBodyComp, SensorComp},
+    physics::PhysicsStepSet,
+    utils::lerp_angle,
 };
 
 pub struct GravityPlugin;
@@ -12,16 +12,25 @@ impl Plugin for GravityPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Orbit>().add_systems(
             ValidInputSchedule,
-            (handle_gravity, handle_orbiter_orientation),
+            (handle_gravity, handle_orbiter_orientation).after(PhysicsStepSet),
         );
     }
 }
 
+/// Champ de gravité d'une planète.
+///
+/// Avant, la portée du champ vivait sur un collider *sensor* séparé, et
+/// `handle_gravity` demandait au moteur quels sensors intersectaient l'orbiteur.
+/// On calcule désormais ce champ géométriquement : c'est strictement équivalent
+/// (les sensors étaient de grands disques centrés sur la planète) et cela
+/// supprime une entité par planète, donc un handle à suivre.
 #[derive(Debug, Component, Reflect)]
 #[reflect(Component)]
 pub struct Orbit {
     pub force_intensity: f32,
     pub distance_modifier: f32,
+    /// Rayon au-delà duquel la planète n'attire plus.
+    pub field_radius: f32,
 }
 
 #[derive(Debug, Component)]
@@ -45,36 +54,26 @@ impl Orbiter {
     }
 }
 
+/// Applique l'attraction de la planète la plus proche à chaque orbiteur.
+///
+/// `ConstantForce` persiste tant qu'on ne l'efface pas : on la remet à zéro à
+/// chaque pas (l'équivalent du `reset_forces` de rapier), puis on l'écrit pour
+/// les orbiteurs effectivement dans un champ.
 fn handle_gravity(
-    q_orbit: Query<(Entity, &Orbit, &SensorComp, &RigidBodyComp)>,
-    mut q_orbiter: Query<(&RigidBodyComp, &mut Orbiter)>,
-    mut physics: ResMut<PhysicsStates>,
+    q_orbit: Query<(Entity, &Orbit, &Position)>,
+    mut q_orbiter: Query<(&Position, &mut Orbiter, &mut ConstantForce)>,
 ) {
-    q_orbiter.iter_mut().for_each(|(rbc, mut orbiter)| {
-        physics.bodies[rbc.rb_handle].reset_forces(true);
-    });
+    for (_, _, mut force) in &mut q_orbiter {
+        force.0 = Vec2::ZERO;
+    }
 
-    for (orbiter_rbc, mut orbiter) in q_orbiter {
-        let orbiter_translation = physics.bodies[orbiter_rbc.rb_handle].translation();
-
+    for (orbiter_pos, mut orbiter, mut force) in &mut q_orbiter {
         let mut orbits: Vec<(Entity, f32)> = vec![];
 
-        for intersecting_coll_handle in physics.intersection_collider(orbiter_rbc.coll_handle) {
-            let intersecting_coll = &physics.colliders[intersecting_coll_handle];
-            if intersecting_coll
-                .collision_groups()
-                .memberships
-                .contains(GRAVITY_FIELD_COLLISION_GROUP)
-            {
-                let (orbit_entity, orbit, _, orbit_rbc) = q_orbit
-                    .iter()
-                    .find(|(_, _, sensor, _)| sensor.coll_handle == intersecting_coll_handle)
-                    .unwrap();
-                let distance = (physics.bodies[orbit_rbc.rb_handle].translation()
-                    - orbiter_translation)
-                    .norm()
-                    + orbit.distance_modifier;
-                orbits.push((orbit_entity, distance));
+        for (orbit_entity, orbit, orbit_pos) in q_orbit.iter() {
+            let raw_distance = (orbit_pos.0 - orbiter_pos.0).length();
+            if raw_distance <= orbit.field_radius {
+                orbits.push((orbit_entity, raw_distance + orbit.distance_modifier));
             }
         }
 
@@ -83,28 +82,23 @@ fn handle_gravity(
         }
 
         orbits.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-        let (closest_orbit_enity, _) = orbits[0];
-        let (_, orbit, _, orbit_rbc) = q_orbit.get(closest_orbit_enity).unwrap();
+        let (closest_orbit_entity, _) = orbits[0];
+        let (_, orbit, orbit_pos) = q_orbit.get(closest_orbit_entity).unwrap();
 
-        let force_to_apply;
+        let direction = (orbit_pos.0 - orbiter_pos.0).normalize_or_zero();
+        force.0 = direction * orbit.force_intensity;
 
-        let orbit_translation = physics.bodies[orbit_rbc.rb_handle].translation();
-
-        let direction = (orbit_translation - orbiter_translation).normalize();
-        force_to_apply = direction * (orbit.force_intensity);
-
-        physics.bodies[orbiter_rbc.rb_handle].add_force(force_to_apply, true);
-        orbiter.has_changed_orbit = orbiter.in_orbit_around != Some(closest_orbit_enity);
-        orbiter.in_orbit_around = Some(closest_orbit_enity);
+        orbiter.has_changed_orbit = orbiter.in_orbit_around != Some(closest_orbit_entity);
+        orbiter.in_orbit_around = Some(closest_orbit_entity);
     }
 }
 
+/// Oriente progressivement l'orbiteur pour qu'il « regarde » sa planète.
 fn handle_orbiter_orientation(
-    q_orbiter: Query<(&RigidBodyComp, &mut Orbiter)>,
-    q_orbit: Query<(&RigidBodyComp, &Orbit)>,
-    mut physics: ResMut<PhysicsStates>,
+    mut q_orbiter: Query<(&Position, &mut Rotation, &mut Orbiter)>,
+    q_orbit: Query<&Position, With<Orbit>>,
 ) {
-    for (rbc_orbiter, mut orbiter) in q_orbiter {
+    for (translation_orbiter, mut rotation, mut orbiter) in &mut q_orbiter {
         if orbiter.lerp_speed <= 0. {
             continue;
         }
@@ -114,20 +108,16 @@ fn handle_orbiter_orientation(
             None => continue,
         };
 
-        let (rbc_orbit, orbit) = q_orbit.get(orbit_entity).unwrap();
+        let translation_orbit = q_orbit.get(orbit_entity).unwrap().0;
 
-        let translation_orbiter = physics.bodies[rbc_orbiter.rb_handle].translation();
-        let translation_orbit = physics.bodies[rbc_orbit.rb_handle].translation();
-        let direction = (translation_orbit - translation_orbiter).normalize();
-        let angle = RealField::atan2(direction.y, direction.x);
-        let mut rotation = Rotation2::new(angle);
-        let ninety_deg = std::f32::consts::FRAC_PI_2;
-        let ninety_rot = Rotation2::new(ninety_deg);
-        rotation *= ninety_rot;
-        let target_angle = rotation.angle();
+        let direction = (translation_orbit - translation_orbiter.0).normalize_or_zero();
+        let angle = direction.y.atan2(direction.x);
+        // Le sprite est dessiné « vers le haut » : on ajoute 90° pour que son
+        // axe des ordonnées pointe vers la planète.
+        let target_angle = angle + std::f32::consts::FRAC_PI_2;
 
         if orbiter.has_changed_orbit {
-            orbiter.prev_orbit_angle = physics.bodies[rbc_orbiter.rb_handle].rotation().angle();
+            orbiter.prev_orbit_angle = rotation.as_radians();
             orbiter.lerp_amount = 1.;
 
             info!(
@@ -138,12 +128,10 @@ fn handle_orbiter_orientation(
 
         if orbiter.lerp_amount > 0. {
             orbiter.lerp_amount -= orbiter.lerp_speed;
-            //let angle = target_angle.lerp(orbiter.prev_orbit_angle, orbiter.lerp_amount);
             let angle = lerp_angle(target_angle, orbiter.prev_orbit_angle, orbiter.lerp_amount);
-            physics.bodies[rbc_orbiter.rb_handle].set_rotation(UnitComplex::new(angle), true);
+            *rotation = Rotation::from_radians(angle);
         } else {
-            physics.bodies[rbc_orbiter.rb_handle]
-                .set_rotation(UnitComplex::new(target_angle), true);
+            *rotation = Rotation::from_radians(target_angle);
         }
     }
 }

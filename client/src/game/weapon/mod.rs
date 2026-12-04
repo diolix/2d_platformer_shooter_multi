@@ -1,12 +1,11 @@
 use std::{collections::HashMap, f32};
 
+use avian2d::prelude::*;
 use bevy::prelude::*;
 use bevy_rand::prelude::WyRand;
-use nalgebra::{ComplexField, RealField, Vector2};
 // rand_core 0.10 déplace `next_u32` sur le trait `Rng` : `RngCore` n'est plus
 // qu'un squelette déprécié, et l'importer ne met plus la méthode en portée.
 use rand_core::Rng;
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBody};
 
 use crate::{
     ValidInputSchedule,
@@ -15,7 +14,7 @@ use crate::{
         weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
     },
     network::CurrentStepInputs,
-    physics::{PhysicPosition, PhysicsStates, RigidBodyComp, SensorComp},
+    physics::{PhysicPosition, PhysicsStepSet},
 };
 
 mod grenade_launcher;
@@ -40,7 +39,8 @@ impl Plugin for WeaponPlugin {
                     handle_weapon_translation_and_rotation,
                     handle_shoot,
                     handle_weapon_pickup_by_player,
-                ),
+                )
+                    .after(PhysicsStepSet),
             )
             .add_systems(Update, interpolate_weapon_transform)
             .add_observer(on_player_spawn)
@@ -132,7 +132,7 @@ pub struct WeaponVisual {
 #[derive(Debug, Component)]
 pub struct WeaponRotor {
     angle: f32,
-    translation: Vector2<f32>,
+    translation: Vec2,
     player_entity: Entity,
 }
 
@@ -146,9 +146,10 @@ pub struct SpawnWeapon {
 #[derive(Debug, EntityEvent)]
 pub struct Shoot {
     pub entity: Entity,
-    pub rotor_pos: Vector2<f32>,
-    pub direction: Vector2<f32>,
-    pub player_coll: ColliderHandle,
+    pub rotor_pos: Vec2,
+    pub direction: Vec2,
+    /// Entité du joueur tireur (son collider, qui est aussi son `RigidBody`).
+    pub player_coll: Entity,
 }
 
 fn on_player_spawn(event: On<Add<Player>>, mut commands: Commands) {
@@ -160,7 +161,7 @@ fn on_player_spawn(event: On<Add<Player>>, mut commands: Commands) {
         .spawn((
             WeaponRotor {
                 angle: 0.,
-                translation: Vector2::zeros(),
+                translation: Vec2::ZERO,
                 player_entity: event.event_target(),
             },
             Transform::default(),
@@ -190,28 +191,22 @@ fn on_player_despawn(
 }
 
 fn handle_weapon_translation_and_rotation(
-    q_player: Query<(&Player, &RigidBodyComp)>,
+    q_player: Query<(&Player, &Rotation, &Position)>,
     q_rotor: Query<&mut WeaponRotor>,
     inputs: Res<CurrentStepInputs>,
-    physics: Res<PhysicsStates>,
 ) {
     for mut weapon_rotor in q_rotor {
-        let (player, rbc) = match q_player.get(weapon_rotor.player_entity) {
+        let (player, rotation, position) = match q_player.get(weapon_rotor.player_entity) {
             Ok(player) => player,
             Err(_) => continue,
         };
         let input = inputs.get_input(&player.id);
-        //let mouse_pos = Vector2::new(input.mouse_pos.x, input.mouse_pos.y);
-        let rb: &RigidBody = &physics.bodies[rbc.rb_handle];
         weapon_rotor.translation =
-            rb.rotation() * Vector2::new(WEAPON_LOCAL_X, WEAPON_LOCAL_Y) + rb.translation();
-        // transform.translation = vec3(translation.x, translation.y, 1.);
+            *rotation * Vec2::new(WEAPON_LOCAL_X, WEAPON_LOCAL_Y) + position.0;
 
         let weapon_direction =
-            Vector2::new(input.mouse_pos.x, input.mouse_pos.y) - weapon_rotor.translation;
-        let angle = RealField::atan2(weapon_direction.y, weapon_direction.x);
-        // transform.rotation = Quat::from_rotation_z(angle);
-        weapon_rotor.angle = angle;
+            Vec2::new(input.mouse_pos.x, input.mouse_pos.y) - weapon_rotor.translation;
+        weapon_rotor.angle = weapon_direction.y.atan2(weapon_direction.x);
     }
 }
 
@@ -231,14 +226,14 @@ fn interpolate_weapon_transform(
 
 fn handle_shoot(
     inputs: Res<CurrentStepInputs>,
-    mut q_player: Query<(&Player, &mut PlayerWeapon, &RigidBodyComp, &PhysicPosition)>,
+    mut q_player: Query<(&Player, &mut PlayerWeapon, &PhysicPosition)>,
     q_weapon: Query<(Entity, &WeaponVisual)>,
     q_rotor: Query<&WeaponRotor>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
 ) {
     for (weapon_entity, weapon_visual) in q_weapon {
-        let (player, mut player_weapon, player_rbc, player_pos) =
+        let (player, mut player_weapon, player_pos) =
             match q_player.get_mut(weapon_visual.player_entity) {
                 Ok(player) => player,
                 Err(_) => continue,
@@ -268,18 +263,14 @@ fn handle_shoot(
                 .find(|rotor| rotor.player_entity == weapon_visual.player_entity)
                 .unwrap();
 
-            let direction = Vector2::new(
-                ComplexField::cos(rotor.angle),
-                ComplexField::sin(rotor.angle),
-            );
-            let rotor_pos =
-                Vector2::new(rotor.translation.x, rotor.translation.y) + (direction * 10.);
+            let direction = Vec2::new(rotor.angle.cos(), rotor.angle.sin());
+            let rotor_pos = rotor.translation + (direction * 10.);
 
             commands.trigger(Shoot {
                 entity: shoot_event_entity,
                 rotor_pos,
                 direction,
-                player_coll: player_rbc.coll_handle,
+                player_coll: weapon_visual.player_entity,
             });
 
             if player_weapon.munition == 0 {
@@ -303,13 +294,12 @@ impl WeaponPickUp {
 
 #[derive(Debug, Component, Event)]
 pub struct SpawnWeaponPickup {
-    pub pos: Vector2<f32>,
+    pub pos: Vec2,
 }
 
 fn on_spawn_weapon_pickup(
     event: On<SpawnWeaponPickup>,
     mut commands: Commands,
-    mut physics: ResMut<PhysicsStates>,
     assets: Res<WeaponPickupAsset>,
 ) {
     commands.spawn((
@@ -324,29 +314,23 @@ fn on_spawn_weapon_pickup(
             interpolation_factor: 100.,
             ..default()
         },
-        physics.register_sensor(
-            ColliderBuilder::ball(1.)
-                .sensor(true)
-                .collision_groups(InteractionGroups::new(
-                    WEAPON_PICKUP_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP,
-                ))
-                .position(event.pos.into())
-                .build(),
-        ),
+        Collider::circle(1.),
+        Sensor,
+        CollisionLayers::from_bits(WEAPON_PICKUP_COLLISION_GROUP, PLAYER_COLLISION_GROUP),
+        Position(event.pos),
+        CollidingEntities::default(),
     ));
 }
 
 fn handle_weapon_pickup_by_player(
-    q_pickup: Query<(&mut WeaponPickUp, &SensorComp, &mut Sprite)>,
-    mut q_player: Query<(Entity, &RigidBodyComp, &mut PlayerWeapon)>,
-    physics: Res<PhysicsStates>,
+    q_pickup: Query<(&mut WeaponPickUp, &CollidingEntities, &mut Sprite)>,
+    mut q_player: Query<(Entity, &mut PlayerWeapon)>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
     weapon_pickup_asset: Res<WeaponPickupAsset>,
     mut rand: Single<&mut WyRand>,
 ) {
-    for (mut weapon_pick_up, pickup_sensor, mut sprite) in q_pickup {
+    for (mut weapon_pick_up, pickup_colliding, mut sprite) in q_pickup {
         if weapon_pick_up.timer > 0 {
             sprite.image = weapon_pickup_asset.loading_visual.clone();
             weapon_pick_up.timer -= 1;
@@ -355,39 +339,30 @@ fn handle_weapon_pickup_by_player(
 
         sprite.image = weapon_pickup_asset.available_visual.clone();
 
-        let narrow_phase = &physics.narrow_phase;
+        for player_entity in pickup_colliding.0.iter().copied() {
+            let (player_entity, mut weapon) = match q_player.get_mut(player_entity) {
+                Ok(player) => player,
+                Err(_) => continue,
+            };
 
-        for (collider_1, collider_2, intersecting) in
-            narrow_phase.intersection_pairs_with(pickup_sensor.coll_handle)
-        {
-            if !intersecting {
+            info!("weapon_id: {}", weapon.id);
+            if weapon.id != NO_WEAPON_ID.to_string() {
                 continue;
             }
 
-            let opt_player = q_player.iter_mut().find(|(_, player_rbc, _)| {
-                collider_1 == player_rbc.coll_handle || collider_2 == player_rbc.coll_handle
-            });
-
-            if let Some((player_entity, _, mut weapon)) = opt_player {
-                info!("weapon_id: {}", weapon.id);
-                if weapon.id != NO_WEAPON_ID.to_string() {
-                    continue;
-                }
-
-                let mut weapon_id_vec: Vec<&WeaponId> = manager.weapons.keys().collect();
-                weapon_id_vec.sort_by(|a, b| a.cmp(b));
-                let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
-                let weapon_id = &weapon_id_vec[weapon_id_index];
-                if let Some((munition, events_handler)) = manager.weapons.get(*weapon_id) {
-                    weapon.id = weapon_id.to_string();
-                    commands.trigger(SpawnWeapon {
-                        entity: events_handler.on_spawn,
-                        player_entity: player_entity,
-                    });
-                    weapon.munition = *munition;
-                    weapon.shoot_step_timer = 0;
-                    weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
-                }
+            let mut weapon_id_vec: Vec<&WeaponId> = manager.weapons.keys().collect();
+            weapon_id_vec.sort_by(|a, b| a.cmp(b));
+            let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
+            let weapon_id = &weapon_id_vec[weapon_id_index];
+            if let Some((munition, events_handler)) = manager.weapons.get(*weapon_id) {
+                weapon.id = weapon_id.to_string();
+                commands.trigger(SpawnWeapon {
+                    entity: events_handler.on_spawn,
+                    player_entity,
+                });
+                weapon.munition = *munition;
+                weapon.shoot_step_timer = 0;
+                weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
             }
         }
     }

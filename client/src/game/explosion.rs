@@ -1,13 +1,9 @@
+use avian2d::prelude::*;
 use bevy::prelude::*;
 use bevy_hanabi::EffectAsset;
 use bevy_hanabi::prelude::*;
-use nalgebra::Vector2;
 
-use crate::game::player::Player;
-use crate::game::player::PlayerTakeDamage;
-use crate::physics::PhysicPosition;
-use crate::physics::PhysicsStates;
-use crate::physics::RigidBodyComp;
+use crate::game::player::{Player, PlayerTakeDamage};
 
 pub struct ExplosionPlugin;
 
@@ -44,15 +40,15 @@ impl FromWorld for ExplosionAssets {
 pub struct SpawnExplosion {
     pub ejection_intensity: f32,
     pub radius: f32,
-    pub position: Vector2<f32>,
+    pub position: Vec2,
 }
 
 fn on_spawn_explosion(
     event: On<SpawnExplosion>,
     mut commands: Commands,
     assets: Res<ExplosionAssets>,
-    mut q: Query<(&PhysicPosition, &RigidBodyComp, &Player)>,
-    mut physics: ResMut<PhysicsStates>,
+    mut q: Query<(&Position, &mut LinearVelocity, &ComputedMass, Option<&Player>)>,
+    spatial_query: SpatialQuery,
 ) {
     commands.spawn((
         AudioPlayer::new(assets.sound.clone()),
@@ -64,23 +60,22 @@ fn on_spawn_explosion(
         Transform::from_translation(vec3(event.position.x, event.position.y, 1.)),
     ));
 
-    let shape = rapier2d::prelude::Ball::new(event.radius);
+    let shape = Collider::circle(event.radius);
+    let filter = SpatialQueryFilter::default();
 
-    for coll_handle in physics.intersection_shape(&shape, event.position, vec![]) {
-        let coll = &physics.colliders[coll_handle];
-        let coll_parent = match coll.parent() {
-            Some(rb) => rb,
-            None => continue,
+    for collider_entity in
+        spatial_query.shape_intersections(&shape, event.position, Rotation::default(), &filter)
+    {
+        let Ok((position, mut linvel, mass, opt_player)) = q.get_mut(collider_entity) else {
+            continue;
         };
 
-        let rb = &mut physics.bodies[coll_parent];
-        let dir = (rb.translation() - event.position).normalize();
-        rb.apply_impulse(dir * event.ejection_intensity, true);
+        // Impulsion -> variation de vitesse : `impulsion * (1/masse)`, comme
+        // rapier le faisait en interne.
+        let dir = (position.0 - event.position).normalize_or_zero();
+        linvel.0 += dir * event.ejection_intensity * mass.inverse();
 
-        if let Some((_, _, player)) = q
-            .iter_mut()
-            .find(|(_, rbc, _)| rbc.coll_handle == coll_handle)
-        {
+        if let Some(player) = opt_player {
             commands.trigger(PlayerTakeDamage {
                 client_id: player.id.clone(),
                 amount: EXPLOSION_DAMAGE,

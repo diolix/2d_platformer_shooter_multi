@@ -1,6 +1,5 @@
+use avian2d::prelude::*;
 use bevy::prelude::*;
-use nalgebra::Vector2;
-use rapier2d::prelude::{ColliderBuilder, Group, InteractionGroups, RigidBodyBuilder};
 
 use crate::{
     GlobalState, PlayerClient,
@@ -11,7 +10,6 @@ use crate::{
         projectile::ProjectilePlugin,
         weapon::{SpawnWeaponPickup, WeaponPlugin, WeaponVisual},
     },
-    physics::{PhysicsStates, RigidBodyComp, SensorComp},
 };
 
 mod explosion;
@@ -38,40 +36,41 @@ impl Plugin for GamePlugin {
     }
 }
 
-pub const PLAYER_COLLISION_GROUP: Group = Group::GROUP_1;
-pub const WEAPON_PICKUP_COLLISION_GROUP: Group = Group::GROUP_2;
-pub const TERRAIN_COLLISION_GROUP: Group = Group::GROUP_3;
-pub const PROJECTILE_COLLISION_GROUP: Group = Group::GROUP_4;
-pub const GRAVITY_FIELD_COLLISION_GROUP: Group = Group::GROUP_5;
+// Groupes de collision. Ce sont de simples bitmasks : `CollisionLayers::from_bits`
+/// les traduit directement, exactement comme l'ancien `InteractionGroups::new`.
+pub const PLAYER_COLLISION_GROUP: u32 = 1 << 0;
+pub const WEAPON_PICKUP_COLLISION_GROUP: u32 = 1 << 1;
+pub const TERRAIN_COLLISION_GROUP: u32 = 1 << 2;
+pub const PROJECTILE_COLLISION_GROUP: u32 = 1 << 3;
 
-pub const GRAVITY: Vector2<f32> = Vector2::new(0., 0.);
-
-const PLAYER_POS: [Vector2<f32>; 4] = [
-    Vector2::new(-600., 0.),
-    Vector2::new(600., 0.),
-    Vector2::new(120., 30.),
-    Vector2::new(30., 0.),
+const PLAYER_POS: [Vec2; 4] = [
+    Vec2::new(-600., 0.),
+    Vec2::new(600., 0.),
+    Vec2::new(120., 30.),
+    Vec2::new(30., 0.),
 ];
 
 #[derive(Component)]
 pub struct BackgroundImage;
 
+/// Détruit tout ce que le niveau a fait naître.
+///
+/// Depuis le passage à Avian, déspawner une entité suffit : elle emporte son
+/// `RigidBody`, son `Collider` et son éventuel `Sensor`. Plus besoin de tenir des
+/// handles de corps/colliders à retirer à la main.
 fn despawn_level(
     mut commands: Commands,
-    mut physics_state: ResMut<PhysicsStates>,
-    q_rb: Query<(Entity, &RigidBodyComp)>,
-    q_sensor: Query<(Entity, &SensorComp), Without<RigidBodyComp>>,
+    q_physics: Query<Entity, With<RigidBody>>,
+    q_sensor: Query<Entity, With<Sensor>>,
     q_weapon: Query<Entity, With<WeaponVisual>>,
     q_background: Query<Entity, With<BackgroundImage>>,
 ) {
-    for (entity, rbc) in q_rb {
+    for entity in q_physics {
         commands.entity(entity).despawn();
-        physics_state.remove_rb(rbc.rb_handle);
     }
 
-    for (entity, sensor) in q_sensor {
+    for entity in q_sensor {
         commands.entity(entity).despawn();
-        physics_state.remove_sensor(sensor.coll_handle);
     }
 
     for entity in q_weapon {
@@ -115,7 +114,7 @@ fn setup_level(
         planet_radius: 1.,
         gravity_field_radius: 10000.,
         gravity_intensity: 9000.,
-        pos: Vector2::new(0., 0.),
+        pos: Vec2::new(0., 0.),
         distance_modifier: 0.,
         sprite_name: "planet00".to_string(),
     });
@@ -125,7 +124,7 @@ fn setup_level(
         planet_radius: 0.6,
         gravity_field_radius: 10000.,
         gravity_intensity: 10000.,
-        pos: Vector2::new(-1250., 0.),
+        pos: Vec2::new(-1250., 0.),
         distance_modifier: 300.,
         sprite_name: "planet01".to_string(),
     });
@@ -135,20 +134,20 @@ fn setup_level(
         planet_radius: 1.,
         gravity_field_radius: 10000.,
         gravity_intensity: 9000.,
-        pos: Vector2::new(-2500., 500.),
+        pos: Vec2::new(-2500., 500.),
         distance_modifier: 0.,
         sprite_name: "planet02".to_string(),
     });
 
     //spawn weapon pick up
     commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(0., 800.),
+        pos: Vec2::new(0., 800.),
     });
     commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(-1250., 500.),
+        pos: Vec2::new(-1250., 500.),
     });
     commands.trigger(SpawnWeaponPickup {
-        pos: Vector2::new(-3200., 500.),
+        pos: Vec2::new(-3200., 500.),
     });
 }
 
@@ -158,7 +157,7 @@ struct SpawnPlanet {
     planet_radius: f32,
     gravity_field_radius: f32,
     gravity_intensity: f32,
-    pos: Vector2<f32>,
+    pos: Vec2,
     distance_modifier: f32,
     sprite_name: String,
 }
@@ -166,20 +165,9 @@ struct SpawnPlanet {
 fn on_spawn_planet(
     event: On<SpawnPlanet>,
     mut commands: Commands,
-    mut physics: ResMut<PhysicsStates>,
     asset_server: Res<AssetServer>,
 ) {
     info!("spawn planet");
-    let rbc = physics.register_rb(
-        RigidBodyBuilder::fixed().translation(event.pos).build(),
-        ColliderBuilder::ball(512. * event.planet_radius)
-            .collision_groups(InteractionGroups::new(
-                TERRAIN_COLLISION_GROUP,
-                PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
-            ))
-            .build(),
-    );
-
     commands.spawn((
         Name::new(event.planet_name.clone()),
         Transform {
@@ -191,17 +179,14 @@ fn on_spawn_planet(
         Orbit {
             force_intensity: event.gravity_intensity,
             distance_modifier: event.distance_modifier,
+            field_radius: event.gravity_field_radius,
         },
-        physics.register_sensor_with_parent(
-            ColliderBuilder::ball(event.gravity_field_radius)
-                .translation(Vector2::zeros())
-                .collision_groups(InteractionGroups::new(
-                    GRAVITY_FIELD_COLLISION_GROUP,
-                    PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
-                ))
-                .build(),
-            rbc.rb_handle,
+        RigidBody::Static,
+        Collider::circle(512. * event.planet_radius),
+        CollisionLayers::from_bits(
+            TERRAIN_COLLISION_GROUP,
+            PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
         ),
-        rbc,
+        Position(event.pos),
     ));
 }
