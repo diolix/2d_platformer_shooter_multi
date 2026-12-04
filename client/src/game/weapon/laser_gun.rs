@@ -6,7 +6,8 @@ use crate::game::{
     weapon::{Shoot, SpawnWeapon, WeaponEventHandler, WeaponVisual, WeaponsManager},
 };
 
-const PROJECTILE_SPEED: f32 = 150.;
+// Vitesse ×15 : voir le commentaire des constantes dans `game::player`.
+const PROJECTILE_SPEED: f32 = 2250.;
 pub const MUNITION: u32 = 10;
 
 pub fn register_laser_gun(mut commands: Commands, mut manager: ResMut<WeaponsManager>) {

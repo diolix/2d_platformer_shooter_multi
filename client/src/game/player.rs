@@ -41,21 +41,28 @@ impl Plugin for PlayerPlugin {
 
 // Constantes réglées pour un pas de `1/60 s`.
 //
-// L'ancienne intégration réseau avançait à `dt = 1/4 s` : les accélérations
-// ci-dessous sont donc les anciennes divisées par `(1/4) / (1/60) = 15`, afin de
-// conserver le même ressenti *par seconde* (une accélération est un delta de
-// vitesse par pas). Les vitesses maximales, elles, ne dépendent pas du pas et
-// restent inchangées ; les impulsions (saut) sont instantanées, donc également
-// inchangées.
-const GROUND_ACCELERATION: f32 = 3. / 15.;
-const GROUND_MAX_SPEED: f32 = 30.;
-const GROUND_DECELERATION: f32 = 3. / 15.;
-const AIR_ACCELERATION: f32 = 3. / 15.;
-const AIR_MAX_SPEED: f32 = 30.;
-const AIR_DECELERATION: f32 = 0.1 / 15.;
+// L'intégration d'origine (avant le passage en solo) tournait à 60 ticks/s avec
+// un pas de `dt = 1/4 s` : le jeu simulait donc 15 s de physique par seconde
+// réelle (avance rapide ×15). Aujourd'hui le pas est `1/60 s` à la même cadence
+// (60 ticks/s), soit 1 s simulée par seconde réelle.
+//
+// Pour retrouver le mouvement observé à l'écran (distance parcourue par seconde
+// réelle), il faut multiplier par 15 tout ce qui produit un déplacement par
+// tick — vitesse maximale, accélération par tick, impulsions — et par 225 les
+// forces, proportionnelles à `1/dt` (voir `game::gravity` et
+// `game::projectile::grenade`). Les minuteries en ticks (tir, respawn) restent
+// inchangées : elles comptent des ticks, pas des secondes simulées.
+const GROUND_ACCELERATION: f32 = 45.;
+const GROUND_MAX_SPEED: f32 = 450.;
+const GROUND_DECELERATION: f32 = 45.;
+const AIR_ACCELERATION: f32 = 45.;
+const AIR_MAX_SPEED: f32 = 450.;
+const AIR_DECELERATION: f32 = 1.5;
 pub(crate) const PLAYER_RADIUS: f32 = 20.;
 pub(crate) const PLAYER_HEIGHT: f32 = 40.;
-const PLAYER_JUMP_IMPULSE: f32 = 60000.;
+// Impulsion de saut (« unités » de vitesse ajoutées au corps), ×15 : voir le
+// commentaire ci-dessus.
+const PLAYER_JUMP_IMPULSE: f32 = 900000.;
 pub const PLAYER_MAX_HP: f32 = 160.;
 
 /// Décalage du visuel enfant par rapport au centre physique du joueur.

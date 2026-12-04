@@ -62,11 +62,15 @@ fn setup_level(mut commands: Commands) {
         translation: PLAYER_POS,
     });
 
+    // `gravity_intensity` est une force : elle est intégrée `F/m × dt`. Comme
+    // `dt` a été divisé par 15 et que le déplacement par tick a été ×15, la force
+    // doit être ×15 × 15 = ×225 par rapport aux anciennes valeurs (`9000` ->
+    // `2025000`, `10000` -> `2250000`). Voir `game::player` pour le détail.
     commands.trigger(SpawnPlanet {
         planet_name: "planet1".to_string(),
         planet_radius: 1.,
         gravity_field_radius: 10000.,
-        gravity_intensity: 9000.,
+        gravity_intensity: 2025000.,
         pos: Vec2::new(0., 0.),
         distance_modifier: 0.,
         color: PLANET_COLORS[0],
@@ -76,7 +80,7 @@ fn setup_level(mut commands: Commands) {
         planet_name: "planet2".to_string(),
         planet_radius: 0.6,
         gravity_field_radius: 10000.,
-        gravity_intensity: 10000.,
+        gravity_intensity: 2250000.,
         pos: Vec2::new(-1250., 0.),
         distance_modifier: 300.,
         color: PLANET_COLORS[1],
@@ -86,7 +90,7 @@ fn setup_level(mut commands: Commands) {
         planet_name: "planet3".to_string(),
         planet_radius: 1.,
         gravity_field_radius: 10000.,
-        gravity_intensity: 9000.,
+        gravity_intensity: 2025000.,
         pos: Vec2::new(-2500., 500.),
         distance_modifier: 0.,
         color: PLANET_COLORS[2],
