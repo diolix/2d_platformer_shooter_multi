@@ -14,20 +14,25 @@
   `src/game/gravity.rs`), se déplace au sol et en l'air, double saute et
   tire.
 - Le joueur est **immortel** : pas de vie, pas de dégâts, pas de mort ni de
-  réapparition — et donc **aucun HUD** (le module `ui/` a été retiré, et le pseudo
-  avec lui ; la carte est la **seule** surface d'UI, voir plus bas). Une explosion
-  le **secoue** quand même
+  réapparition — et donc **aucun HUD de vie/dégâts** (le module `ui/` a été
+  retiré, et le pseudo avec lui ; la carte et la minimap sont les **seules**
+  surfaces d'UI, voir plus bas). Une explosion le **secoue** quand même
   (`EXPLOSION_EJECTION_INTENSITY`) : immortel n'est pas inerte.
 - Une arme permanente, le **lance-grenades** (projectile explosif, particules
   Hanabi) : le joueur en est équipé au spawn et tire avec des **munitions
   illimitées** ; il n'y a plus de pickup d'arme. Le tir n'a **pas de visuel** :
   seule la grenade part, sans canon dessiné.
-- Une **carte plein écran** (`src/game/map.rs`), ouverte et fermée par `M` : la
-  planète entière, les astéroïdes en points, le joueur en point (plus gros, plaqué
-  sur le bord s'il sort du cadre). Une seconde caméra de rendu (`RenderLayers`)
-  la dessine par-dessus, sur un fond opaque : décor masqué. Carte ouverte, le
-  monde continue de tourner (les astéroïdes orbitent) mais les commandes du
-  joueur sont **verrouillées**. L'orientation est **fixe** (planète immobile).
+- Deux **vues de radar** (`src/game/map.rs`) : une **carte plein écran** ouverte
+  et fermée par `M`, et une **minimap circulaire** permanente en haut à droite.
+  Les deux montrent la planète entière, les astéroïdes en points et le joueur en
+  point (plus gros, plaqué sur le bord s'il sort du cadre) ; orientation **fixe**
+  (planète immobile), monde qui continue de tourner, commandes **verrouillées**
+  seulement sur `M`. Chaque vue a sa **seconde caméra** (`RenderLayers`) et son
+  propre jeu de points — la taille écran d'un point dépend de l'échelle de sa
+  caméra, et la minimap a une échelle bien plus grande. La carte plein écran
+  s'affiche sur un fond opaque (décor masqué) ; la minimap, elle, ne clear pas :
+  son disque opaque dessine le cercle dans le coin et les coins du viewport
+  laissent voir le jeu. `M` **masque** la minimap tant que la carte est ouverte.
 - Des **astéroïdes** petits et solides orbitent la planète
   (`src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
   altitudes variées : il faut **deux** explosions pour les détruire (20 PV, pas de

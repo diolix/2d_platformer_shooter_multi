@@ -1,25 +1,39 @@
-//! Carte plein écran du niveau, ouverte et fermée par `M`.
+//! Carte du niveau, en deux vues : une **carte plein écran** (`M`) et une
+//! **minimap circulaire** permanente en haut à droite.
 //!
-//! La carte est une **seconde caméra** (`order 1`) qui rend tout l'écran quand
-//! elle est active, sur la couche de rendu [`MAP_LAYER`] : la caméra de jeu
-//! (couche `0`) ne voit donc ni le disque de la planète ni les points qu'on
-//! dessine ici. La caméra de jeu est simplement mise en veille pendant que la
-//! carte est ouverte (`Camera::is_active`), pour ne pas rendre deux fois la même
-//! fenêtre.
+//! Les deux vues sont une **seconde caméra** dessinée par-dessus la caméra de
+//! jeu, sur une couche de rendu dédiée : la caméra de jeu (couche `0`) ne voit
+//! donc ni le disque de la planète ni les points qu'on dessine ici.
 //!
-//! La caméra de la carte est **fixe** (pas de suivi, pas de rotation) : la
-//! planète reste immobile et le Nord de la carte ne bouge jamais, même si la
-//! caméra de jeu tourne avec le joueur. Le monde, lui, continue de tourner — la
-//! carte ne met rien en pause.
+//! - La **carte plein écran** ([`MAP_LAYER`], `order 2`) occupe toute la
+//!   fenêtre et n'est active que lorsque `M` l'ouvre ; la caméra de jeu est
+//!   alors mise en veille (`Camera::is_active`).
+//! - La **minimap** ([`MINIMAP_LAYER`], `order 1`) occupe un petit viewport
+//!   carré et ne **clear pas** : seul le disque opaque dessine le cercle, les
+//!   coins du viewport laissent voir le jeu. Elle est masquée tant que la carte
+//!   plein écran est ouverte.
 //!
-//! Les points sont des entités dédiées : un astéroïde a un rayon de `18 u`, soit
-//! moins d'un pixel à l'échelle de la carte, donc le rendu direct serait
-//! invisible. Chaque point recopie la `Position` de sa cible (voir
-//! [`sync_map_dots`]), et se désinsère tout seul quand la cible disparaît (un
-//! astéroïde détruit par deux explosions).
+//! Les deux caméras sont **fixes** (pas de suivi, pas de rotation) : la planète
+//! reste immobile et le Nord ne bouge jamais, même si la caméra de jeu tourne
+//! avec le joueur. Le monde, lui, continue de tourner — aucune vue ne met en
+//! pause.
+//!
+//! Un point est une entité dédiée : un astéroïde a un rayon de `18 u`, soit
+//! moins d'un pixel à l'échelle d'une vue, donc le rendu direct serait
+//! invisible. La taille écran d'un point vaut `rayon_monde / échelle_caméra`, et
+//! `Transform.scale = dot_px × échelle` : comme la minimap a une échelle bien
+//! plus grande que la carte plein écran, **chaque vue a son propre jeu de
+//! points** (un point partagé ferait moins d'un pixel sur la minimap). Chaque
+//! point recopie la `Position` de sa cible (voir [`sync_map_dots`]), et se
+//! désinsère tout seul quand la cible disparaît (un astéroïde détruit par deux
+//! explosions).
 
 use avian2d::prelude::Position;
-use bevy::{camera::visibility::RenderLayers, prelude::*, window::PrimaryWindow};
+use bevy::{
+    camera::{Viewport, visibility::RenderLayers},
+    prelude::*,
+    window::PrimaryWindow,
+};
 
 use crate::{
     game::{
@@ -31,62 +45,135 @@ use crate::{
     profile::LocalPlayerProfile,
 };
 
-/// Couche de rendu réservée à la carte.
+/// Couche de rendu réservée à la carte plein écran.
 const MAP_LAYER: usize = 1;
 
-/// Rayon couvert par la carte : surface de la planète + plafond des astéroïdes
-/// + marge.
+/// Couche de rendu réservée à la minimap.
+const MINIMAP_LAYER: usize = 2;
+
+/// Rayon couvert par les deux vues : surface de la planète + plafond des
+/// astéroïdes + marge.
 ///
 /// Contient donc **tout** l'anneau d'astéroïdes : `ASTEROID_CEILING_ALTITUDE`
 /// (`1200 u`) est la hauteur maximale qu'un rocher peut atteindre.
 pub(crate) const MAP_RADIUS: f32 = PLANET_RADIUS + ASTEROID_CEILING_ALTITUDE + 300.;
 
-/// Rayon à l'écran d'un point d'astéroïde, en pixels logiques.
+/// Rayon à l'écran d'un point d'astéroïde sur la carte plein écran, en pixels
+/// logiques.
 const ASTEROID_DOT_PX: f32 = 3.;
 
-/// Rayon à l'écran du point du joueur, en pixels logiques.
+/// Rayon à l'écran du point du joueur sur la carte plein écran, en pixels
+/// logiques.
 const PLAYER_DOT_PX: f32 = 6.;
 
-/// Couleur de fond de la carte : la même que la caméra de jeu.
+/// Côté du viewport **logique** de la minimap, en pixels.
+const MINIMAP_SIZE_PX: f32 = 200.;
+
+/// Marge entre la minimap et les bords de la fenêtre, en pixels logiques.
+const MINIMAP_MARGIN_PX: f32 = 16.;
+
+/// Rayon à l'écran d'un point d'astéroïde sur la minimap.
+///
+/// Plus petit que sur la carte plein écran : à 200 px, l'anneau n'est large que
+/// d'une vingtaine de pixels et 320 rochers s'y pressent. Point de réglage
+/// visuel.
+const MINIMAP_ASTEROID_DOT_PX: f32 = 1.;
+
+/// Rayon à l'écran du point du joueur sur la minimap.
+const MINIMAP_PLAYER_DOT_PX: f32 = 3.;
+
+/// Épaisseur du contour circulaire de la minimap, en pixels.
+const MINIMAP_RING_PX: f32 = 1.5;
+
+/// Échelle de la minimap : son viewport **logique** vaut toujours
+/// `MINIMAP_SIZE_PX` quelle que soit la fenêtre, donc son échelle est une
+/// constante (contrairement à la carte plein écran, qui dépend de la fenêtre).
+const MINIMAP_SCALE: f32 = 2. * MAP_RADIUS / MINIMAP_SIZE_PX;
+
+/// Couleur de fond de la carte plein écran : la même que la caméra de jeu.
 const MAP_BACKGROUND: Color = Color::srgb(0.05, 0.06, 0.09);
+
+/// Couleur du disque de la minimap, légèrement plus claire que la carte plein
+/// écran pour la détacher du jeu.
+const MINIMAP_BACKGROUND: Color = Color::srgb(0.09, 0.10, 0.14);
+
+/// Couleur du contour circulaire de la minimap.
+const MINIMAP_RING_COLOR: Color = Color::srgb(0.50, 0.55, 0.65);
 
 pub struct MapPlugin;
 
 impl Plugin for MapPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MapState>()
-            .add_systems(Startup, (spawn_map_camera, spawn_map_planet))
+            .add_systems(
+                Startup,
+                (
+                    spawn_map_camera,
+                    spawn_map_planet,
+                    spawn_minimap_camera,
+                    spawn_minimap_disc,
+                ),
+            )
             .add_systems(
                 Update,
-                (toggle_map, update_map_camera_scale, sync_map_dots),
+                (
+                    toggle_map,
+                    update_map_camera_scale,
+                    update_minimap_viewport,
+                    sync_map_dots,
+                ),
             )
             // Les points sont créés en observant leurs cibles : aucun système de
-            // spawn à ordonner, et un astéroïde ne peut pas exister sans son
-            // point.
+            // spawn à ordonner, et un astéroïde ne peut pas exister sans ses
+            // points.
             .add_observer(on_spawn_asteroid_map_dot)
             .add_observer(on_spawn_player_map_dot);
     }
 }
 
-/// État de la carte. `open` pilote l'activité des deux caméras et le
+/// État de la carte plein écran. `open` pilote l'activité des caméras et le
 /// verrouillage des commandes (voir `input::update_local_input`).
 #[derive(Debug, Default, Resource)]
 pub struct MapState {
     pub open: bool,
 }
 
-/// Marqueur de la caméra de la carte (la caméra de jeu porte
+/// Marqueur de la caméra de la carte plein écran (la caméra de jeu porte
 /// `camera::GameCamera`).
 #[derive(Debug, Component)]
 struct MapCamera;
 
-/// Point de la carte qui recopie la `Position` de `target`.
+/// Marqueur de la caméra de la minimap.
+#[derive(Debug, Component)]
+struct MinimapCamera;
+
+/// Quelle vue porte un point. Chaque vue a la sienne car leurs échelles
+/// diffèrent (voir la doc du module).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RadarView {
+    /// Carte plein écran (`MAP_LAYER`).
+    Full,
+    /// Minimap (`MINIMAP_LAYER`).
+    Mini,
+}
+
+impl RadarView {
+    fn layer(self) -> usize {
+        match self {
+            RadarView::Full => MAP_LAYER,
+            RadarView::Mini => MINIMAP_LAYER,
+        }
+    }
+}
+
+/// Point d'une vue qui recopie la `Position` de `target`.
 #[derive(Debug, Component)]
 struct MapDot {
     target: Entity,
     /// Point du joueur : il est plaqué sur le bord s'il sort du cadre, et il est
     /// plus gros que les astéroïdes.
     clamp: bool,
+    view: RadarView,
 }
 
 fn spawn_map_camera(mut commands: Commands) {
@@ -98,7 +185,9 @@ fn spawn_map_camera(mut commands: Commands) {
     commands.spawn((
         Camera2d,
         Camera {
-            order: 1,
+            // Au-dessus de la minimap : la carte plein écran est opaque et la
+            // recouvre entièrement quand elle est active.
+            order: 2,
             clear_color: ClearColorConfig::Custom(MAP_BACKGROUND),
             // Désactivée au démarrage : le jeu s'affiche tant qu'on n'a pas
             // appuyé sur `M`.
@@ -113,7 +202,8 @@ fn spawn_map_camera(mut commands: Commands) {
     ));
 }
 
-/// Disque de la planète sur la carte, à la même échelle que dans le monde.
+/// Disque de la planète sur la carte plein écran, à la même échelle que dans le
+/// monde.
 fn spawn_map_planet(
     mut commands: Commands,
     visuals: Res<Visuals>,
@@ -131,6 +221,79 @@ fn spawn_map_planet(
             scale: Vec3::splat(PLANET_RADIUS / PLANET_BASE_RADIUS),
             ..default()
         },
+    ));
+}
+
+/// Caméra de la minimap : petit viewport carré en haut à droite, sans clear
+/// (les coins laissent voir le jeu, seul le disque dessine le cercle).
+fn spawn_minimap_camera(mut commands: Commands) {
+    let mut projection = OrthographicProjection::default_2d();
+    projection.scale = MINIMAP_SCALE;
+
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 1,
+            // Pas de clear : le fond de la minimap est le disque opaque, et les
+            // coins du viewport carré restent transparents.
+            clear_color: ClearColorConfig::None,
+            // Toujours active : `toggle_map` l'éteint tant que la carte plein
+            // écran est ouverte.
+            is_active: true,
+            viewport: Some(Viewport::default()),
+            ..default()
+        },
+        Projection::Orthographic(projection),
+        Msaa::Sample4,
+        RenderLayers::layer(MINIMAP_LAYER),
+        Transform::from_xyz(0., 0., 0.),
+        MinimapCamera,
+    ));
+}
+
+/// Fond opaque, planète et contour de la minimap, tous fixes.
+///
+/// Le disque de fond a exactement `MAP_RADIUS` de rayon : il remplit le cercle
+/// inscrit du viewport carré, dont les coins restent transparents.
+fn spawn_minimap_disc(
+    mut commands: Commands,
+    visuals: Res<Visuals>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    commands.spawn((
+        Mesh2d(visuals.map_dot_mesh.clone()),
+        MeshMaterial2d(materials.add(ColorMaterial::from(MINIMAP_BACKGROUND))),
+        RenderLayers::layer(MINIMAP_LAYER),
+        Transform {
+            translation: vec3(0., 0., -1.),
+            scale: Vec3::splat(MAP_RADIUS),
+            ..default()
+        },
+    ));
+
+    commands.spawn((
+        Mesh2d(visuals.planet_mesh.clone()),
+        MeshMaterial2d(materials.add(ColorMaterial::from(PLANET_COLOR))),
+        RenderLayers::layer(MINIMAP_LAYER),
+        Transform {
+            translation: vec3(0., 0., -0.5),
+            scale: Vec3::splat(PLANET_RADIUS / PLANET_BASE_RADIUS),
+            ..default()
+        },
+    ));
+
+    // Contour : anneau de rayon extérieur `MAP_RADIUS`, construit en unités
+    // monde pour la minimap (son échelle est constante).
+    let ring = meshes.add(Annulus::new(
+        MAP_RADIUS - MINIMAP_RING_PX * MINIMAP_SCALE,
+        MAP_RADIUS,
+    ));
+    commands.spawn((
+        Mesh2d(ring),
+        MeshMaterial2d(materials.add(ColorMaterial::from(MINIMAP_RING_COLOR))),
+        RenderLayers::layer(MINIMAP_LAYER),
+        Transform::from_xyz(0., 0., 1.),
     ));
 }
 
@@ -164,6 +327,7 @@ fn on_spawn_player_map_dot(
     );
 }
 
+/// Crée les deux points (carte plein écran et minimap) d'une cible.
 fn spawn_map_dot(
     commands: &mut Commands,
     mesh: &Handle<Mesh>,
@@ -171,17 +335,24 @@ fn spawn_map_dot(
     target: Entity,
     clamp: bool,
 ) {
-    commands.spawn((
-        Mesh2d(mesh.clone()),
-        MeshMaterial2d(material.clone()),
-        RenderLayers::layer(MAP_LAYER),
-        Transform::default(),
-        MapDot { target, clamp },
-    ));
+    for view in [RadarView::Full, RadarView::Mini] {
+        commands.spawn((
+            Mesh2d(mesh.clone()),
+            MeshMaterial2d(material.clone()),
+            RenderLayers::layer(view.layer()),
+            Transform::default(),
+            MapDot {
+                target,
+                clamp,
+                view,
+            },
+        ));
+    }
 }
 
-/// `M` bascule la carte. La caméra de jeu s'éteint quand la carte s'allume, et
-/// inversement : une seule des deux rend la fenêtre à la fois.
+/// `M` bascule la carte plein écran. La caméra de jeu et la minimap s'éteignent
+/// quand la carte s'allume, et inversement : une seule vue plein écran rend la
+/// fenêtre à la fois.
 fn toggle_map(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<MapState>,
@@ -215,17 +386,39 @@ fn update_map_camera_scale(
     }
 }
 
+/// Replace le viewport carré de la minimap en haut à droite, à chaque frame
+/// (réagit au redimensionnement et au changement de facteur d'échelle).
+fn update_minimap_viewport(
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<&mut Camera, With<MinimapCamera>>,
+) {
+    let (position, size) = minimap_viewport(
+        window.physical_width(),
+        window.physical_height(),
+        window.scale_factor(),
+    );
+
+    for mut camera in &mut cameras {
+        camera.viewport = Some(Viewport {
+            physical_position: position,
+            physical_size: size,
+            depth: 0.0..1.0,
+        });
+    }
+}
+
 /// Recopie la position de chaque cible dans son point, et désinsère un point
 /// dont la cible a disparu (astéroïde détruit).
+///
+/// L'échelle et la taille de point dépendent de la vue : la carte plein écran
+/// suit la fenêtre, la minimap a une échelle constante.
 fn sync_map_dots(
     mut commands: Commands,
     window: Single<&Window, With<PrimaryWindow>>,
     targets: Query<&Position>,
     mut dots: Query<(Entity, &MapDot, &mut Transform)>,
 ) {
-    let Some(scale) = map_scale(window_size(*window)) else {
-        return;
-    };
+    let full_scale = map_scale(window_size(*window));
 
     for (entity, dot, mut transform) in &mut dots {
         let Ok(position) = targets.get(dot.target) else {
@@ -233,10 +426,34 @@ fn sync_map_dots(
             continue;
         };
 
-        let (position, dot_px, z) = if dot.clamp {
-            (clamp_to_edge(position.0, MAP_RADIUS), PLAYER_DOT_PX, 2.)
+        let (scale, dot_px, z) = match dot.view {
+            RadarView::Full => {
+                // Sans taille de fenêtre, l'échelle de la carte plein écran
+                // n'existe pas encore : on laisse ses points en place.
+                let Some(scale) = full_scale else {
+                    continue;
+                };
+                let dot_px = if dot.clamp {
+                    PLAYER_DOT_PX
+                } else {
+                    ASTEROID_DOT_PX
+                };
+                (scale, dot_px, if dot.clamp { 2. } else { 1. })
+            }
+            RadarView::Mini => {
+                let dot_px = if dot.clamp {
+                    MINIMAP_PLAYER_DOT_PX
+                } else {
+                    MINIMAP_ASTEROID_DOT_PX
+                };
+                (MINIMAP_SCALE, dot_px, if dot.clamp { 0.5 } else { 0. })
+            }
+        };
+
+        let position = if dot.clamp {
+            clamp_to_edge(position.0, MAP_RADIUS)
         } else {
-            (position.0, ASTEROID_DOT_PX, 1.)
+            position.0
         };
 
         transform.translation = vec3(position.x, position.y, z);
@@ -250,8 +467,8 @@ fn window_size(window: &Window) -> Vec2 {
     Vec2::new(window.width(), window.height())
 }
 
-/// Échelle de la caméra de la carte : la plus petite dimension de la fenêtre
-/// doit couvrir `MAP_RADIUS` de chaque côté du centre.
+/// Échelle de la caméra de la carte plein écran : la plus petite dimension de la
+/// fenêtre doit couvrir `MAP_RADIUS` de chaque côté du centre.
 ///
 /// `None` tant que la fenêtre n'a pas de taille (première frame).
 fn map_scale(window_size: Vec2) -> Option<f32> {
@@ -259,8 +476,25 @@ fn map_scale(window_size: Vec2) -> Option<f32> {
     (smallest > 0.).then(|| 2. * MAP_RADIUS / smallest)
 }
 
-/// Ramène un point hors cadre sur le bord du disque de la carte, sans changer
-/// sa direction : on garde ainsi l'information « de quel côté est le joueur ».
+/// Position et taille **physiques** du viewport de la minimap : un carré de
+/// `MINIMAP_SIZE_PX` logiques dans le coin haut-droit, à `MINIMAP_MARGIN_PX` du
+/// bord.
+///
+/// Sur une fenêtre plus petite que la minimap, le carré est réduit pour tenir
+/// dans la fenêtre (l'échelle constante n'y inscrit alors plus exactement le
+/// disque : cas limite, la carte déborde un peu).
+fn minimap_viewport(physical_width: u32, physical_height: u32, scale_factor: f32) -> (UVec2, UVec2) {
+    let requested = (MINIMAP_SIZE_PX * scale_factor).round() as u32;
+    let size = requested.min(physical_width).min(physical_height).max(1);
+    let margin = (MINIMAP_MARGIN_PX * scale_factor).round() as u32;
+
+    let x = physical_width.saturating_sub(size).saturating_sub(margin);
+    let y = margin.min(physical_height.saturating_sub(size));
+    (UVec2::new(x, y), UVec2::splat(size))
+}
+
+/// Ramène un point hors cadre sur le bord du disque, sans changer sa direction :
+/// on garde ainsi l'information « de quel côté est le joueur ».
 fn clamp_to_edge(position: Vec2, radius: f32) -> Vec2 {
     let length = position.length();
     if length <= radius {
@@ -274,7 +508,7 @@ fn clamp_to_edge(position: Vec2, radius: f32) -> Vec2 {
 mod tests {
     use super::*;
 
-    /// Le cadre de la carte doit contenir tout l'anneau d'astéroïdes.
+    /// Le cadre des deux vues doit contenir tout l'anneau d'astéroïdes.
     #[test]
     fn map_radius_covers_the_asteroid_belt() {
         assert!(
@@ -304,6 +538,39 @@ mod tests {
         assert_eq!(map_scale(Vec2::new(0., 720.)), None);
     }
 
+    /// Le viewport logique de la minimap vaut toujours `MINIMAP_SIZE_PX`, donc
+    /// son échelle constante inscrit exactement le disque de rayon `MAP_RADIUS`.
+    #[test]
+    fn minimap_scale_inscribes_the_whole_belt() {
+        let half_extent = MINIMAP_SCALE * MINIMAP_SIZE_PX / 2.;
+        assert!(
+            (half_extent - MAP_RADIUS).abs() < 1e-2,
+            "demi-champ {half_extent} ≠ {MAP_RADIUS}"
+        );
+    }
+
+    /// La minimap se pose en haut à droite, à la marge demandée, et grossit avec
+    /// le facteur d'échelle.
+    #[test]
+    fn minimap_viewport_sits_in_the_top_right() {
+        let (position, size) = minimap_viewport(1280, 720, 1.);
+        assert_eq!(size, UVec2::splat(200));
+        assert_eq!(position, UVec2::new(1280 - 200 - 16, 16));
+
+        let (position, size) = minimap_viewport(2560, 1440, 2.);
+        assert_eq!(size, UVec2::splat(400));
+        assert_eq!(position, UVec2::new(2560 - 400 - 32, 32));
+    }
+
+    /// Sur une fenêtre plus petite que la minimap, le carré est réduit et reste
+    /// dans la fenêtre.
+    #[test]
+    fn minimap_viewport_fits_a_tiny_window() {
+        let (position, size) = minimap_viewport(100, 100, 1.);
+        assert_eq!(size, UVec2::splat(100));
+        assert_eq!(position, UVec2::ZERO);
+    }
+
     /// Un point dans le cadre ne bouge pas ; un point dehors est ramené sur le
     /// bord, dans la même direction et à la bonne distance.
     #[test]
@@ -317,10 +584,12 @@ mod tests {
         assert!(clamped.normalize().dot(outside.normalize()) > 0.9999);
     }
 
-    /// Le point du joueur est plus gros que celui d'un astéroïde.
+    /// Le point du joueur est plus gros que celui d'un astéroïde, dans les deux
+    /// vues.
     #[test]
     fn the_player_dot_is_the_bigger_one() {
         assert!(PLAYER_DOT_PX > ASTEROID_DOT_PX);
+        assert!(MINIMAP_PLAYER_DOT_PX > MINIMAP_ASTEROID_DOT_PX);
     }
 
     /// Un point suit sa cible, et se désinsère quand la cible disparaît.
@@ -338,7 +607,14 @@ mod tests {
             .id();
         let dot = app
             .world_mut()
-            .spawn((Transform::default(), MapDot { target, clamp: false }))
+            .spawn((
+                Transform::default(),
+                MapDot {
+                    target,
+                    clamp: false,
+                    view: RadarView::Full,
+                },
+            ))
             .id();
 
         app.update();
@@ -355,7 +631,38 @@ mod tests {
         );
     }
 
-    /// `M` bascule l'état et l'activité des deux caméras.
+    /// Les points de la minimap prennent l'échelle constante de la minimap, pas
+    /// celle de la carte plein écran.
+    #[test]
+    fn minimap_dots_use_the_minimap_scale() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Update, sync_map_dots);
+
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+
+        let target = app.world_mut().spawn(Position(Vec2::new(100., 0.))).id();
+        let dot = |clamp| MapDot {
+            target,
+            clamp,
+            view: RadarView::Mini,
+        };
+        let asteroid = app
+            .world_mut()
+            .spawn((Transform::default(), dot(false)))
+            .id();
+        let player = app.world_mut().spawn((Transform::default(), dot(true))).id();
+
+        app.update();
+
+        let scale = |entity| app.world().get::<Transform>(entity).unwrap().scale.x;
+        assert!((scale(asteroid) - MINIMAP_ASTEROID_DOT_PX * MINIMAP_SCALE).abs() < 1e-3);
+        assert!((scale(player) - MINIMAP_PLAYER_DOT_PX * MINIMAP_SCALE).abs() < 1e-3);
+    }
+
+    /// `M` bascule l'état et l'activité des caméras : la carte plein écran
+    /// s'allume, la caméra de jeu et la minimap s'éteignent ; `M` de nouveau
+    /// rétablit la situation.
     #[test]
     fn toggle_map_switches_the_cameras() {
         let mut app = App::new();
@@ -364,7 +671,8 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .add_systems(Update, toggle_map);
 
-        // Reproduit `spawn_map_camera` : la carte naît éteinte.
+        // Reproduit `spawn_map_camera` et `spawn_minimap_camera` : la carte naît
+        // éteinte, la minimap allumée.
         let game_camera = app.world_mut().spawn(Camera::default()).id();
         let map_camera = app
             .world_mut()
@@ -376,10 +684,17 @@ mod tests {
                 MapCamera,
             ))
             .id();
+        let minimap_camera = app
+            .world_mut()
+            .spawn((Camera::default(), MinimapCamera))
+            .id();
+
+        let active = |app: &App, entity| app.world().get::<Camera>(entity).unwrap().is_active;
 
         app.update();
-        assert!(app.world().get::<Camera>(game_camera).unwrap().is_active);
-        assert!(!app.world().get::<Camera>(map_camera).unwrap().is_active);
+        assert!(active(&app, game_camera));
+        assert!(!active(&app, map_camera));
+        assert!(active(&app, minimap_camera));
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -387,7 +702,22 @@ mod tests {
         app.update();
 
         assert!(app.world().resource::<MapState>().open);
-        assert!(!app.world().get::<Camera>(game_camera).unwrap().is_active);
-        assert!(app.world().get::<Camera>(map_camera).unwrap().is_active);
+        assert!(!active(&app, game_camera));
+        assert!(active(&app, map_camera));
+        assert!(!active(&app, minimap_camera), "la minimap se masque sous M");
+
+        // `reset_all` simule le relâchement de `M` (`clear` ne vide que les
+        // « just pressed », pas l'ensemble des touches pressées).
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::KeyM);
+        }
+        app.update();
+
+        assert!(!app.world().resource::<MapState>().open);
+        assert!(active(&app, game_camera));
+        assert!(!active(&app, map_camera));
+        assert!(active(&app, minimap_camera));
     }
 }
