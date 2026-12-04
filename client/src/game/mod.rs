@@ -2,7 +2,7 @@ use avian2d::prelude::*;
 use bevy::prelude::*;
 
 use crate::game::{
-    asteroid::{AsteroidPlugin, spawn_asteroid_ring},
+    asteroid::{AsteroidPlugin, spawn_asteroids},
     explosion::ExplosionPlugin,
     gravity::{GravityPlugin, Orbit},
     player::{PLAYER_RADIUS, PlayerPlugin, SpawnPlayer},
@@ -107,8 +107,9 @@ fn setup_level(mut commands: Commands) {
         color: PLANET_COLOR,
     });
 
-    // Anneau d'astéroïdes destructibles autour de la planète (game::asteroid).
-    spawn_asteroid_ring(&mut commands, PLANET_CENTER);
+    // Astéroïdes destructibles (amas + solitaires) autour de la planète
+    // (game::asteroid).
+    spawn_asteroids(&mut commands, PLANET_CENTER);
 }
 
 #[derive(Debug, Event)]

@@ -11,7 +11,7 @@ A single-player 2D physics‑based platformer shooter written in Rust with Bevy.
   - Affected by external forces
   - Aim and shoot with a weapon
 - The player always spawns with a single weapon, the **Grenade launcher (yellow)**, and has unlimited ammo (no more weapon pickups): physical projectile that explodes on impact, damaging and pushing nearby objects
-- Small solid **asteroids** orbit the single (large) planet of the level; a single grenade explosion destroys one (no respawn), and the player standing on one is carried along with it
+- Small solid **asteroids** orbit the single (large) planet of the level, as dense clusters and as lone rocks at varying altitudes; a single grenade explosion destroys one (no respawn), and the player standing on one is carried along with it. Their layout is deterministic (index hash, no RNG)
 - Dying respawns the player at the level start after a short delay
 
 ## Project Structure

@@ -17,10 +17,12 @@
   Hanabi) : le joueur en est équipé au spawn et tire avec des **munitions
   illimitées** ; il n'y a plus de pickup d'arme.
 - Des **astéroïdes** petits et solides orbitent la planète
-  (`client/src/game/asteroid.rs`) : une explosion les détruit (10 PV, pas de
-  respawn). Corps `RigidBody::Kinematic` pilotés par `LinearVelocity` ; le joueur
-  posé dessus est **transporté** (sa vitesse propre + celle du support, voir
-  `client/src/game/player.rs`).
+  (`client/src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
+  altitudes variées : une explosion les détruit (10 PV, pas de respawn). Corps
+  `RigidBody::Kinematic` pilotés par `LinearVelocity` ; le joueur posé dessus est
+  **transporté** (sa vitesse propre + celle du support, voir
+  `client/src/game/player.rs`). Le « hasard » de la répartition est un **hash**
+  déterministe, pas un RNG (`bevy_rand` est retiré).
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
 - **Aucun fichier d'asset.** Tous les visuels sont des placeholders procéduraux

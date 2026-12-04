@@ -30,25 +30,62 @@ use crate::game::{
 /// ajouté par `PhysicsPlugins::default()`) balaie le trajet et empêche la
 /// grenade de traverser, même un rocher plus petit que le pas du projectile.
 /// Voir le test `grenade_does_not_tunnel_through_asteroid`.
-pub(crate) const ASTEROID_RADIUS: f32 = 30.;
+pub(crate) const ASTEROID_RADIUS: f32 = 18.;
 
 /// Points de vie d'un astéroïde : une seule explosion le détruit.
 pub(crate) const ASTEROID_MAX_HP: f32 = 10.;
 
-/// Nombre d'astéroïdes de l'anneau.
-pub(crate) const ASTEROID_COUNT: usize = 32;
+/// Amas : nombre d'amas, et rochers par amas.
+pub(crate) const ASTEROID_CLUSTER_COUNT: usize = 12;
+pub(crate) const ASTEROID_CLUSTER_SIZE: usize = 10;
 
-/// Distance de l'anneau au centre de la planète : juste au-dessus de la surface
-/// (le bord interne est à `PLANET_RADIUS + 200 - ASTEROID_RADIUS` = `5290`, un
-/// peu plus haut que le spawn du joueur à `5180`), et dans le champ de gravité
-/// (`gravity_field_radius` = `10000`).
-pub(crate) const ASTEROID_RING_RADIUS: f32 = PLANET_RADIUS + 200.;
+/// Grille implicite d'un amas : ses membres se posent sur une grille
+/// `COLS × ROWS` (capacité `12 > ASTEROID_CLUSTER_SIZE`) avec un peu de jeu.
+///
+/// Sans grille, un tirage purement aléatoire finit toujours par produire une
+/// paire quasi confondue (mesuré : `5 u` d'écart pour un diamètre de `36`) ; la
+/// grille garantit des rochers distincts.
+const ASTEROID_CLUSTER_COLS: usize = 4;
+const ASTEROID_CLUSTER_ROWS: usize = 3;
+
+/// Jeu appliqué à chaque membre sur sa cellule de grille, en fraction de la
+/// taille de cellule. Assez grand pour casser la régularité, assez petit pour ne
+/// pas rapprocher deux voisins (`0.35 × cellule` reste sous `cellule / 2`).
+const ASTEROID_CLUSTER_JITTER: f32 = 0.35;
+
+/// Rochers solitaires, répartis sur tout l'anneau.
+pub(crate) const ASTEROID_LONE_COUNT: usize = 40;
+
+/// Nombre total d'astéroïdes : `12 × 10 + 40 = 160`.
+pub(crate) const ASTEROID_COUNT: usize =
+    ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE + ASTEROID_LONE_COUNT;
+
+/// Bande d'altitude : distance au-dessus de la surface où vivent les rochers.
+///
+/// Le minimum (`120`) garde le bord inférieur au-dessus de la surface
+/// (`ASTEROID_MIN_ALTITUDE > ASTEROID_RADIUS`) ; le maximum (`900`) reste dans le
+/// champ de gravité (`gravity_field_radius` = `10000`, soit `5120 + 900 = 6020`).
+pub(crate) const ASTEROID_MIN_ALTITUDE: f32 = 120.;
+pub(crate) const ASTEROID_MAX_ALTITUDE: f32 = 900.;
+
+/// Dispersion d'un amas autour de son centre : écart angulaire (radians) et
+/// d'altitude.
+///
+/// Calibrés pour que `ASTEROID_CLUSTER_SIZE` rochers forment une **grappe** et
+/// pas une traînée : avec `4 × 3` cellules, `0.05 rad` ≈ `281 u` de large et
+/// `200 u` de haut donnent des cellules d'environ `70 u`, soit ~`45 u` entre les
+/// deux rochers les plus proches — distincts (diamètre `36 u`) sans être
+/// dispersés. Doit rester très petit devant l'écart entre deux amas
+/// (`TAU / ASTEROID_CLUSTER_COUNT` ≈ `0.52`).
+pub(crate) const ASTEROID_CLUSTER_ANGLE_SPREAD: f32 = 0.05;
+pub(crate) const ASTEROID_CLUSTER_ALTITUDE_SPREAD: f32 = 200.;
 
 /// Période de révolution, en secondes simulées.
 ///
-/// Lente à dessein : à `ASTEROID_RING_RADIUS`, la vitesse tangentielle vaut
-/// `2π × 5320 / 600` ≈ `56 u/s`, très en dessous de la vitesse maximale du
-/// joueur (`450 u/s`), qui peut donc rester posé dessus.
+/// Lente et **identique pour tous** : à `PLANET_RADIUS + 200`, la vitesse
+/// tangentielle vaut `2π × 5320 / 600` ≈ `56 u/s`, très en dessous de la vitesse
+/// maximale du joueur (`450 u/s`), qui peut donc rester posé dessus. Comme la
+/// vitesse angulaire est commune, les amas se déplacent sans se déformer.
 pub(crate) const ASTEROID_ORBIT_PERIOD: f32 = 600.;
 
 pub struct AsteroidPlugin;
@@ -89,20 +126,108 @@ pub struct AsteroidTakeDamage {
     pub amount: f32,
 }
 
-/// Positions d'un anneau régulier autour de `center`.
-///
-/// Fonction pure : les positions sont déterministes (pas de RNG, `bevy_rand` a
-/// été retiré du projet), donc testables sans lancer l'app.
-pub(crate) fn asteroid_ring_positions(center: Vec2) -> [Vec2; ASTEROID_COUNT] {
-    core::array::from_fn(|i| {
-        let angle = i as f32 / ASTEROID_COUNT as f32 * TAU;
-        center + Vec2::new(angle.cos(), angle.sin()) * ASTEROID_RING_RADIUS
-    })
+/// Place d'un astéroïde sur son orbite : un angle et une altitude au-dessus de
+/// la surface.
+#[derive(Debug, Clone, Copy)]
+struct OrbitalSlot {
+    angle: f32,
+    altitude: f32,
 }
 
-/// Émet les `SpawnAsteroid` d'un anneau régulier autour de `center`.
-pub(crate) fn spawn_asteroid_ring(commands: &mut Commands, center: Vec2) {
-    for position in asteroid_ring_positions(center) {
+impl OrbitalSlot {
+    /// Position sur l'orbite, pour un centre donné.
+    fn position(self, center: Vec2) -> Vec2 {
+        let radius = PLANET_RADIUS + self.altitude;
+        center + Vec2::new(self.angle.cos(), self.angle.sin()) * radius
+    }
+}
+
+/// Flottant déterministe dans `[0, 1)` tiré d'un entier.
+///
+/// Le projet n'a pas de RNG (`bevy_rand` a été retiré) : on **hache** l'entier au
+/// lieu de tirer un nombre. Le « hasard » est donc reproductible à l'identique
+/// d'une exécution à l'autre (uniquement des opérations entières), et le niveau
+/// reste testable.
+fn rand01(seed: u32) -> f32 {
+    let mut x = seed.wrapping_add(0x9e37_79b9);
+    x = (x ^ (x >> 16)).wrapping_mul(0x21f0_aaad);
+    x = (x ^ (x >> 15)).wrapping_mul(0x735a_2d97);
+    x ^= x >> 15;
+    (x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Répartition déterministe des astéroïdes : des amas denses et des solitaires,
+/// à des altitudes variées.
+///
+/// Fonction pure (pas de RNG, pas d'accès au monde) : directement testable.
+fn asteroid_slots() -> Vec<OrbitalSlot> {
+    let mut slots = Vec::with_capacity(ASTEROID_COUNT);
+
+    // Amas : un centre par amas, réparti régulièrement sur l'anneau avec un peu
+    // de jeu, puis `ASTEROID_CLUSTER_SIZE` membres dispersés autour de lui.
+    let slot_width = TAU / ASTEROID_CLUSTER_COUNT as f32;
+    for cluster in 0..ASTEROID_CLUSTER_COUNT {
+        let seed = cluster as u32 * 2;
+        let base_angle = slot_width * cluster as f32 + (rand01(seed) - 0.5) * slot_width * 0.4;
+        let base_altitude = lerp(
+            ASTEROID_MIN_ALTITUDE + ASTEROID_CLUSTER_ALTITUDE_SPREAD / 2.,
+            ASTEROID_MAX_ALTITUDE - ASTEROID_CLUSTER_ALTITUDE_SPREAD / 2.,
+            rand01(seed + 1),
+        );
+
+        // Grille implicite + jeu : une grappe serrée, sans rochers confondus.
+        for member in 0..ASTEROID_CLUSTER_SIZE {
+            let seed = 0x1000 + (cluster * ASTEROID_CLUSTER_SIZE + member) as u32 * 2;
+            let column = member % ASTEROID_CLUSTER_COLS;
+            let row = member / ASTEROID_CLUSTER_COLS;
+
+            let angle = base_angle
+                + ((column as f32 + 0.5) / ASTEROID_CLUSTER_COLS as f32 - 0.5)
+                    * ASTEROID_CLUSTER_ANGLE_SPREAD
+                + (rand01(seed) - 0.5) * ASTEROID_CLUSTER_ANGLE_SPREAD
+                    / ASTEROID_CLUSTER_COLS as f32
+                    * ASTEROID_CLUSTER_JITTER;
+            let altitude = (base_altitude
+                + ((row as f32 + 0.5) / ASTEROID_CLUSTER_ROWS as f32 - 0.5)
+                    * ASTEROID_CLUSTER_ALTITUDE_SPREAD
+                + (rand01(seed + 1) - 0.5) * ASTEROID_CLUSTER_ALTITUDE_SPREAD
+                    / ASTEROID_CLUSTER_ROWS as f32
+                    * ASTEROID_CLUSTER_JITTER)
+                .clamp(ASTEROID_MIN_ALTITUDE, ASTEROID_MAX_ALTITUDE);
+            slots.push(OrbitalSlot { angle, altitude });
+        }
+    }
+
+    // Solitaires : répartis sur tout l'anneau, altitude libre dans la bande.
+    for lone in 0..ASTEROID_LONE_COUNT {
+        let seed = 0x5000 + lone as u32 * 2;
+        let angle = TAU * (lone as f32 + rand01(seed)) / ASTEROID_LONE_COUNT as f32;
+        let altitude = lerp(
+            ASTEROID_MIN_ALTITUDE,
+            ASTEROID_MAX_ALTITUDE,
+            rand01(seed + 1),
+        );
+        slots.push(OrbitalSlot { angle, altitude });
+    }
+
+    slots
+}
+
+/// Positions des astéroïdes autour de `center`.
+pub(crate) fn asteroid_positions(center: Vec2) -> Vec<Vec2> {
+    asteroid_slots()
+        .into_iter()
+        .map(|slot| slot.position(center))
+        .collect()
+}
+
+/// Émet les `SpawnAsteroid` des astéroïdes du niveau.
+pub(crate) fn spawn_asteroids(commands: &mut Commands, center: Vec2) {
+    for position in asteroid_positions(center) {
         commands.trigger(SpawnAsteroid {
             position,
             orbit_center: center,
@@ -194,37 +319,118 @@ mod tests {
         );
     }
 
-    /// L'anneau place `ASTEROID_COUNT` astéroïdes à `ASTEROID_RING_RADIUS` du
-    /// centre, régulièrement espacés.
+    /// Chaque astéroïde est à une altitude dans la bande, et son bord inférieur
+    /// reste strictement au-dessus de la surface.
     #[test]
-    fn ring_is_regular_and_on_the_right_radius() {
+    fn positions_are_counted_and_above_the_surface() {
         let center = Vec2::new(10., -20.);
-        let positions = asteroid_ring_positions(center);
+        let positions = asteroid_positions(center);
 
         assert_eq!(positions.len(), ASTEROID_COUNT);
 
         for position in positions {
-            let distance = (position - center).length();
+            let altitude = (position - center).length() - PLANET_RADIUS;
             assert!(
-                (distance - ASTEROID_RING_RADIUS).abs() < 0.1,
-                "distance {distance}, attendu {ASTEROID_RING_RADIUS}"
+                altitude >= ASTEROID_MIN_ALTITUDE - 0.1
+                    && altitude <= ASTEROID_MAX_ALTITUDE + 0.1,
+                "altitude hors bande : {altitude}"
             );
-        }
-
-        // Espacement régulier : la corde entre voisins est constante.
-        let first = (positions[1] - positions[0]).length();
-        for i in 1..ASTEROID_COUNT {
-            let next = (positions[(i + 1) % ASTEROID_COUNT] - positions[i]).length();
             assert!(
-                (next - first).abs() < 0.1,
-                "espacement irrégulier : {first} vs {next}"
+                altitude > ASTEROID_RADIUS,
+                "l'astéroïde mord la surface : altitude {altitude}"
             );
         }
     }
 
+    /// La répartition contient à la fois des amas denses et des solitaires.
+    ///
+    /// Triés par angle, un amas produit des écarts serrés et les zones vides des
+    /// écarts larges.
+    #[test]
+    fn distribution_has_clusters_and_lone_asteroids() {
+        let mut angles: Vec<f32> = asteroid_slots().iter().map(|slot| slot.angle).collect();
+        angles.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+        let mut gaps: Vec<f32> = (0..angles.len())
+            .map(|i| {
+                let next = if i + 1 < angles.len() {
+                    angles[i + 1]
+                } else {
+                    angles[0] + TAU
+                };
+                next - angles[i]
+            })
+            .collect();
+
+        // Amas : les écarts internes restent sous la dispersion angulaire d'un
+        // amas. On tolère la coupure à `2π` (un amas à cheval sur l'origine) et
+        // un solitaire égaré dans un amas.
+        let tight = gaps
+            .iter()
+            .filter(|gap| **gap < ASTEROID_CLUSTER_ANGLE_SPREAD * 1.1)
+            .count();
+        assert!(
+            tight >= ASTEROID_CLUSTER_COUNT * (ASTEROID_CLUSTER_SIZE - 2),
+            "trop peu d'écarts serrés ({tight}) : les amas ne ressortent pas"
+        );
+
+        // Solitaires : il reste de larges zones vides entre les amas.
+        gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let widest = gaps.last().copied().unwrap();
+        assert!(
+            widest > 0.15,
+            "aucune zone vide (écart max {widest}) : tout serait en amas"
+        );
+    }
+
+    /// Les altitudes couvrent une bonne partie de la bande.
+    #[test]
+    fn altitudes_vary_across_the_band() {
+        let slots = asteroid_slots();
+        let lo = slots.iter().map(|s| s.altitude).fold(f32::MAX, f32::min);
+        let hi = slots.iter().map(|s| s.altitude).fold(f32::MIN, f32::max);
+        let band = ASTEROID_MAX_ALTITUDE - ASTEROID_MIN_ALTITUDE;
+        assert!(
+            hi - lo > band * 0.5,
+            "altitudes trop uniformes : {lo}..{hi} sur une bande de {band}"
+        );
+    }
+
+    /// Dans un amas, deux rochers ne se superposent pas.
+    ///
+    /// `asteroid_slots` place les `ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE`
+    /// premiers emplacements en amas (les solitaires suivent) ; la grille + le
+    /// jeu garantissent qu'ils restent distincts.
+    #[test]
+    fn cluster_members_do_not_overlap() {
+        let slots = asteroid_slots();
+        let clustered = &slots[..ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE];
+
+        for (i, a) in clustered.iter().enumerate() {
+            for b in &clustered[i + 1..] {
+                let distance = a.position(Vec2::ZERO).distance(b.position(Vec2::ZERO));
+                assert!(
+                    distance > 2. * ASTEROID_RADIUS,
+                    "deux rochers d'un amas se superposent : {distance} u"
+                );
+            }
+        }
+    }
+
+    /// Les positions sont déterministes : deux appels donnent le même niveau.
+    /// C'est le remplacement du RNG (`bevy_rand` retiré) : le « hasard » est un
+    /// hash de l'index.
+    #[test]
+    fn positions_are_deterministic() {
+        assert_eq!(
+            asteroid_positions(Vec2::ZERO),
+            asteroid_positions(Vec2::ZERO)
+        );
+    }
+
     /// Un astéroïde kinématique piloté par `handle_asteroid_orbit` ne spirale
-    /// pas : son rayon reste `ASTEROID_RING_RADIUS` et il avance le long de son
-    /// cercle à la vitesse angulaire attendue.
+    /// pas : son rayon est préservé et il avance le long de son cercle à la
+    /// vitesse angulaire attendue, quelle que soit son altitude de départ.
     #[test]
     fn orbit_preserves_radius_and_advances() {
         let mut app = App::new();
@@ -236,7 +442,10 @@ mod tests {
         crate::physics::finish_avian(&mut app);
 
         let center = Vec2::ZERO;
-        let start = Vec2::new(ASTEROID_RING_RADIUS, 0.);
+        // Un astéroïde réel du niveau, à une altitude variée.
+        let start = asteroid_positions(center)[0];
+        let start_radius = start.length();
+        let start_angle = start.y.atan2(start.x);
         let asteroid = app
             .world_mut()
             .spawn((
@@ -261,15 +470,16 @@ mod tests {
         let position = app.world().get::<Position>(asteroid).unwrap().0;
         let distance = (position - center).length();
         assert!(
-            (distance - ASTEROID_RING_RADIUS).abs() < 1.0,
-            "le rayon a dérivé : {distance}"
+            (distance - start_radius).abs() < 1.0,
+            "le rayon a dérivé : {distance} au lieu de {start_radius}"
         );
 
         let angle = position.y.atan2(position.x);
+        let advanced = (angle - start_angle).rem_euclid(TAU);
         let expected = (TAU / ASTEROID_ORBIT_PERIOD) * seconds;
         assert!(
-            (angle - expected).abs() < 0.01,
-            "angle {angle}, attendu {expected}"
+            (advanced - expected).abs() < 0.01,
+            "angle avancé {advanced}, attendu {expected}"
         );
     }
 
@@ -385,7 +595,7 @@ mod tests {
             .add_plugins(AsteroidPlugin);
 
         app.world_mut().trigger(SpawnAsteroid {
-            position: Vec2::new(ASTEROID_RING_RADIUS, 0.),
+            position: asteroid_positions(Vec2::ZERO)[0],
             orbit_center: Vec2::ZERO,
         });
         app.update();
