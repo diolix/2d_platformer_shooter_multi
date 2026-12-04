@@ -359,3 +359,19 @@ fn y_flip(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Le joueur atteint sa vitesse maximale au sol en 10 ticks.
+    ///
+    /// C'est le ratio `vitesse max / accélération` de la référence : il doit
+    /// rester à 10 quand on rééquilibre le rythme (sinon l'accélération ou la
+    /// vitesse max a été oubliée dans l'échelle ×15).
+    #[test]
+    fn ground_max_speed_is_ten_ticks_of_acceleration() {
+        assert_eq!(GROUND_MAX_SPEED / GROUND_ACCELERATION, 10.);
+        assert_eq!(AIR_MAX_SPEED / AIR_ACCELERATION, 10.);
+    }
+}

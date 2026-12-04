@@ -205,4 +205,59 @@ mod tests {
             "l'orbiteur doit être tiré vers la planète, vitesse = {velocity:?}"
         );
     }
+
+    /// Une seconde simulée de gravité ajoute `force / masse` à la vitesse.
+    ///
+    /// La force est intégrée `F/m × dt` à chaque tick ; sur 60 ticks de
+    /// `1/60 s`, la somme vaut exactement `F/m`. Ce test lie la valeur réelle de
+    /// `gravity_intensity` (×225) au pas de temps : une échelle oubliée quelque
+    /// part le fait échouer.
+    #[test]
+    fn one_second_of_gravity_adds_force_over_mass() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(GravityPlugin);
+        finish_avian(&mut app);
+
+        // Valeur réellement utilisée par la planète 1 (`game::mod`).
+        let force = 2025000.;
+        let orbiter = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::circle(1.),
+                Position(Vec2::ZERO),
+                Rotation::default(),
+                Orbiter::new(0.),
+            ))
+            .id();
+        // Planète très loin : le champ conserve la même direction et l'orbiteur
+        // accélère en ligne droite sans jamais la dépasser (le test porterait sur
+        // un régime d'oscillation sinon).
+        app.world_mut().spawn((
+            Orbit {
+                force_intensity: force,
+                distance_modifier: 0.,
+                field_radius: 1e8,
+            },
+            Position(Vec2::new(0., 1e7)),
+        ));
+
+        for _ in 0..60 {
+            fixed_step(&mut app);
+        }
+
+        let inverse_mass = app.world().get::<ComputedMass>(orbiter).unwrap().inverse();
+        let velocity = app.world().get::<LinearVelocity>(orbiter).unwrap().0;
+        let expected = force * inverse_mass;
+        assert!(
+            (velocity.length() - expected).abs() < expected * 1e-3,
+            "vitesse {:?}, attendu {:?}",
+            velocity.length(),
+            expected
+        );
+    }
 }

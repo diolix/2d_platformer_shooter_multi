@@ -53,7 +53,9 @@ pub struct PhysicsPlugin {
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(PhysicsPlugins::default().set(PhysicsInterpolationPlugin::interpolate_all()))
+        app.add_plugins(
+            PhysicsPlugins::default().set(PhysicsInterpolationPlugin::interpolate_all()),
+        )
             // `FIXED_DT` est la seule source du pas : le plugin règle lui-même
             // `Time<Fixed>` (Bevy vaut `1/64` par défaut), pour que la config et
             // les tests headless partagent exactement la même cadence.
@@ -140,6 +142,44 @@ mod tests {
             "position {:?}, attendu {:?}",
             position.0,
             expected
+        );
+    }
+
+    /// 60 ticks fixes = 1 seconde simulée.
+    ///
+    /// Un corps libre de vitesse `v` parcourt donc exactement `v` unités en
+    /// 60 ticks. C'est l'invariant de cadence : il échouerait si Avian faisait
+    /// plus d'un pas par tick, ou si le pas n'était pas `FIXED_DT`.
+    #[test]
+    fn sixty_ticks_is_one_simulated_second() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(PhysicsPlugin {
+            show_debug_gizmo: false,
+        });
+        finish_avian(&mut app);
+
+        let speed = Vec2::new(60., 0.);
+        let entity = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::circle(1.),
+                Position::default(),
+                Rotation::default(),
+                LinearVelocity(speed),
+            ))
+            .id();
+
+        for _ in 0..60 {
+            fixed_step(&mut app);
+        }
+
+        let position = app.world().get::<Position>(entity).unwrap();
+        assert!(
+            (position.0 - speed).length() < 1e-3,
+            "déplacement {:?}, attendu {:?}",
+            position.0,
+            speed
         );
     }
 }

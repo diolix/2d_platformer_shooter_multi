@@ -24,6 +24,22 @@ The game used to be a lockstep multiplayer project (`client` / `server` / `share
 Those two extra crates and all networking code have been removed: the simulation
 now runs locally at a fixed 60 Hz.
 
+Avian runs in its **default** schedule: it advances itself in `FixedPostUpdate`
+and owns `Transform` (written from `Position` / `Rotation`, then interpolated for
+the display). Gameplay systems run *before* the step when they inject (forces,
+velocity, spawns) and *after* it when they read results (collisions, lifetimes).
+
+### Timing scale
+
+The original lockstep build advanced the simulation with a `1/4 s` step at
+60 ticks/s, i.e. **15 simulated seconds per real second**. The current build uses
+a `1/60 s` step at the same 60 ticks/s (1 simulated second per real second). To
+keep the same on-screen motion, everything that produces a displacement per tick
+is scaled **×15** (max speeds, per-tick accelerations, jump and explosion
+impulses, projectile speeds) and forces are scaled **×225** (a force is
+integrated as `F/m × dt`, so both factors compound). Timers count ticks and are
+unchanged.
+
 ## How to Run
 - Ensure you have Rust installed (edition 2024 toolchain).
 - No asset files are required: every visual is a procedural placeholder
