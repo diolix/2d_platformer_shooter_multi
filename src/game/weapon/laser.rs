@@ -15,6 +15,7 @@ use crate::{
         TERRAIN_COLLISION_GROUP,
         asteroid::{Asteroid, AsteroidTakeDamage},
         player::Player,
+        upgrade::Inventory,
         visuals::Visuals,
     },
     input::LocalInput,
@@ -73,6 +74,7 @@ pub(super) fn spawn_laser_beam(commands: &mut Commands, visuals: &Visuals) {
 /// l'angle et la position du canon que celle-ci vient d'écrire.
 pub(super) fn handle_laser(
     local_input: Res<LocalInput>,
+    inventory: Res<Inventory>,
     q_player: Query<(Entity, &Weapon), With<Player>>,
     mut q_beam: Query<(&mut Transform, &mut Visibility), With<LaserBeam>>,
     mut q_asteroids: Query<&mut Asteroid>,
@@ -107,7 +109,11 @@ pub(super) fn handle_laser(
 
         if let Some(hit) = hit {
             if let Ok(mut asteroid) = q_asteroids.get_mut(hit.entity) {
-                let gauge = LASER_BREAK_PER_SECOND * FIXED_DT;
+                // L'amélioration accélère le **brisage** (la jauge se remplit
+                // plus vite) plutôt que le dégât par tranche : un dégât
+                // fractionnaire ne réduirait pas le nombre de tranches avant
+                // +100 %, et aucun niveau ne serait perceptible.
+                let gauge = LASER_BREAK_PER_SECOND * inventory.laser_break_multiplier() * FIXED_DT;
                 let damage = asteroid.add_laser_break(gauge);
                 if damage > 0 {
                     commands.trigger(AsteroidTakeDamage {
@@ -155,6 +161,7 @@ mod tests {
             .add_plugins(AsteroidPlugin);
         finish_avian(&mut app);
         app.init_resource::<LocalInput>()
+            .init_resource::<Inventory>()
             .add_systems(FixedUpdate, handle_laser);
         app
     }
@@ -249,6 +256,45 @@ mod tests {
         app.world_mut().get_mut::<Weapon>(player).unwrap().kind = WeaponKind::Grenade;
         fixed_step(&mut app);
         assert_eq!(gauge_of(&app, rock), 0., "le laser a tiré avec la mauvaise arme");
+    }
+
+    /// L'amélioration de brisage remplit la jauge plus vite : à niveau 1, elle
+    /// verse `+20 %` de points par seconde de contact, sans toucher aux dégâts
+    /// par tranche (`LASER_DAMAGE` reste `1`).
+    #[test]
+    fn laser_upgrade_fills_the_gauge_faster() {
+        use crate::game::upgrade::{Inventory, UpgradeKind};
+
+        let mut base = laser_app();
+        spawn_player(&mut base, 0.);
+        let base_rock = spawn_rock(&mut base, Vec2::new(100., 0.));
+        hold_trigger(&mut base);
+        settle_and_fire(&mut base);
+
+        let mut upgraded = laser_app();
+        {
+            let mut inventory = upgraded.world_mut().resource_mut::<Inventory>();
+            inventory.add_minerals(10);
+            assert!(inventory.buy(UpgradeKind::Laser));
+        }
+        spawn_player(&mut upgraded, 0.);
+        let upgraded_rock = spawn_rock(&mut upgraded, Vec2::new(100., 0.));
+        hold_trigger(&mut upgraded);
+        settle_and_fire(&mut upgraded);
+
+        let base_gauge = gauge_of(&base, base_rock);
+        let upgraded_gauge = gauge_of(&upgraded, upgraded_rock);
+        assert!(
+            base_gauge > 0.,
+            "le laser de base n'a rien versé : {base_gauge}"
+        );
+        // Mêmes pas simulés des deux côtés : le rapport doit valoir le
+        // multiplicateur.
+        let ratio = upgraded_gauge / base_gauge;
+        assert!(
+            (ratio - 1.2).abs() < 0.05,
+            "le brisage amélioré vaut ×{ratio} au lieu de ×1,2"
+        );
     }
 
     /// Un rocher à `ASTEROID_MAX_HP` PV meurt après `ASTEROID_MAX_HP` dégâts de

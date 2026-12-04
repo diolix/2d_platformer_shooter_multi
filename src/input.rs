@@ -9,7 +9,10 @@
 
 use bevy::{prelude::*, window::PrimaryWindow};
 
-use crate::{camera::GameCamera, game::map::MapState};
+use crate::{
+    camera::GameCamera,
+    game::{map::MapState, ui::UpgradeMenuState},
+};
 
 /// Actions du joueur pour un pas donné.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -32,6 +35,7 @@ pub fn update_local_input(
     key_input_res: Res<ButtonInput<KeyCode>>,
     mouse_input_res: Res<ButtonInput<MouseButton>>,
     map: Res<MapState>,
+    menu: Res<UpgradeMenuState>,
     mut local_input: ResMut<LocalInput>,
 ) {
     let cursor_pos = match q_window.cursor_position() {
@@ -45,9 +49,10 @@ pub fn update_local_input(
 
     local_input.0 = create_input_for_local_player(&key_input_res, &mouse_input_res, cursor_pos);
 
-    // Carte ouverte : le monde continue de tourner, mais le joueur ne peut plus
-    // agir. On garde `mouse_pos` pour ne pas le faire pivoter vers l'origine.
-    if map.open {
+    // Carte ou menu ouvert : le monde continue de tourner, mais le joueur ne
+    // peut plus agir. On garde `mouse_pos` pour ne pas le faire pivoter vers
+    // l'origine.
+    if map.open || menu.open {
         local_input.0.left = false;
         local_input.0.right = false;
         local_input.0.jump = false;

@@ -39,6 +39,10 @@ pub struct SpawnExplosion {
     pub ejection_intensity: f32,
     pub radius: f32,
     pub position: Vec2,
+    /// Dégâts infligés aux rochers touchés. Porté par l'événement (et non lu
+    /// depuis [`EXPLOSION_DAMAGE`]) pour que la piste « dégât grenade » du
+    /// joueur (`game::upgrade`) puisse l'élever au-delà de la base.
+    pub damage: f32,
 }
 
 fn on_spawn_explosion(
@@ -84,7 +88,7 @@ fn on_spawn_explosion(
         if opt_asteroid.is_some() {
             commands.trigger(AsteroidTakeDamage {
                 entity: collider_entity,
-                amount: EXPLOSION_DAMAGE,
+                amount: event.damage,
             });
         }
     }

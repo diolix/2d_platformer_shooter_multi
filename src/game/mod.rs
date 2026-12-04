@@ -8,6 +8,8 @@ use crate::game::{
     map::MapPlugin,
     player::{PLAYER_RADIUS, PlayerPlugin, SpawnPlayer},
     projectile::ProjectilePlugin,
+    ui::UpgradeUiPlugin,
+    upgrade::UpgradePlugin,
     visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
     weapon::WeaponPlugin,
 };
@@ -18,6 +20,8 @@ mod gravity;
 pub mod map;
 pub mod player;
 mod projectile;
+pub mod ui;
+pub mod upgrade;
 pub mod visuals;
 mod weapon;
 
@@ -33,6 +37,8 @@ impl Plugin for GamePlugin {
             PlayerPlugin,
             AsteroidPlugin,
             MapPlugin,
+            UpgradePlugin,
+            UpgradeUiPlugin,
         ))
         .init_resource::<Visuals>()
         // `PostStartup` : la caméra est créée dans `Startup` et l'observateur

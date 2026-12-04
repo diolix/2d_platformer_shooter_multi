@@ -51,7 +51,7 @@ use std::f32::consts::TAU;
 use avian2d::prelude::*;
 use bevy::prelude::*;
 
-use crate::game::{PLANET_RADIUS, terrain_layers, visuals::Visuals};
+use crate::game::{PLANET_RADIUS, terrain_layers, upgrade::Inventory, visuals::Visuals};
 use crate::physics::FIXED_DT;
 
 /// Rayon de l'astéroïde (visuel et collider).
@@ -709,15 +709,27 @@ fn clamp_asteroids_under_the_ceiling(
 fn on_asteroid_take_damage(
     event: On<AsteroidTakeDamage>,
     mut q: Query<&mut Asteroid>,
+    // `Option` : les tests headless qui montent `AsteroidPlugin` sans
+    // `UpgradePlugin` (orbite, contacts) n'ont pas d'inventaire, et n'ont pas
+    // besoin d'en avoir un.
+    inventory: Option<ResMut<Inventory>>,
     mut commands: Commands,
 ) {
     let Ok(mut asteroid) = q.get_mut(event.entity) else {
         return;
     };
 
+    // La récompense se joue sur la **transition** vers zéro : deux explosions
+    // dans la même frame déclenchent deux fois cet observateur avant que le
+    // `despawn` différé ne soit appliqué et `hp` décrémenté deux fois ; sans ce
+    // garde, le même rocher créditerait deux minerais.
+    let was_alive = asteroid.hp > 0.;
     asteroid.hp -= event.amount;
 
-    if asteroid.hp <= 0. {
+    if was_alive && asteroid.hp <= 0. {
+        if let Some(mut inventory) = inventory {
+            inventory.add_minerals(1);
+        }
         commands.entity(event.entity).try_despawn();
     }
 }
@@ -1117,6 +1129,46 @@ mod tests {
         assert!(
             app.world().get_entity(asteroid).is_err(),
             "l'astéroïde détruit doit être désinséré"
+        );
+    }
+
+    /// Détruire un rocher crédite **un** minerai, exactement — même quand deux
+    /// dégâts létaux le touchent dans la même frame avant que le `despawn`
+    /// différé ne soit appliqué.
+    #[test]
+    fn destroying_a_rock_awards_exactly_one_mineral() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AsteroidPlugin)
+            .init_resource::<crate::game::upgrade::Inventory>();
+
+        let asteroid = app
+            .world_mut()
+            .spawn(Asteroid {
+                hp: ASTEROID_MAX_HP,
+                break_gauge: 0.,
+                orbit_center: Vec2::ZERO,
+                spawn_radius: 0.,
+                target_radius: 0.,
+                angular_speed: 0.,
+            })
+            .id();
+
+        // Deux dégâts létaux, sans flush de commandes entre les deux : le
+        // rocher n'est pas encore désinséré quand le second observateur tourne.
+        for _ in 0..2 {
+            app.world_mut().trigger(AsteroidTakeDamage {
+                entity: asteroid,
+                amount: ASTEROID_MAX_HP,
+            });
+        }
+        app.update();
+
+        assert!(app.world().get_entity(asteroid).is_err());
+        assert_eq!(
+            app.world().resource::<crate::game::upgrade::Inventory>().minerals(),
+            1,
+            "un rocher détruit doit créditer un seul minerai"
         );
     }
 
@@ -1659,6 +1711,7 @@ mod tests {
             ejection_intensity: 1_500_000.,
             radius: 200.,
             position: start - start.normalize() * 50.,
+            damage: EXPLOSION_DAMAGE,
         });
         app.update();
 
@@ -1696,6 +1749,49 @@ mod tests {
         assert!(
             drift > 10.,
             "le recul de l'explosion s'est évaporé en une seconde (dérive {drift} u)"
+        );
+    }
+
+    /// Une grenade améliorée (niveau 1 : `+1` dégât) détruit un rocher d'un seul
+    /// tir, là où la base en exige deux. Le dégât voyage par l'événement
+    /// d'explosion, pas par la constante.
+    #[test]
+    fn upgraded_grenade_one_shots_a_rock() {
+        use crate::game::explosion::{ExplosionPlugin, SpawnExplosion};
+        use crate::game::upgrade::GRENADE_DAMAGE_PER_LEVEL;
+        use bevy::asset::AssetPlugin;
+        use bevy_hanabi::EffectAsset;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_asset::<EffectAsset>()
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(AsteroidPlugin)
+            .add_plugins(ExplosionPlugin);
+        crate::physics::finish_avian(&mut app);
+
+        let center = Vec2::ZERO;
+        let start = asteroid_positions(center)[0];
+        let asteroid = spawn_test_asteroid(&mut app, start, center, TAU / ASTEROID_ORBIT_PERIOD);
+
+        for _ in 0..3 {
+            crate::physics::fixed_step(&mut app);
+        }
+
+        app.world_mut().trigger(SpawnExplosion {
+            ejection_intensity: 1_500_000.,
+            radius: 200.,
+            position: start - start.normalize() * 50.,
+            damage: EXPLOSION_DAMAGE + GRENADE_DAMAGE_PER_LEVEL,
+        });
+        app.update();
+
+        assert!(
+            app.world().get_entity(asteroid).is_err(),
+            "une grenade de niveau 1 doit détruire un rocher en un tir"
         );
     }
 }

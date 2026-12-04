@@ -20,13 +20,15 @@
   locale, pas la vitesse totale. Le fuel se **recharge en continu** tant que le
   joueur touche un sol — la planète **ou** un astéroïde, car les deux portent
   `TERRAIN_COLLISION_GROUP`, donc `is_grounded` suffit. Réservoir vide : la
-  poussée s'arrête, le saut au sol reste disponible. Le seul retour du jetpack
-  est une **flamme** enfant du joueur, **taille/opacité ∝ fuel** : **aucune
-  jauge**, la carte et la minimap restent les seules surfaces d'UI.
+  poussée s'arrête, le saut au sol reste disponible. La capacité du réservoir
+  peut être **relevée** par la piste « fuel jetpack » (voir plus bas). Le seul
+  retour du jetpack est une **flamme** enfant du joueur, **taille/opacité ∝
+  remplissage** : **aucune jauge de fuel**.
 - Le joueur est **immortel** : pas de vie, pas de dégâts, pas de mort ni de
-  réapparition — et donc **aucun HUD de vie/dégâts** (le module `ui/` a été
-  retiré, et le pseudo avec lui ; la carte et la minimap sont les **seules**
-  surfaces d'UI, voir plus bas). Une explosion le **secoue** quand même
+  réapparition — et donc **aucun HUD de vie/dégâts** (le pseudo a disparu avec
+  l'ancien HUD). Les surfaces d'UI sont la carte, la minimap **et** le couple
+  compteur de minerai / menu d'améliorations (voir plus bas). Une explosion le
+  **secoue** quand même
   (`EXPLOSION_EJECTION_INTENSITY`) : immortel n'est pas inerte.
 - Le joueur a **deux armes**, à munitions illimitées, changées à la **molette**
   (`src/game/weapon/`) : le **lance-grenades** (projectile explosif, particules
@@ -41,7 +43,8 @@
   comme un rocher le bloquent, on ne mine pas à travers. Tant qu'il touche un
   astéroïde, il verse `LASER_BREAK_PER_SECOND` (`50/s`) dans sa **jauge de
   brisage** ; à chaque tranche de `ASTEROID_BREAK_GAUGE` (`100`), le rocher prend
-  `1` dégât (soit **1 dégât toutes les 2 s**). La jauge **appartient au rocher et
+  `1` dégât (soit **1 dégât toutes les 2 s** *à la base* — la piste « dégât
+  laser » accélère le brisage, voir plus bas). La jauge **appartient au rocher et
   persiste** quand le faisceau le quitte, et elle est **invisible** : le seul
   retour du laser est le faisceau lui-même et la destruction du rocher.
 - Deux **vues de radar** (`src/game/map.rs`) : une **carte plein écran** ouverte
@@ -49,7 +52,8 @@
   Les deux montrent la planète entière, les astéroïdes en points et le joueur en
   point (plus gros, plaqué sur le bord s'il sort du cadre) ; orientation **fixe**
   (planète immobile), monde qui continue de tourner, commandes **verrouillées**
-  seulement sur `M`. Chaque vue a sa **seconde caméra** (`RenderLayers`) et son
+  sur `M` (carte) comme sur `Tab` (menu). Chaque vue a sa **seconde caméra**
+  (`RenderLayers`) et son
   propre jeu de points — la taille écran d'un point dépend de l'échelle de sa
   caméra, et la minimap a une échelle bien plus grande. La carte plein écran
   s'affiche sur un fond opaque (décor masqué) ; la minimap, elle, ne clear pas :
@@ -58,7 +62,8 @@
 - Des **astéroïdes** petits et solides orbitent la planète
   (`src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
   altitudes variées : il faut **deux** explosions pour les détruire (`2 PV` et
-  `1` dégât par explosion, pas de respawn) — une seule les projette
+  `1` dégât par explosion *à la base*, pas de respawn ; la piste « dégât
+  grenade » peut les rendre one-shot) — une seule les projette
   (`ASTEROID_KNOCK_SPEED`) et les entaille, ce qui rend le recul lisible. Le
   laser, lui, casse un rocher en **≈ 4 s** de contact continu (deux tranches de
   jauge à `1` dégât). Ce sont des corps **dynamiques** (`RigidBody::Dynamic`,
@@ -81,6 +86,28 @@
   est une force *persistante*, qui fait lentement osciller le rocher dans les
   limites du bornage de dérive au lieu de l'enfoncer sans fin. Le « hasard » de la
   répartition est un **hash** déterministe, pas un RNG (`bevy_rand` est retiré).
+- Une **économie de minerai** (`src/game/upgrade.rs`) : le joueur gagne **1
+  minerai** par astéroïde détruit (laser comme grenade), crédité une seule fois
+  sur la **transition** des PV vers zéro (deux explosions dans la même frame ne
+  comptent pas double). Le menu d'améliorations (`Tab`) dépense ce minerai sur
+  **trois pistes indépendantes** — **dégât laser** (multiplie
+  `LASER_BREAK_PER_SECOND`, `+20 %` par niveau), **fuel jetpack** (capacité
+  `+25` par niveau) et **dégât grenade** (`EXPLOSION_DAMAGE`, `+1` par niveau).
+  Le `n`-ième niveau coûte `n` minerais. La progression vit **en mémoire** : pas
+  de sauvegarde, un lancement neuf repart à zéro.
+- L'**UI** (`src/game/ui.rs`) est la première surface `bevy_ui` du projet : un
+  compteur « `Minerai : N` » en haut à gauche et un menu plein écran, sans
+  **aucun fichier d'asset** : la police est celle par défaut embarquée dans
+  Bevy, un **sous-ensemble ASCII** (`U+0020..=U+007E`) — les textes affichés
+  sont donc **sans accent** (`Degat laser`, `Ameliorations`), sous peine de
+  glyphes manquants. Le menu est
+  **mutuellement exclusif** avec la carte (l'un ferme l'autre) et, comme elle,
+  **verrouille les commandes** tant qu'il est ouvert (le monde continue de
+  tourner). Il **n'existe que ouvert** (créé à `Tab`, désinséré à la fermeture),
+  donc ses lignes ne captent jamais un clic de tir ; le compteur, lui, est
+  `Pickable::IGNORE`. La caméra de jeu porte `IsDefaultUiCamera` : sans ce
+  marqueur, `bevy_ui` cible la caméra d'ordre le plus haut — la minimap — et le
+  HUD s'afficherait dans son viewport.
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
 - **Aucun fichier d'asset.** Tous les visuels sont des placeholders procéduraux

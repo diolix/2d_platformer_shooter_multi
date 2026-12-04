@@ -4,7 +4,10 @@ use avian2d::prelude::*;
 use bevy::{input::mouse::AccumulatedMouseScroll, prelude::*};
 
 use crate::{
-    game::{map::MapState, player::Player, projectile::spawn_grenade, visuals::Visuals},
+    game::{
+        explosion::EXPLOSION_DAMAGE, map::MapState, player::Player, projectile::spawn_grenade,
+        ui::UpgradeMenuState, upgrade::Inventory, visuals::Visuals,
+    },
     input::LocalInput,
 };
 
@@ -93,12 +96,13 @@ fn on_player_spawn(event: On<Add<Player>>, visuals: Res<Visuals>, mut commands: 
 
 fn handle_weapon_switch(
     map: Res<MapState>,
+    menu: Res<UpgradeMenuState>,
     scroll: Res<AccumulatedMouseScroll>,
     mut q_player: Query<&mut Weapon, With<Player>>,
 ) {
-    // Carte ouverte : le joueur ne peut plus agir (même règle que `input`), un
-    // cran de molette ne doit donc pas changer l'arme en douce.
-    if map.open || scroll.delta.y == 0. {
+    // Carte ou menu ouvert : le joueur ne peut plus agir (même règle que
+    // `input`), un cran de molette ne doit donc pas changer l'arme en douce.
+    if map.open || menu.open || scroll.delta.y == 0. {
         return;
     }
 
@@ -124,11 +128,15 @@ fn handle_weapon_aim(
 
 fn handle_shoot(
     local_input: Res<LocalInput>,
+    inventory: Res<Inventory>,
     mut q_player: Query<(Entity, &mut Weapon)>,
     visuals: Res<Visuals>,
     mut commands: Commands,
 ) {
     let input = &local_input.0;
+    // Base d'`EXPLOSION_DAMAGE` plus la piste « dégât grenade » ; figé au tir,
+    // puis transporté par le projectile jusqu'à l'événement d'explosion.
+    let damage = EXPLOSION_DAMAGE + inventory.bonus_grenade_damage();
 
     for (player_entity, mut weapon) in &mut q_player {
         // Le laser ne tire pas de projectile : c'est `laser::handle_laser` qui
@@ -158,6 +166,7 @@ fn handle_shoot(
             muzzle_pos + direction,
             direction * PROJECTILE_SPEED,
             vec![player_entity],
+            damage,
         );
     }
 }
@@ -170,6 +179,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<MapState>()
+            .init_resource::<UpgradeMenuState>()
             .init_resource::<AccumulatedMouseScroll>()
             .add_systems(Update, handle_weapon_switch);
         app

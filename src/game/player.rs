@@ -7,6 +7,7 @@ use crate::{
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         gravity::Orbiter,
+        upgrade::Inventory,
         visuals::Visuals,
     },
     input::LocalInput,
@@ -278,11 +279,16 @@ fn update_players_grounded(
 /// Le sol est la planète **et** les astéroïdes : `update_players_grounded`
 /// shape-caste contre `TERRAIN_COLLISION_GROUP`, qui couvre les deux. Aucune
 /// distinction à faire ici.
-fn recharge_player_fuel(mut q: Query<&mut Player>) {
+fn recharge_player_fuel(mut q: Query<&mut Player>, inventory: Option<Res<Inventory>>) {
+    // La capacité suit l'amélioration de fuel : le réservoir remonte donc plus
+    // haut une fois la piste achetée. `Option` : les tests qui montent
+    // `PlayerPlugin` sans inventaire n'en ont pas besoin.
+    let capacity = JETPACK_FUEL_CAPACITY + inventory.map_or(0., |inventory| inventory.extra_fuel());
+
     for mut player in &mut q {
         if player.is_grounded {
-            player.fuel = (player.fuel + JETPACK_RECHARGE_PER_SECOND * FIXED_DT)
-                .min(JETPACK_FUEL_CAPACITY);
+            player.fuel =
+                (player.fuel + JETPACK_RECHARGE_PER_SECOND * FIXED_DT).min(capacity);
         }
     }
 }
@@ -370,6 +376,7 @@ fn handle_player_jetpack(
 /// `Assets<ColorMaterial>` ; on sort alors sans rien casser.
 fn update_jetpack_flame(
     q_player: Query<&Player>,
+    inventory: Option<Res<Inventory>>,
     mut q_flame: Query<(&mut Transform, &PlayerJetpackFlame)>,
     materials: Option<ResMut<Assets<ColorMaterial>>>,
 ) {
@@ -377,12 +384,16 @@ fn update_jetpack_flame(
         return;
     };
 
+    // La flamme est proportionnelle au **remplissage** du réservoir : le ratio
+    // se lit donc contre la capacité effective, pas la constante de base.
+    let capacity = JETPACK_FUEL_CAPACITY + inventory.map_or(0., |inventory| inventory.extra_fuel());
+
     for (mut transform, flame) in &mut q_flame {
         let Ok(player) = q_player.get(flame.player_entity) else {
             continue;
         };
 
-        let ratio = (player.fuel / JETPACK_FUEL_CAPACITY).clamp(0., 1.);
+        let ratio = (player.fuel / capacity).clamp(0., 1.);
         let alpha = if player.is_thrusting {
             0.25 + 0.75 * ratio
         } else {
@@ -601,6 +612,8 @@ mod tests {
             ejection_intensity: EXPLOSION_EJECTION_INTENSITY,
             radius: EXPLOSION_RADIUS,
             position: Vec2::new(0., -50.),
+            // Le joueur est immortel : la valeur de dégâts n'a pas d'effet ici.
+            damage: 1.,
         });
         app.update();
 
@@ -637,7 +650,8 @@ mod tests {
                 show_debug_gizmo: false,
             })
             .add_plugins(PlayerPlugin)
-            .init_resource::<LocalInput>();
+            .init_resource::<LocalInput>()
+            .init_resource::<Inventory>();
         finish_avian(&mut app);
         app
     }
@@ -755,6 +769,58 @@ mod tests {
         let fuel = app.world().get::<Player>(player).unwrap().fuel;
         assert!(fuel > 0., "le fuel doit remonter au sol : {fuel}");
         assert!(fuel <= JETPACK_FUEL_CAPACITY);
+    }
+
+    /// L'amélioration de fuel relève la **capacité** du réservoir : posé sur un
+    /// sol, le joueur recharge au-delà de la capacité de base.
+    #[test]
+    fn fuel_upgrade_raises_the_tank_capacity() {
+        use crate::game::upgrade::{Inventory, UpgradeKind};
+
+        let mut app = jetpack_app();
+        {
+            let mut inventory = app.world_mut().resource_mut::<Inventory>();
+            inventory.add_minerals(1);
+            assert!(inventory.buy(UpgradeKind::Fuel));
+        }
+
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::rectangle(4000., 40.),
+            CollisionLayers::from_bits(TERRAIN_COLLISION_GROUP, PLAYER_COLLISION_GROUP),
+            Position::default(),
+        ));
+
+        let mut player_state = Player::new();
+        player_state.fuel = JETPACK_FUEL_CAPACITY;
+        let player = app
+            .world_mut()
+            .spawn((
+                player_state,
+                RigidBody::Dynamic,
+                Collider::circle(PLAYER_RADIUS),
+                Position(Vec2::new(0., 40.)),
+                Rotation::default(),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        // 1 s de recharge (50 u) suffit à dépasser la base et à buter sur la
+        // capacité améliorée (100 + 25).
+        for _ in 0..60 {
+            fixed_step(&mut app);
+        }
+
+        let fuel = app.world().get::<Player>(player).unwrap().fuel;
+        let capacity = JETPACK_FUEL_CAPACITY + crate::game::upgrade::JETPACK_FUEL_PER_LEVEL;
+        assert!(
+            fuel > JETPACK_FUEL_CAPACITY,
+            "le réservoir n'a pas dépassé la capacité de base : {fuel}"
+        );
+        assert!(
+            fuel <= capacity + 1e-3,
+            "le réservoir a dépassé la capacité améliorée ({capacity}) : {fuel}"
+        );
     }
 
     /// Le saut au sol reste une impulsion : le jetpack ne l'a pas mangé.

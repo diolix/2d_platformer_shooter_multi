@@ -121,6 +121,11 @@ impl Plugin for MapPlugin {
                     update_map_camera_scale,
                     update_minimap_viewport,
                     sync_map_dots,
+                    // Après les deux bascules : l'activité des caméras se lit sur
+                    // l'état consolidé de la carte **et** du menu d'améliorations.
+                    sync_overlay_cameras
+                        .after(toggle_map)
+                        .after(crate::game::ui::toggle_upgrade_menu),
                 ),
             )
             // Les points sont créés en observant leurs cibles : aucun système de
@@ -141,11 +146,11 @@ pub struct MapState {
 /// Marqueur de la caméra de la carte plein écran (la caméra de jeu porte
 /// `camera::GameCamera`).
 #[derive(Debug, Component)]
-struct MapCamera;
+pub(crate) struct MapCamera;
 
 /// Marqueur de la caméra de la minimap.
 #[derive(Debug, Component)]
-struct MinimapCamera;
+pub(crate) struct MinimapCamera;
 
 /// Quelle vue porte un point. Chaque vue a la sienne car leurs échelles
 /// diffèrent (voir la doc du module).
@@ -350,13 +355,16 @@ fn spawn_map_dot(
     }
 }
 
-/// `M` bascule la carte plein écran. La caméra de jeu et la minimap s'éteignent
-/// quand la carte s'allume, et inversement : une seule vue plein écran rend la
-/// fenêtre à la fois.
-fn toggle_map(
+/// `M` bascule la carte plein écran. Ouvrir la carte **ferme** le menu
+/// d'améliorations : une seule surcouche plein écran à la fois.
+///
+/// L'activité des caméras est centralisée par [`sync_overlay_cameras`], qui lit
+/// l'état consolidé de la carte et du menu : les deux bascules ne touchent donc
+/// pas aux caméras, ce qui évite que l'une écrase le réglage de l'autre.
+pub(crate) fn toggle_map(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<MapState>,
-    mut cameras: Query<(&mut Camera, Has<MapCamera>)>,
+    mut menu: ResMut<crate::game::ui::UpgradeMenuState>,
 ) {
     if !keys.just_pressed(KeyCode::KeyM) {
         return;
@@ -364,8 +372,29 @@ fn toggle_map(
 
     state.open = !state.open;
 
-    for (mut camera, is_map) in &mut cameras {
-        camera.is_active = if is_map { state.open } else { !state.open };
+    if state.open {
+        menu.open = false;
+    }
+}
+
+/// Règle l'activité des trois caméras depuis l'état des deux surcouches.
+///
+/// - carte ouverte : carte allumée, jeu **et** minimap éteints ;
+/// - menu ouvert : jeu allumé (l'UI cible la caméra de jeu), minimap éteinte ;
+/// - rien : jeu et minimap allumés, carte éteinte.
+fn sync_overlay_cameras(
+    map: Res<MapState>,
+    menu: Res<crate::game::ui::UpgradeMenuState>,
+    mut cameras: Query<(&mut Camera, Has<MapCamera>, Has<MinimapCamera>)>,
+) {
+    for (mut camera, is_map, is_minimap) in &mut cameras {
+        camera.is_active = if is_map {
+            map.open
+        } else if is_minimap {
+            !map.open && !menu.open
+        } else {
+            !map.open
+        };
     }
 }
 
@@ -668,8 +697,12 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<MapState>()
+            .init_resource::<crate::game::ui::UpgradeMenuState>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .add_systems(Update, toggle_map);
+            .add_systems(
+                Update,
+                (toggle_map, sync_overlay_cameras.after(toggle_map)),
+            );
 
         // Reproduit `spawn_map_camera` et `spawn_minimap_camera` : la carte naît
         // éteinte, la minimap allumée.

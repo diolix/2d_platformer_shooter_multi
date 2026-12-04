@@ -33,6 +33,14 @@ fn spawn_camera(mut commands: Commands) {
         Transform::from_xyz(0., 0., 0.),
         FollowEntity(None),
         GameCamera,
+        // Cible de l'UI (`bevy_ui`). Sans ce marqueur, `bevy_ui` choisit la
+        // caméra d'ordre le plus haut — ici la minimap (`order 1`), puis la
+        // carte (`order 2`) — et le HUD s'afficherait **dans le viewport de la
+        // minimap**. Le menu n'est ouvert que si la carte est fermée, et la
+        // caméra de jeu n'est éteinte que par la carte (voir
+        // `map::sync_overlay_cameras`), donc l'UI est toujours visible quand on
+        // la veut.
+        IsDefaultUiCamera,
     ));
 }
 

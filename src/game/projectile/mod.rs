@@ -32,6 +32,10 @@ impl Plugin for ProjectilePlugin {
 struct Projectile {
     /// Entités (le tireur) avec lesquelles ce projectile ne doit pas interagir.
     ignore_coll: Vec<Entity>,
+    /// Dégâts que l'explosion infligera aux rochers, figés au tir : c'est la
+    /// piste « dégât grenade » du joueur au moment où la grenade part (voir
+    /// `game::upgrade`).
+    damage: f32,
 }
 
 #[derive(Debug, EntityEvent)]
@@ -52,6 +56,7 @@ pub(crate) fn spawn_grenade(
     translation: Vec2,
     lin_vel: Vec2,
     ignore: Vec<Entity>,
+    damage: f32,
 ) {
     let entity = commands
         .spawn((
@@ -64,6 +69,7 @@ pub(crate) fn spawn_grenade(
             },
             Projectile {
                 ignore_coll: ignore,
+                damage,
             },
             RigidBody::Dynamic,
             Collider::circle(PROJECTILE_RADIUS),
@@ -84,14 +90,18 @@ pub(crate) fn spawn_grenade(
 fn on_hit(
     event: On<ProjectileHit>,
     mut commands: Commands,
-    q: Query<&Position, With<Projectile>>,
+    q: Query<(&Position, &Projectile)>,
 ) {
-    let position = q.get(event.entity).unwrap().0;
+    let Ok((position, projectile)) = q.get(event.entity) else {
+        return;
+    };
+    let position = position.0;
     commands.entity(event.entity).despawn();
     commands.trigger(SpawnExplosion {
         position,
         ejection_intensity: EXPLOSION_EJECTION_INTENSITY,
         radius: EXPLOSION_RADIUS,
+        damage: projectile.damage,
     });
 }
 
