@@ -15,7 +15,7 @@
 //!     ├── PhysicsSystems::StepSimulation   (run_physics_schedule : Position / Rotation)
 //!     ├── PhysicsSystems::Writeback        (Position / Rotation -> Transform)
 //!     └── systèmes de lecture              (.after(PhysicsSystems::StepSimulation))
-//!   Update                <- interpolation visuelle, caméra, UI
+//!   PostUpdate            <- Avian interpole `Transform` (interpolate_all)
 //! ```
 //!
 //! Les systèmes qui **injectent** dans la simulation (écrire une force, une
@@ -23,9 +23,18 @@
 //! **lisent** les résultats du pas (collisions, compteurs de durée de vie)
 //! tournent dans `FixedPostUpdate`, après `PhysicsSystems::StepSimulation`.
 //!
+//! ## Le `Transform` appartient à Avian
+//!
+//! Avian écrit `Transform` depuis `Position` / `Rotation`
+//! (`PhysicsTransformConfig::position_to_transform`, actif par défaut) et
+//! `PhysicsInterpolationPlugin::interpolate_all()` lisse `Transform` à la
+//! fréquence d'image. Le jeu ne touche donc plus au `Transform` des corps
+//! physiques : il lit `Position` / `Rotation` pour le gameplay et écrit ses
+//! intentions dans les composants Avian (force, vitesse, spawn).
+//!
 //! ## Le pas vient de `Time<Fixed>`, jamais d'un compteur maison
 //!
-//! [`FIXED_DT`] est la **seule** source de vérité du pas : `main` règle
+//! [`FIXED_DT`] est la **seule** source de vérité du pas : le plugin règle
 //! `Time<Fixed>` dessus, et Avian en déduit `Time<Physics>`. Un tick fixe = un
 //! pas physique, quel que soit le nombre de systèmes de gameplay qui tournent
 //! autour.
@@ -44,7 +53,7 @@ pub struct PhysicsPlugin {
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(PhysicsPlugins::default())
+        app.add_plugins(PhysicsPlugins::default().set(PhysicsInterpolationPlugin::interpolate_all()))
             // `FIXED_DT` est la seule source du pas : le plugin règle lui-même
             // `Time<Fixed>` (Bevy vaut `1/64` par défaut), pour que la config et
             // les tests headless partagent exactement la même cadence.
@@ -52,16 +61,7 @@ impl Plugin for PhysicsPlugin {
             // Rapier avait une gravité globale nulle ; on reproduit ce réglage
             // pour que la seule gravité soit celle des planètes (voir
             // `game::gravity`).
-            .insert_resource(Gravity(Vec2::ZERO))
-            // Position / Rotation simulées -> `PhysicPosition` / `PhysicRotation`
-            // visuelles, une fois le pas terminé.
-            .add_systems(
-                FixedPostUpdate,
-                (update_pos, update_rotation).after(PhysicsSystems::StepSimulation),
-            )
-            // L'interpolation visuelle tourne à la fréquence d'image, pas au pas
-            // fixe : c'est elle qui lisse la simulation (60 Hz) à l'écran.
-            .add_systems(Update, (sync_pos_with_transform, sync_rotation_with_transform));
+            .insert_resource(Gravity(Vec2::ZERO));
 
         if self.show_debug_gizmo {
             // Rendu debug d'Avian : colliders, AABBs, contacts, joints.
@@ -99,55 +99,6 @@ pub fn fixed_step(app: &mut App) {
         .resource_mut::<Time<Virtual>>()
         .advance_by(Duration::from_secs_f32(FIXED_DT));
     bevy::time::run_fixed_main_schedule(app.world_mut());
-}
-
-/// Position *visuelle* d'une entité physique, découplée de sa position simulée.
-///
-/// Le rendu interpole `Transform` vers `visual_translation` (voir
-/// `sync_pos_with_transform`).
-#[derive(Component, Default)]
-pub struct PhysicPosition {
-    pub visual_translation: Vec2,
-    pub interpolation_factor: f32,
-    pub offset: Vec2,
-}
-
-#[derive(Component, Default)]
-pub struct PhysicRotation {
-    pub angle: f32,
-    pub interpolation_factor: f32,
-}
-
-/// Copie la position simulée d'Avian dans `PhysicPosition`.
-fn update_pos(q: Query<(&mut PhysicPosition, &Position, &Rotation)>) {
-    for (mut physic_pos, position, rotation) in q {
-        physic_pos.visual_translation = position.0 + (*rotation * physic_pos.offset);
-    }
-}
-
-fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>, time: Res<Time>) {
-    for (mut transform, physic_pos) in q {
-        transform.translation = transform.translation.lerp(
-            physic_pos.visual_translation.extend(0.),
-            physic_pos.interpolation_factor * time.delta_secs(),
-        );
-    }
-}
-
-/// Copie l'orientation simulée d'Avian dans `PhysicRotation`.
-fn update_rotation(q: Query<(&mut PhysicRotation, &Rotation)>) {
-    for (mut rot, rotation) in q {
-        rot.angle = rotation.as_radians();
-    }
-}
-
-fn sync_rotation_with_transform(q: Query<(&mut Transform, &PhysicRotation)>, time: Res<Time>) {
-    for (mut transform, rot) in q {
-        transform.rotation = transform.rotation.slerp(
-            Quat::from_rotation_z(rot.angle),
-            time.delta_secs() * rot.interpolation_factor,
-        );
-    }
 }
 
 #[cfg(test)]

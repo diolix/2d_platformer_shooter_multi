@@ -11,7 +11,6 @@ use crate::{
         visuals::Visuals,
     },
     input::LocalInput,
-    physics::{PhysicPosition, PhysicRotation},
     profile::LocalPlayerProfile,
 };
 
@@ -58,6 +57,14 @@ pub(crate) const PLAYER_RADIUS: f32 = 20.;
 pub(crate) const PLAYER_HEIGHT: f32 = 40.;
 const PLAYER_JUMP_IMPULSE: f32 = 60000.;
 pub const PLAYER_MAX_HP: f32 = 160.;
+
+/// Décalage du visuel enfant par rapport au centre physique du joueur.
+///
+/// Autrefois `PhysicPosition.offset` appliqué au parent ; désormais porté par
+/// l'enfant, puisque Avian possède le `Transform` du parent.
+const PLAYER_VISUAL_OFFSET: Vec2 = Vec2::new(-1., 2.);
+/// Miroir : quand le visuel est retourné, il faut ajouter toute sa largeur.
+const PLAYER_VISUAL_FLIP_X: f32 = 4.;
 
 /// Délai avant réapparition après une mort, en pas fixes (1.5 s à 60 Hz).
 const RESPAWN_DELAY_TICKS: u32 = 90;
@@ -125,15 +132,6 @@ fn on_player_spawn(
                 translation: vec3(event.translation.x, event.translation.y, 0.),
                 ..default()
             },
-            PhysicPosition {
-                visual_translation: event.translation,
-                interpolation_factor: 20.,
-                offset: Vec2::new(-1., 2.),
-            },
-            PhysicRotation {
-                angle: 0.,
-                interpolation_factor: 20.,
-            },
             Orbiter::new(0.06),
             RigidBody::Dynamic,
             Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
@@ -150,7 +148,13 @@ fn on_player_spawn(
         .id();
 
     commands.spawn((
-        Transform::default(),
+        // Décalage visuel du joueur, autrefois porté par `PhysicPosition.offset`
+        // (appliqué au parent). Avian possède désormais le `Transform` du parent
+        // (`Transform = Position`), donc le décalage vit sur l'enfant — la
+        // composition `parent_rot * offset` reste identique. `y_flip` réécrit
+        // cette translation (voir plus bas) : les deux valeurs doivent rester
+        // cohérentes.
+        Transform::from_xyz(PLAYER_VISUAL_OFFSET.x, PLAYER_VISUAL_OFFSET.y, 0.),
         ChildOf(player_entity),
         Mesh2d(visuals.player_mesh.clone()),
         MeshMaterial2d(visuals.player_materials[&profile.color].clone()),
@@ -335,11 +339,15 @@ fn y_flip(
 
         if face_right && !player.face_right {
             transform.rotate_axis(Dir3::Y, -f32::consts::PI);
-            transform.translation = vec3(0., 0., 0.);
+            transform.translation = vec3(PLAYER_VISUAL_OFFSET.x, PLAYER_VISUAL_OFFSET.y, 0.);
             player.face_right = true;
         } else if !face_right && player.face_right {
             transform.rotate_axis(Dir3::Y, f32::consts::PI);
-            transform.translation = vec3(4., 0., 0.);
+            transform.translation = vec3(
+                PLAYER_VISUAL_OFFSET.x + PLAYER_VISUAL_FLIP_X,
+                PLAYER_VISUAL_OFFSET.y,
+                0.,
+            );
             player.face_right = false;
         }
     }

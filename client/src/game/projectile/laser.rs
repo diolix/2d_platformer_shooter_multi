@@ -8,7 +8,6 @@ use crate::{
         projectile::{Projectile, ProjectileHit},
         visuals::Visuals,
     },
-    physics::PhysicPosition,
 };
 
 pub struct LaserPlugin;
@@ -46,11 +45,6 @@ fn spawn_laser(
         .spawn((
             Mesh2d(visuals.laser_mesh.clone()),
             MeshMaterial2d(visuals.laser_material.clone()),
-            PhysicPosition {
-                visual_translation: shoot_projectile.translation,
-                interpolation_factor: 70.,
-                ..default()
-            },
             Transform {
                 translation: vec3(
                     shoot_projectile.translation.x,

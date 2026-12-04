@@ -9,7 +9,6 @@ use crate::{
         projectile::{Projectile, ProjectileHit},
         visuals::Visuals,
     },
-    physics::PhysicPosition,
 };
 
 pub(crate) const PROJECTILE_RADIUS: f32 = 10.;
@@ -40,11 +39,6 @@ fn spawn_grenade(
         .spawn((
             Mesh2d(visuals.projectile_mesh.clone()),
             MeshMaterial2d(visuals.projectile_material.clone()),
-            PhysicPosition {
-                visual_translation: shoot_projectile.translation,
-                interpolation_factor: 70.,
-                ..default()
-            },
             Orbiter::new(0.),
             Transform {
                 translation: vec3(
@@ -77,9 +71,9 @@ fn spawn_grenade(
 fn on_hit(
     event: On<ProjectileHit>,
     mut commands: Commands,
-    q: Query<&PhysicPosition, With<Projectile>>,
+    q: Query<&Position, With<Projectile>>,
 ) {
-    let position = q.get(event.entity).unwrap().visual_translation;
+    let position = q.get(event.entity).unwrap().0;
     commands.entity(event.entity).despawn();
     commands.trigger(SpawnExplosion {
         position,

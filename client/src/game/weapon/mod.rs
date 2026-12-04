@@ -14,7 +14,6 @@ use crate::{
         weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
     },
     input::LocalInput,
-    physics::PhysicPosition,
 };
 
 mod grenade_launcher;
@@ -295,11 +294,6 @@ fn on_spawn_weapon_pickup(
         WeaponPickUp::new(),
         Transform {
             translation: vec3(event.pos.x, event.pos.y, -1.),
-            ..default()
-        },
-        PhysicPosition {
-            visual_translation: event.pos,
-            interpolation_factor: 100.,
             ..default()
         },
         Collider::circle(1.),
