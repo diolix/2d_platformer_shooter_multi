@@ -14,7 +14,12 @@ impl Plugin for ExplosionPlugin {
     }
 }
 
-pub(crate) const EXPLOSION_DAMAGE: f32 = 10.;
+/// Dégâts d'une explosion sur un rocher.
+///
+/// À `1` depuis l'arrivée du laser : un astéroïde a `ASTEROID_MAX_HP = 2`, il
+/// faut donc toujours **deux** explosions pour le casser — c'est la règle qui
+/// rend le recul lisible, et elle ne bouge pas.
+pub(crate) const EXPLOSION_DAMAGE: f32 = 1.;
 
 #[derive(Debug, Resource)]
 struct ExplosionAssets {

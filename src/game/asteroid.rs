@@ -73,7 +73,19 @@ pub(crate) const ASTEROID_RADIUS: f32 = 18.;
 /// casser. C'est ce qui rend le recul *lisible* — à un point de vie, le rocher
 /// était désinséré dans le tick même de l'explosion, avant que sa nouvelle
 /// vitesse ait pu être intégrée.
-pub(crate) const ASTEROID_MAX_HP: f32 = 20.;
+///
+/// Les deux valeurs sont **basses** (`2` et `1`) depuis l'arrivée du laser :
+/// c'est la grandeur de la jauge (`ASTEROID_BREAK_GAUGE`) qui règle la cadence
+/// du laser, plus le nombre de PV.
+pub(crate) const ASTEROID_MAX_HP: f32 = 2.;
+
+/// Jauge de brisage du laser exigée pour infliger `1` dégât.
+///
+/// Le laser verse `LASER_BREAK_PER_SECOND` points par seconde de contact, donc
+/// cette valeur fixe la cadence : `100` à `50/s` = un dégât de laser toutes les
+/// deux secondes. La jauge **appartient au rocher** : elle persiste quand le
+/// faisceau le quitte et ne redescend jamais (voir `Asteroid::add_laser_break`).
+pub(crate) const ASTEROID_BREAK_GAUGE: f32 = 100.;
 
 /// Masse d'un astéroïde, en unités de masse Avian.
 ///
@@ -281,6 +293,11 @@ impl Plugin for AsteroidPlugin {
 #[derive(Debug, Component)]
 pub struct Asteroid {
     hp: f32,
+    /// Jauge de brisage du laser, **persistante** : elle monte tant que le
+    /// faisceau touche ce rocher et survit à son départ. Chaque
+    /// `ASTEROID_BREAK_GAUGE` franchi retire `1` point de vie (voir
+    /// `add_laser_break`).
+    break_gauge: f32,
     /// Centre de l'orbite (le centre de la planète).
     orbit_center: Vec2,
     /// Rayon de **naissance**, figé au spawn : c'est le point que le retour lent
@@ -292,6 +309,50 @@ pub struct Asteroid {
     target_radius: f32,
     /// Vitesse angulaire, en radians par seconde simulée.
     angular_speed: f32,
+}
+
+impl Asteroid {
+    /// Verse `gauge` points dans la jauge de brisage et renvoie le nombre de
+    /// dégâts gagnés (`1` par tranche de `ASTEROID_BREAK_GAUGE`).
+    ///
+    /// Le reste est **conservé** : au lieu de remettre la jauge à zéro, on ne
+    /// retire que les tranches complètes, sinon le brisage d'un rocher
+    /// dépendrait de la découpe du temps en pas.
+    pub(crate) fn add_laser_break(&mut self, gauge: f32) -> u32 {
+        self.break_gauge += gauge;
+
+        let mut damage = 0;
+        while self.break_gauge >= ASTEROID_BREAK_GAUGE {
+            self.break_gauge -= ASTEROID_BREAK_GAUGE;
+            damage += 1;
+        }
+
+        damage
+    }
+}
+
+#[cfg(test)]
+impl Asteroid {
+    /// Astéroïde nu, sans orbite, pour les tests qui n'ont besoin que d'une
+    /// cible solide (faisceau laser, dégâts).
+    pub(crate) fn for_test() -> Self {
+        Asteroid {
+            hp: ASTEROID_MAX_HP,
+            break_gauge: 0.,
+            orbit_center: Vec2::ZERO,
+            spawn_radius: 0.,
+            target_radius: 0.,
+            angular_speed: 0.,
+        }
+    }
+
+    pub(crate) fn hit_points(&self) -> f32 {
+        self.hp
+    }
+
+    pub(crate) fn break_gauge(&self) -> f32 {
+        self.break_gauge
+    }
 }
 
 /// Fait apparaître un astéroïde sur son orbite.
@@ -484,6 +545,7 @@ fn on_spawn_asteroid(
         MeshMaterial2d(visuals.asteroid_material.clone()),
         Asteroid {
             hp: ASTEROID_MAX_HP,
+            break_gauge: 0.,
             orbit_center: event.orbit_center,
             spawn_radius: orbit_radius,
             target_radius: orbit_radius,
@@ -694,6 +756,38 @@ mod tests {
             ASTEROID_MAX_HP,
             2. * EXPLOSION_DAMAGE
         );
+    }
+
+    /// La jauge de brisage convertit les points en dégâts par tranches de
+    /// `ASTEROID_BREAK_GAUGE`, **sans perdre le reste** : le laser peut donc
+    /// s'interrompre et reprendre sans gâcher du temps de contact.
+    #[test]
+    fn laser_break_accumulates_into_damage() {
+        let mut asteroid = Asteroid {
+            hp: ASTEROID_MAX_HP,
+            break_gauge: 0.,
+            orbit_center: Vec2::ZERO,
+            spawn_radius: 0.,
+            target_radius: 0.,
+            angular_speed: 0.,
+        };
+
+        // Juste sous la barre : aucun dégât, la jauge est conservée.
+        assert_eq!(asteroid.add_laser_break(ASTEROID_BREAK_GAUGE - 1.), 0);
+        assert!((asteroid.break_gauge - (ASTEROID_BREAK_GAUGE - 1.)).abs() < 1e-3);
+
+        // Le point suivant franchit la barre : 1 dégât, le reste est remis à
+        // zéro (il ne restait rien de plus).
+        assert_eq!(asteroid.add_laser_break(1.), 1);
+        assert!(asteroid.break_gauge.abs() < 1e-3);
+
+        // Le reste est conservé entre deux appels : 150 points = 1 dégât + 50.
+        assert_eq!(asteroid.add_laser_break(ASTEROID_BREAK_GAUGE * 1.5), 1);
+        assert!((asteroid.break_gauge - ASTEROID_BREAK_GAUGE * 0.5).abs() < 1e-3);
+
+        // Et un gros versement compte plusieurs tranches d'un coup.
+        assert_eq!(asteroid.add_laser_break(ASTEROID_BREAK_GAUGE * 3. + 25.), 3);
+        assert!((asteroid.break_gauge - 75.).abs() < 1e-3);
     }
 
     /// Chaque astéroïde est à une altitude dans la bande, et son bord inférieur
@@ -908,6 +1002,7 @@ mod tests {
             .spawn((
                 Asteroid {
                     hp: ASTEROID_MAX_HP,
+                    break_gauge: 0.,
                     orbit_center: center,
                     spawn_radius: radius,
                     target_radius: radius,
@@ -994,6 +1089,7 @@ mod tests {
             .world_mut()
             .spawn(Asteroid {
                 hp: ASTEROID_MAX_HP,
+                break_gauge: 0.,
                 orbit_center: Vec2::ZERO,
                 spawn_radius: 0.,
                 target_radius: 0.,

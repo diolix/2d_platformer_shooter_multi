@@ -41,6 +41,7 @@ mod tests {
     use crate::physics::{finish_avian, fixed_step};
     use bevy::{
         asset::AssetPlugin,
+        input::mouse::AccumulatedMouseScroll,
         window::{PrimaryWindow, Window},
     };
 
@@ -65,10 +66,12 @@ mod tests {
             .add_plugins(GamePlugin)
             .init_resource::<LocalInput>()
             .init_resource::<LocalPlayerProfile>()
-            // `InputPlugin` n'est pas dans `MinimalPlugins` : on pose les deux
-            // ressources d'entrée à la main pour l'entrée et la carte.
+            // `InputPlugin` n'est pas dans `MinimalPlugins` : on pose les
+            // ressources d'entrée à la main pour l'entrée et la carte. La molette
+            // sert au changement d'arme (`handle_weapon_switch`).
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseScroll>()
             .add_systems(FixedPreUpdate, update_local_input);
         finish_avian(&mut app);
 

@@ -32,6 +32,9 @@ pub const PROJECTILE_COLOR: Color = Color::srgb(0.15, 0.15, 0.18);
 /// Teinte des astéroïdes en orbite (`game::asteroid`).
 pub const ASTEROID_COLOR: Color = Color::srgb(0.55, 0.50, 0.45);
 
+/// Teinte du faisceau laser (`game::weapon::laser`).
+pub const LASER_COLOR: Color = Color::srgb(0.95, 0.25, 0.25);
+
 /// Nombre de côtés du polygone régulier qui dessine un astéroïde.
 ///
 /// Le polygone est construit avec `ASTEROID_RADIUS` comme **circumradius**, donc
@@ -54,6 +57,11 @@ pub struct Visuals {
     pub projectile_material: Handle<ColorMaterial>,
     pub asteroid_mesh: Handle<Mesh>,
     pub asteroid_material: Handle<ColorMaterial>,
+    /// Rectangle unitaire (`1 × 1`) du faisceau laser : le système de tir le met
+    /// à l'échelle en `(longueur, épaisseur)` et le tourne le long de la visée
+    /// (voir `game::weapon::laser`).
+    pub laser_mesh: Handle<Mesh>,
+    pub laser_material: Handle<ColorMaterial>,
     /// Disque unitaire (rayon `1.`) utilisé par les points de la carte : leur
     /// taille à l'écran est réglée par le `Transform.scale` (voir
     /// `game::map::sync_map_dots`).
@@ -62,18 +70,19 @@ pub struct Visuals {
 
 impl FromWorld for Visuals {
     fn from_world(world: &mut World) -> Self {
-        let (player_mesh, planet_mesh, projectile_mesh, asteroid_mesh, map_dot_mesh) = {
+        let (player_mesh, planet_mesh, projectile_mesh, asteroid_mesh, laser_mesh, map_dot_mesh) = {
             let mut meshes = world.resource_mut::<Assets<Mesh>>();
             (
                 meshes.add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT)),
                 meshes.add(Circle::new(PLANET_BASE_RADIUS)),
                 meshes.add(Circle::new(PROJECTILE_RADIUS)),
                 meshes.add(RegularPolygon::new(ASTEROID_RADIUS, ASTEROID_SIDES)),
+                meshes.add(Rectangle::new(1., 1.)),
                 meshes.add(Circle::new(1.)),
             )
         };
 
-        let (player_materials, projectile_material, asteroid_material) = {
+        let (player_materials, projectile_material, asteroid_material, laser_material) = {
             let mut materials = world.resource_mut::<Assets<ColorMaterial>>();
             let mut player_materials = HashMap::new();
             for color in PlayerColor::iter() {
@@ -84,6 +93,7 @@ impl FromWorld for Visuals {
                 player_materials,
                 materials.add(ColorMaterial::from(PROJECTILE_COLOR)),
                 materials.add(ColorMaterial::from(ASTEROID_COLOR)),
+                materials.add(ColorMaterial::from(LASER_COLOR)),
             )
         };
 
@@ -95,6 +105,8 @@ impl FromWorld for Visuals {
             projectile_material,
             asteroid_mesh,
             asteroid_material,
+            laser_mesh,
+            laser_material,
             map_dot_mesh,
         }
     }

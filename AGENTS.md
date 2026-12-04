@@ -18,10 +18,22 @@
   retiré, et le pseudo avec lui ; la carte et la minimap sont les **seules**
   surfaces d'UI, voir plus bas). Une explosion le **secoue** quand même
   (`EXPLOSION_EJECTION_INTENSITY`) : immortel n'est pas inerte.
-- Une arme permanente, le **lance-grenades** (projectile explosif, particules
-  Hanabi) : le joueur en est équipé au spawn et tire avec des **munitions
-  illimitées** ; il n'y a plus de pickup d'arme. Le tir n'a **pas de visuel** :
-  seule la grenade part, sans canon dessiné.
+- Le joueur a **deux armes**, à munitions illimitées, changées à la **molette**
+  (`src/game/weapon/`) : le **lance-grenades** (projectile explosif, particules
+  Hanabi), actif au spawn, et le **laser**. Aucun pickup d'arme, et **aucun
+  repère d'arme à l'écran** : on reconnaît l'arme active à ce qu'elle tire. Le
+  tir n'a **pas de visuel d'arme** : seule la grenade part ou le faisceau
+  s'allume, sans canon dessiné. Un cran de molette est lu dans `Update` (et non
+  dans le pas fixe) : `AccumulatedMouseScroll` est remis à zéro à chaque frame de
+  rendu, un cran lu depuis `FixedUpdate` pourrait tomber dans le vide.
+- Le **laser** (`src/game/weapon/laser.rs`) est un faisceau **continu à courte
+  portée** (`LASER_RANGE`), qui s'arrête au **premier obstacle** — la planète
+  comme un rocher le bloquent, on ne mine pas à travers. Tant qu'il touche un
+  astéroïde, il verse `LASER_BREAK_PER_SECOND` (`50/s`) dans sa **jauge de
+  brisage** ; à chaque tranche de `ASTEROID_BREAK_GAUGE` (`100`), le rocher prend
+  `1` dégât (soit **1 dégât toutes les 2 s**). La jauge **appartient au rocher et
+  persiste** quand le faisceau le quitte, et elle est **invisible** : le seul
+  retour du laser est le faisceau lui-même et la destruction du rocher.
 - Deux **vues de radar** (`src/game/map.rs`) : une **carte plein écran** ouverte
   et fermée par `M`, et une **minimap circulaire** permanente en haut à droite.
   Les deux montrent la planète entière, les astéroïdes en points et le joueur en
@@ -35,9 +47,11 @@
   laissent voir le jeu. `M` **masque** la minimap tant que la carte est ouverte.
 - Des **astéroïdes** petits et solides orbitent la planète
   (`src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
-  altitudes variées : il faut **deux** explosions pour les détruire (20 PV, pas de
-  respawn) — une seule les projette (`ASTEROID_KNOCK_SPEED`) et les entaille, ce
-  qui rend le recul lisible. Ce sont des corps **dynamiques** (`RigidBody::Dynamic`,
+  altitudes variées : il faut **deux** explosions pour les détruire (`2 PV` et
+  `1` dégât par explosion, pas de respawn) — une seule les projette
+  (`ASTEROID_KNOCK_SPEED`) et les entaille, ce qui rend le recul lisible. Le
+  laser, lui, casse un rocher en **≈ 4 s** de contact continu (deux tranches de
+  jauge à `1` dégât). Ce sont des corps **dynamiques** (`RigidBody::Dynamic`,
   masse explicite lourde), mais
   **soumis à aucune gravité planétaire** : seul un `Orbiter` subit le champ, et ils
   n'en portent pas. Leur orbite est **pilotée** : `handle_asteroid_orbit` écrit une
