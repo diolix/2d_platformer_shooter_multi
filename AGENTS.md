@@ -78,10 +78,12 @@
   cible reste à moins de `ASTEROID_MAX_ORBIT_DRIFT` (`200 u`) de sa naissance, un
   **plafond** dur (`ASTEROID_CEILING_ALTITUDE`) l'empêche de fuir vers le haut, et
   les rochers se percutent **entre eux et avec la planète** (`terrain_layers`,
-  restitution `0.5`). La **vitesse et le sens** de rotation varient (chaque amas et
-  chaque solitaire tire sa période dans `±40 %` de la période nominale, et son
-  sens ; les membres d'un amas partagent la vitesse de leur amas à `±2 %` près,
-  donc l'amas vit sans se dissoudre). Le joueur posé dessus est **transporté** (sa
+  restitution `0.5`). Le **sens** de rotation est unique pour tout le niveau
+  (**anti-horaire**) ; seule la **vitesse** varie (chaque amas et chaque solitaire
+  tire sa période dans `±40 %` de la période nominale — c'est cet écart, et lui
+  seul, qui fait qu'un rocher en rattrape un autre ; les membres d'un amas
+  partagent la vitesse de leur amas à `±2 %` près, donc l'amas vit sans se
+  dissoudre). Le joueur posé dessus est **transporté** (sa
   vitesse propre + celle du support, voir `src/game/player.rs`) ; son poids
   est une force *persistante*, qui fait lentement osciller le rocher dans les
   limites du bornage de dérive au lieu de l'enfoncer sans fin. Le « hasard » de la

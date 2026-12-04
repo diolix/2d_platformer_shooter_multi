@@ -302,8 +302,9 @@ pub(crate) const ASTEROID_ORBIT_PERIOD: f32 = 600.;
 ///
 /// Chaque amas et chaque solitaire tire sa propre période dans
 /// `[P·(1-v), P·(1+v)]` (`600 × [0.6, 1.4]` = `[360, 840] s`, soit des vitesses
-/// tangentielles de `≈ 40` à `≈ 93 u/s`) et son propre **sens** de rotation
-/// (horaire ou anti-horaire).
+/// tangentielles de `≈ 40` à `≈ 93 u/s`). Le **sens** de rotation, lui, est
+/// unique pour tout le niveau (anti-horaire) : c'est cet écart de vitesse, et lui
+/// seul, qui fait qu'un rocher en rattrape un autre et le percute.
 pub(crate) const ASTEROID_ORBIT_PERIOD_VARIATION: f32 = 0.4;
 
 /// Désordre interne d'un amas : variation relative de période appliquée par
@@ -413,8 +414,8 @@ impl Asteroid {
 pub struct SpawnAsteroid {
     pub position: Vec2,
     pub orbit_center: Vec2,
-    /// Vitesse angulaire **signée**, en radians par seconde : le signe porte le
-    /// sens de rotation (négatif = sens horaire).
+    /// Vitesse angulaire, en radians par seconde. Le niveau lui donne un signe
+    /// **unique** (positive, donc sens anti-horaire) : le sens ne varie plus.
     pub angular_speed: f32,
 }
 
@@ -426,8 +427,8 @@ pub struct AsteroidTakeDamage {
 }
 
 /// Place d'un astéroïde sur son orbite : un angle, une altitude au-dessus de la
-/// surface, et la vitesse angulaire **signée** (le signe porte le sens de
-/// rotation, négatif = sens horaire).
+/// surface, et la vitesse angulaire (positive pour tout le niveau, donc sens
+/// anti-horaire unique).
 #[derive(Debug, Clone, Copy)]
 struct OrbitalSlot {
     angle: f32,
@@ -461,23 +462,19 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// Période d'orbite **signée** d'un astéroïde, en secondes simulées.
+/// Période d'orbite d'un astéroïde, en secondes simulées. **Toujours positive** :
+/// tout le niveau tourne dans le même sens (anti-horaire).
 ///
-/// Le signe porte le sens de rotation : Avian intègre `ω · r` signé, et la loi
-/// de commande n'utilise `ω` que via `ω·r` (vitesse tangentielle cible) et
-/// `ω²·r` (centripète, donc toujours rentrante), si bien qu'une période négative
-/// fait simplement tourner le rocher dans l'autre sens.
+/// Elle portait autrefois le signe du sens de rotation — Avian intègre `ω · r`.
+/// Le sens étant désormais unique, elle n'est plus qu'une magnitude, et `ω =
+/// TAU / période` est positif partout.
 ///
 /// Tirée d'une graine entière : déterministe, pas de RNG (`bevy_rand` est
-/// retiré). `variation` est la variation relative de période.
+/// retiré). `variation` est la variation relative de période. Les graines et
+/// l'ordre des tirages sont **inchangés** : seules les magnitudes comptent, et
+/// elles restent identiques au niveau d'avant.
 fn orbit_period(seed: u32, variation: f32) -> f32 {
-    let period = ASTEROID_ORBIT_PERIOD * (1. + (rand01(seed) * 2. - 1.) * variation);
-    let direction = if rand01(seed ^ 0x5bf0_3635) < 0.5 {
-        -1.
-    } else {
-        1.
-    };
-    direction * period
+    ASTEROID_ORBIT_PERIOD * (1. + (rand01(seed) * 2. - 1.) * variation)
 }
 
 /// Répartition déterministe des astéroïdes : des amas denses et des solitaires,
@@ -495,8 +492,8 @@ fn asteroid_slots_with(plan: AsteroidSpawnPlan) -> Vec<OrbitalSlot> {
     let slot_width = TAU / plan.clusters as f32;
     for cluster in 0..plan.clusters {
         let seed = cluster as u32 * 2;
-        // Vitesse et sens **de l'amas** : ses membres partagent cette base, donc
-        // l'amas reste un groupe. Les solitaires, eux, tirent les leurs.
+        // Vitesse **de l'amas** : ses membres partagent cette base, donc l'amas
+        // reste un groupe. Les solitaires, eux, tirent la leur.
         let cluster_period =
             orbit_period(0x7000 + cluster as u32, ASTEROID_ORBIT_PERIOD_VARIATION);
         let base_angle = slot_width * cluster as f32 + (rand01(seed) - 0.5) * slot_width * 0.4;
@@ -527,8 +524,8 @@ fn asteroid_slots_with(plan: AsteroidSpawnPlan) -> Vec<OrbitalSlot> {
                 .clamp(ASTEROID_MIN_ALTITUDE, ASTEROID_MAX_ALTITUDE);
 
             // Désordre interne : le membre dérive très légèrement de la vitesse
-            // de son amas. Le facteur reste positif (`>= 0.98`), donc le sens de
-            // l'amas est conservé.
+            // de son amas. Le facteur reste positif (`>= 0.98`), donc l'amas
+            // tourne d'un seul bloc, sans membre à contresens.
             let jitter =
                 1. + (rand01(0xa000 + (cluster * plan.cluster_size + member) as u32) * 2. - 1.)
                     * ASTEROID_CLUSTER_PERIOD_JITTER;
@@ -542,7 +539,7 @@ fn asteroid_slots_with(plan: AsteroidSpawnPlan) -> Vec<OrbitalSlot> {
     }
 
     // Solitaires : répartis sur tout l'anneau, altitude libre dans la bande, et
-    // chacun sa vitesse et son sens.
+    // chacun sa vitesse (le sens est le même pour tous).
     for lone in 0..plan.lone {
         let seed = 0x5000 + lone as u32 * 2;
         let angle = TAU * (lone as f32 + rand01(seed)) / plan.lone as f32;
@@ -582,8 +579,9 @@ fn on_spawn_asteroid(
     let orbit_radius = offset.length();
     let angular_speed = event.angular_speed;
     // Vitesse initiale = vitesse de l'orbite nominale : le rocher démarre **sur**
-    // son orbite, sans que le rappel ait à le rattraper. `angular_speed` est
-    // signé, donc le sens est déjà le bon.
+    // son orbite, sans que le rappel ait à le rattraper. `tangent` est la
+    // perpendiculaire anti-horaire (`+90°`) et `angular_speed` est positif, donc
+    // le sens est déjà le bon.
     let tangent = Vec2::new(-offset.y, offset.x).normalize_or_zero();
     let velocity = tangent * angular_speed * orbit_radius;
 
@@ -1019,16 +1017,16 @@ mod tests {
         );
     }
 
-    /// La vitesse et le sens varient : les deux sens de rotation sont
-    /// représentés, et les vitesses (en valeur absolue) s'étalent.
+    /// Les vitesses varient, mais **le sens est unique** : tout le niveau tourne
+    /// dans le même sens (anti-horaire, donc `angular_speed > 0`).
     #[test]
-    fn orbit_speeds_and_directions_vary() {
+    fn orbit_speeds_vary_in_one_direction() {
         let speeds: Vec<f32> = asteroid_slots().iter().map(|s| s.angular_speed).collect();
 
-        let clockwise = speeds.iter().filter(|speed| **speed < 0.).count();
+        let not_counter_clockwise = speeds.iter().filter(|speed| **speed <= 0.).count();
         assert!(
-            clockwise > 0 && clockwise < speeds.len(),
-            "un seul sens représenté : {clockwise} horaires sur {}",
+            not_counter_clockwise == 0,
+            "le sens varie encore : {not_counter_clockwise} rochers non anti-horaires sur {}",
             speeds.len()
         );
 
@@ -1039,21 +1037,24 @@ mod tests {
             "vitesses trop uniformes : {slowest}..{fastest} rad/s"
         );
 
-        // Le sens de l'amas doit être partagé par tous ses membres : c'est ce
-        // qui l'empêche de se dissoudre instantanément.
+        // L'amas reste soudé parce que ses membres partagent la vitesse de leur
+        // amas à `ASTEROID_CLUSTER_PERIOD_JITTER` près : c'est ce qui distingue
+        // « un amas qui vit » d'« un amas qui se dissout ». Le sens, lui, est
+        // désormais le même pour tout le monde et ne dit plus rien de la cohésion.
         let clustered = &speeds[..ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE];
         for (cluster, members) in clustered.chunks(ASTEROID_CLUSTER_SIZE).enumerate() {
-            let sign = members[0].is_sign_positive();
+            let slowest = members.iter().fold(f32::MAX, |acc, s| acc.min(*s));
+            let fastest = members.iter().fold(0.0_f32, |acc, s| acc.max(*s));
+            let spread = fastest / slowest - 1.;
             assert!(
-                members.iter().all(|speed| speed.is_sign_positive() == sign),
-                "l'amas {cluster} part dans les deux sens à la fois"
+                spread <= 2. * ASTEROID_CLUSTER_PERIOD_JITTER + 1e-3,
+                "l'amas {cluster} se disperse trop : écart relatif {spread}"
             );
         }
     }
 
-    /// Le niveau réel — ses 320 rochers, avec leurs vitesses et leurs sens tirés
-    /// du hash — tient son orbite : aucun ne spirale, ni dans un sens ni dans
-    /// l'autre.
+    /// Le niveau réel — ses 320 rochers, avec leurs vitesses tirées du hash —
+    /// tient son orbite : aucun ne spirale.
     #[test]
     fn every_varied_orbit_holds() {
         let mut app = test_app();
