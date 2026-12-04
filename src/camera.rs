@@ -4,6 +4,12 @@ use crate::game::player::Player;
 
 pub struct GameCameraPlugin;
 
+/// Marqueur de la caméra de jeu : la carte (`game::map`) ajoute une seconde
+/// caméra, et les requêtes `Single<.., With<Camera>>` doivent viser celle-ci
+/// explicitement.
+#[derive(Debug, Component)]
+pub struct GameCamera;
+
 impl Plugin for GameCameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_camera)
@@ -26,6 +32,7 @@ fn spawn_camera(mut commands: Commands) {
         Msaa::Sample4,
         Transform::from_xyz(0., 0., 0.),
         FollowEntity(None),
+        GameCamera,
     ));
 }
 
@@ -33,8 +40,13 @@ fn spawn_camera(mut commands: Commands) {
 struct FollowEntity(Option<Entity>);
 
 fn handle_follow_player(
-    q_camera: Single<(&mut Transform, &FollowEntity), With<Camera>>,
-    q_transforms: Query<&Transform, Without<Camera>>,
+    q_camera: Single<(&mut Transform, &FollowEntity), With<GameCamera>>,
+    // `Without<GameCamera>` rend cette requête **prouvablement disjointe** de
+    // `q_camera` (un `With<T>` et un `Without<T>` sur le même `T`). Avec
+    // `Without<Camera>`, Bevy ne peut plus le prouver depuis que la caméra de jeu
+    // est marquée `GameCamera` (la carte est une seconde `Camera`), et le système
+    // panique avec B0001.
+    q_transforms: Query<&Transform, Without<GameCamera>>,
 ) {
     let (mut camera_transform, follow) = q_camera.into_inner();
     if let Some(entity) = **follow {

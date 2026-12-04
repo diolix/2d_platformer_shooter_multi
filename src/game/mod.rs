@@ -5,6 +5,7 @@ use crate::game::{
     asteroid::{AsteroidPlugin, spawn_asteroids},
     explosion::ExplosionPlugin,
     gravity::{GravityPlugin, Orbit},
+    map::MapPlugin,
     player::{PLAYER_RADIUS, PlayerPlugin, SpawnPlayer},
     projectile::ProjectilePlugin,
     visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
@@ -14,6 +15,7 @@ use crate::game::{
 mod asteroid;
 mod explosion;
 mod gravity;
+pub mod map;
 pub mod player;
 mod projectile;
 pub mod visuals;
@@ -30,6 +32,7 @@ impl Plugin for GamePlugin {
             ProjectilePlugin,
             PlayerPlugin,
             AsteroidPlugin,
+            MapPlugin,
         ))
         .init_resource::<Visuals>()
         // `PostStartup` : la caméra est créée dans `Startup` et l'observateur

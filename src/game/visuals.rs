@@ -26,14 +26,8 @@ use crate::{
 /// coïncident quel que soit le facteur d'échelle.
 pub const PLANET_BASE_RADIUS: f32 = 512.;
 
-/// Largeur et hauteur du rectangle représentant une arme tenue.
-const GUN_VISUAL_SIZE: Vec2 = Vec2::new(40., 16.);
-
 /// Teinte du projectile du lance-grenades.
 pub const PROJECTILE_COLOR: Color = Color::srgb(0.15, 0.15, 0.18);
-
-/// Teinte du visuel de l'arme « grenade launcher ».
-pub const GRENADE_LAUNCHER_COLOR: Color = Color::srgb(0.75, 0.55, 0.20);
 
 /// Teinte des astéroïdes en orbite (`game::asteroid`).
 pub const ASTEROID_COLOR: Color = Color::srgb(0.55, 0.50, 0.45);
@@ -58,21 +52,24 @@ pub struct Visuals {
     pub planet_mesh: Handle<Mesh>,
     pub projectile_mesh: Handle<Mesh>,
     pub projectile_material: Handle<ColorMaterial>,
-    pub gun_mesh: Handle<Mesh>,
     pub asteroid_mesh: Handle<Mesh>,
     pub asteroid_material: Handle<ColorMaterial>,
+    /// Disque unitaire (rayon `1.`) utilisé par les points de la carte : leur
+    /// taille à l'écran est réglée par le `Transform.scale` (voir
+    /// `game::map::sync_map_dots`).
+    pub map_dot_mesh: Handle<Mesh>,
 }
 
 impl FromWorld for Visuals {
     fn from_world(world: &mut World) -> Self {
-        let (player_mesh, planet_mesh, projectile_mesh, gun_mesh, asteroid_mesh) = {
+        let (player_mesh, planet_mesh, projectile_mesh, asteroid_mesh, map_dot_mesh) = {
             let mut meshes = world.resource_mut::<Assets<Mesh>>();
             (
                 meshes.add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT)),
                 meshes.add(Circle::new(PLANET_BASE_RADIUS)),
                 meshes.add(Circle::new(PROJECTILE_RADIUS)),
-                meshes.add(Rectangle::from_size(GUN_VISUAL_SIZE)),
                 meshes.add(RegularPolygon::new(ASTEROID_RADIUS, ASTEROID_SIDES)),
+                meshes.add(Circle::new(1.)),
             )
         };
 
@@ -96,9 +93,9 @@ impl FromWorld for Visuals {
             planet_mesh,
             projectile_mesh,
             projectile_material,
-            gun_mesh,
             asteroid_mesh,
             asteroid_material,
+            map_dot_mesh,
         }
     }
 }

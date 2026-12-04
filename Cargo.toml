@@ -1,22 +1,83 @@
-[workspace]
-resolver = "3"
-members = ["client"]
+[package]
+name = "space_incremental"
+version = "0.1.0"
+edition = "2024"
+
+# ============================================================================
+# Bevy — 2D + UI
+# ============================================================================
+# Le jeu n'a plus de code d'UI (le joueur est immortel, donc plus de barre de
+# vie — voir `AGENTS.md`) mais l'agrégat `ui` reste activé ci-dessous : le cache
+# de compilation est partagé, et le retirer recompilerait Bevy entier.
+# `default-features = false` : on ne compile QUE ce dont le jeu a besoin. Le
+# preset par défaut active `["2d", "3d", "ui", "audio"]`, donc tout le moteur
+# 3D (PBR, glTF, lumières, meshlet, ombres...) part dans le build alors qu'un
+# platformer 2D n'en touche pas une ligne.
+#
+# Les features sont VOLONTAIREMENT celles de `../merchant-rpg`, plus `mp3`
+# (comme `../auto-battler`). Le jeu ne joue plus aucun son depuis le passage en
+# solo sans assets, mais la liste reste identique : ce n'est pas une coquetterie,
+# le `target-dir` est partagé entre les prototypes Bevy de ~/Projects/bevy
+# (`.cargo/config.toml`) et toute différence de features change le hash des
+# artefacts, donc recompile Bevy entier pour ce projet seul.
+#
+# Les agrégats ci-dessous tirent des chaînes de features cohérentes maintenues
+# par Bevy :
+#   - `2d`   -> default_app + default_platform + 2d_bevy_render (sprite,
+#               camera2d, core pipeline, post-process, gizmos, picking, scene,
+#               png, default_font, multi_threaded, x11/wayland, gilrs...)
+#   - `ui`   -> ui_api + ui_bevy_render (bevy_ui, bevy_text, bevy_input_focus)
+#   - `audio`-> bevy_audio + vorbis (décodeur .ogg)
+#
+# Les formats d'image en plus de `png` (impliqué par `2d`) sont déclarés bien
+# que le jeu ne charge plus aucune image : c'est le prix assumé du cache partagé
+# avec `merchant-rpg`.
+[dependencies.bevy]
+version = "0.20.1"
+default-features = false
+features = [
+    "2d",
+    "ui",
+    "audio",
+    "wav",
+    "jpeg",
+    "webp",
+    "mp3",
+]
+
+[dependencies]
+strum = "0.27.2"
+strum_macros = "0.27"
+bevy_hanabi = "0.20"
+
+# ============================================================================
+# Physique
+# ============================================================================
+# `avian2d` 0.8 remplace `rapier2d`. `default-features = false` comme
+# `../auto-battler` : on garde `2d` + `parry-f32` (colliders par défaut) +
+# `debug-plugin` (rendu debug avian, activé par `--physics-debug`), et on coupe
+# `bevy_scene`, `parallel`, `xpbd_joints`.
+#
+# `enhanced-determinism` volontairement ABSENT : cette feature ne servait qu'au
+# lockstep réseau (garantir des flottants identiques entre machines). En solo il
+# n'y a plus de second client à qui se comparer.
+avian2d = { version = "0.8", default-features = false, features = [
+    "2d",
+    "parry-f32",
+    "debug-plugin",
+] }
 
 # ============================================================================
 # Profils de compilation — alignés sur auto-battler / merchant-rpg
 # ============================================================================
 # Objectif : que la boucle d'itération (édition -> test) coûte des SECONDES.
 #
-# Cargo ne lit `[profile.*]` QU'À LA RACINE du workspace : tout profil déclaré
-# dans `client/Cargo.toml` est silencieusement ignoré. C'est pourquoi ils vivent
-# ici et non dans les crates membres.
-#
-# Ces valeurs sont copiées À L'IDENTIQUE de `../merchant-rpg` (lui-même aligné
-# sur `auto-battler` / `texture-shader`). C'est nécessaire pour que le
-# `target-dir` PARTAGÉ (voir .cargo/config.toml) réutilise le même cache de
-# dépendances : toute différence de flag (opt-level, debug, codegen-units,
-# split-debuginfo) sur une dépendance forke son artefact et force une
-# recompilation complète de Bevy.
+# Cargo ne lit `[profile.*]` qu'à la racine du package (ici). Ces valeurs sont
+# copiées À L'IDENTIQUE de `../merchant-rpg` (lui-même aligné sur `auto-battler`
+# / `texture-shader`). C'est nécessaire pour que le `target-dir` PARTAGÉ (voir
+# .cargo/config.toml) réutilise le même cache de dépendances : toute différence
+# de flag (opt-level, debug, codegen-units, split-debuginfo) sur une dépendance
+# forke son artefact et force une recompilation complète de Bevy.
 
 # ---------------------------------------------------------------------------
 # DEV : jeu lancé en local.
@@ -37,7 +98,7 @@ split-debuginfo = "unpacked"
 codegen-units = 256
 # Pas d'incrémental : `incremental/` pèse plusieurs Go et ne sert qu'à
 # recompiler NOTRE crate (petit). Repasser à `true` localement si tu itères
-# des heures sur `client/src/`.
+# des heures sur `src/`.
 incremental = false
 
 # Dépendances (Bevy en tête) très optimisées : compilées une fois puis cachées.

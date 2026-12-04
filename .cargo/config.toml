@@ -21,7 +21,8 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 # coïncident (voir le commentaire des features dans `client/Cargo.toml`).
 #
 # Le cache vit hors du dépôt : il ne pollue aucun `git status`.
-# ATTENTION : `cargo clean` devient global. Utiliser `cargo clean -p client`.
+# ATTENTION : `cargo clean` devient global. Utiliser
+# `cargo clean -p space_incremental`.
 [build]
 target-dir = "/home/wstefini/Projects/bevy/.shared-target"
 

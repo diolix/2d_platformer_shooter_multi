@@ -11,11 +11,14 @@ A single-player 2D physics‑based platformer shooter written in Rust with Bevy.
   - Affected by external forces
   - Aim and shoot with a weapon
 - The player is **immortal**: no health, no damage, no death and no respawn — and therefore **no HUD** (the `ui/` module is gone). An explosion still shakes them (`EXPLOSION_EJECTION_INTENSITY`): immortal is not inert
-- The player always spawns with a single weapon, the **Grenade launcher (yellow)**, and has unlimited ammo (no more weapon pickups): physical projectile that explodes on impact, damaging and pushing nearby objects
+- The player always spawns with a single weapon, the **Grenade launcher**, and has unlimited ammo (no more weapon pickups): physical projectile that explodes on impact, damaging and pushing nearby objects. The weapon has **no visual**: only the grenade leaves, no drawn barrel
+- A **full-screen map** (`src/game/map.rs`) toggled with `M`: the whole planet, the asteroids as dots and the player as a dot (larger, clamped to the edge when out of frame). A second render camera (`RenderLayers`) draws it over an opaque background, hiding the scenery. While the map is open the world keeps running (asteroids orbit) but the player's controls are **locked**. Orientation is **fixed** (the planet stays still)
 - Small solid **asteroids** orbit the single (large) planet of the level, as dense clusters and as lone rocks at varying altitudes; two grenade explosions destroy one (no respawn) — the first merely knocks it back (`ASTEROID_KNOCK_SPEED`) and chips it, which is what makes the knock-back readable. They are real **dynamic** rigid bodies (heavy explicit mass) but **feel no planetary gravity** — only `Orbiter` entities do; their circular orbit is driven by a `ConstantLinearAcceleration` control law (centripetal term plus two damped springs) acting on a **mobile target** that *follows* the rock (τ = 1 s) and is only pulled back towards its birth radius very slowly (τ = 120 s). A rock is therefore **pushable** — by the player bumping into it, by another rock, or by an explosion — and the displacement holds for a minute or two before fading. Three guard rails keep that in check: the target never drifts more than `ASTEROID_MAX_ORBIT_DRIFT` (200 u) from its birth radius, a hard **ceiling** (`ASTEROID_CEILING_ALTITUDE`) stops rocks escaping upwards, and rocks collide **with each other and with the planet** (`terrain_layers`, restitution 0.5). Each cluster and each lone rock draws its own orbital speed (±40% of the nominal period) and its own rotation direction; a cluster's members share their cluster's speed to within ±2%, so a cluster drifts slowly instead of dissolving. The player standing on one is carried along with it; their weight is a *persistent* force, which makes the rock oscillate slowly within the drift bound rather than sink without end. Their layout is deterministic (index hash, no RNG)
 
 ## Project Structure
-- `client/` — the whole game: rendering, input, physics simulation and gameplay logic.
+- `src/` — the whole game: rendering, input, physics simulation and gameplay logic.
+  The crate is a single package (`space_incremental`) at the repository root, not
+a Cargo workspace.
 
 The game used to be a lockstep multiplayer project (`client` / `server` / `shared`).
 Those two extra crates and all networking code have been removed: the simulation
@@ -44,7 +47,7 @@ unchanged.
 - Run it with:
 
 ```
-cargo run -p client
+cargo run
 ```
 
 ## Technologies Used

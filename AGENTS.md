@@ -9,19 +9,27 @@
 **solo**, en Rust + Bevy 0.20.1.
 
 - Physique **Avian 2D 0.8** : pas fixe `FIXED_DT = 1/60`, un pas physique par
-  `FixedUpdate` (`client/src/physics.rs`).
+  `FixedUpdate` (`src/physics.rs`).
 - Le joueur **orbite une planète** (champ de gravité géométrique,
-  `client/src/game/gravity.rs`), se déplace au sol et en l'air, double saute et
+  `src/game/gravity.rs`), se déplace au sol et en l'air, double saute et
   tire.
 - Le joueur est **immortel** : pas de vie, pas de dégâts, pas de mort ni de
   réapparition — et donc **aucun HUD** (le module `ui/` a été retiré, et le pseudo
-  avec lui). Une explosion le **secoue** quand même
+  avec lui ; la carte est la **seule** surface d'UI, voir plus bas). Une explosion
+  le **secoue** quand même
   (`EXPLOSION_EJECTION_INTENSITY`) : immortel n'est pas inerte.
 - Une arme permanente, le **lance-grenades** (projectile explosif, particules
   Hanabi) : le joueur en est équipé au spawn et tire avec des **munitions
-  illimitées** ; il n'y a plus de pickup d'arme.
+  illimitées** ; il n'y a plus de pickup d'arme. Le tir n'a **pas de visuel** :
+  seule la grenade part, sans canon dessiné.
+- Une **carte plein écran** (`src/game/map.rs`), ouverte et fermée par `M` : la
+  planète entière, les astéroïdes en points, le joueur en point (plus gros, plaqué
+  sur le bord s'il sort du cadre). Une seconde caméra de rendu (`RenderLayers`)
+  la dessine par-dessus, sur un fond opaque : décor masqué. Carte ouverte, le
+  monde continue de tourner (les astéroïdes orbitent) mais les commandes du
+  joueur sont **verrouillées**. L'orientation est **fixe** (planète immobile).
 - Des **astéroïdes** petits et solides orbitent la planète
-  (`client/src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
+  (`src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
   altitudes variées : il faut **deux** explosions pour les détruire (20 PV, pas de
   respawn) — une seule les projette (`ASTEROID_KNOCK_SPEED`) et les entaille, ce
   qui rend le recul lisible. Ce sont des corps **dynamiques** (`RigidBody::Dynamic`,
@@ -40,14 +48,14 @@
   chaque solitaire tire sa période dans `±40 %` de la période nominale, et son
   sens ; les membres d'un amas partagent la vitesse de leur amas à `±2 %` près,
   donc l'amas vit sans se dissoudre). Le joueur posé dessus est **transporté** (sa
-  vitesse propre + celle du support, voir `client/src/game/player.rs`) ; son poids
+  vitesse propre + celle du support, voir `src/game/player.rs`) ; son poids
   est une force *persistante*, qui fait lentement osciller le rocher dans les
   limites du bornage de dérive au lieu de l'enfoncer sans fin. Le « hasard » de la
   répartition est un **hash** déterministe, pas un RNG (`bevy_rand` est retiré).
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
 - **Aucun fichier d'asset.** Tous les visuels sont des placeholders procéduraux
-  (`Mesh2d` + `MeshMaterial2d<ColorMaterial>`, `client/src/game/visuals.rs`) et
+  (`Mesh2d` + `MeshMaterial2d<ColorMaterial>`, `src/game/visuals.rs`) et
   il n'y a **pas d'audio**.
 
 Le projet a d'abord été un prototype **lockstep multijoueur** (`client` /
