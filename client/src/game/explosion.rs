@@ -28,7 +28,7 @@ impl FromWorld for ExplosionAssets {
             .resource_mut::<AssetServer>()
             .load("sound/explosion.mp3");
         let effects = world.resource_mut::<Assets<EffectAsset>>();
-        let explosion_effect = (explosion_effect(effects));
+        let explosion_effect = explosion_effect(effects);
         Self {
             sound,
             explosion_effect,
@@ -75,9 +75,9 @@ fn on_spawn_explosion(
         let dir = (position.0 - event.position).normalize_or_zero();
         linvel.0 += dir * event.ejection_intensity * mass.inverse();
 
-        if let Some(player) = opt_player {
+        if opt_player.is_some() {
             commands.trigger(PlayerTakeDamage {
-                client_id: player.id.clone(),
+                entity: collider_entity,
                 amount: EXPLOSION_DAMAGE,
             });
         }

@@ -2,10 +2,9 @@ use avian2d::prelude::*;
 use bevy::prelude::*;
 
 use crate::{
-    ValidInputSchedule,
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
-        player::{Player, PlayerTakeDamage},
+        player::PlayerTakeDamage,
         projectile::{Projectile, ProjectileHit},
     },
     physics::{PhysicPosition, PhysicsStepSet},
@@ -22,7 +21,7 @@ impl Plugin for LaserPlugin {
         app.init_resource::<LaserAsset>()
             .add_observer(spawn_laser)
             .add_systems(
-                ValidInputSchedule,
+                FixedUpdate,
                 handle_laser_lifetime.after(PhysicsStepSet),
             );
     }
@@ -96,15 +95,11 @@ fn spawn_laser(
     commands.entity(projectile_entity).observe(on_hit);
 }
 
-fn on_hit(event: On<ProjectileHit>, mut commands: Commands, mut q_player: Query<&mut Player>) {
+fn on_hit(event: On<ProjectileHit>, mut commands: Commands) {
     commands.entity(event.entity).despawn();
-    if let Some(client_id) = &event.opt_player_hit {
-        let player = q_player
-            .iter_mut()
-            .find(|player| player.id == *client_id)
-            .unwrap();
+    if let Some(hit_player) = event.hit_player {
         commands.trigger(PlayerTakeDamage {
-            client_id: player.id.clone(),
+            entity: hit_player,
             amount: LASER_DAMAGE,
         });
     }

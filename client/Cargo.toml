@@ -42,9 +42,6 @@ features = [
 ]
 
 [dependencies]
-shared = { path = "../shared" }
-bevy_egui = "0.43"
-bevy-inspector-egui = "0.38"
 strum = "0.27.2"
 strum_macros = "0.27"
 bevy_rand = { version = "0.16", features = ["wyrand"] }
@@ -53,36 +50,19 @@ bevy_rand = { version = "0.16", features = ["wyrand"] }
 rand_core = "0.10"
 bevy_hanabi = "0.20"
 
-#physics
-# Lot B : `avian2d` remplace `rapier2d`. `enhanced-determinism` est OBLIGATOIRE
-# ici : sans lui avian utilise les flottants/libm de la plateforme, dont les
-# résultats peuvent diverger entre architectures (natif vs wasm) — la seule
-# divergence que le lockstep ne sait pas absorber, puisque aucun état de monde
-# ne circule entre les clients.
+# ============================================================================
+# Physique
+# ============================================================================
+# `avian2d` 0.8 remplace `rapier2d`. `default-features = false` comme
+# `../auto-battler` : on garde `2d` + `parry-f32` (colliders par défaut) +
+# `debug-plugin` (rendu debug avian, activé par `--physics-debug`), et on coupe
+# `bevy_scene`, `parallel`, `xpbd_joints`.
 #
-# `default-features = false` comme `../auto-battler` : on garde `2d` + `parry-f32`
-# (colliders par défaut) + `debug-plugin` (rendu debug avian, activé par
-# `--physics-debug`), et on coupe `bevy_scene`, `parallel`, `xpbd_joints`.
+# `enhanced-determinism` volontairement ABSENT : cette feature ne servait qu'au
+# lockstep réseau (garantir des flottants identiques entre machines). En solo il
+# n'y a plus de second client à qui se comparer.
 avian2d = { version = "0.8", default-features = false, features = [
     "2d",
     "parry-f32",
-    "enhanced-determinism",
     "debug-plugin",
 ] }
-
-#network
-anyhow = "1.0.100"
-async-channel = "2.5.0"
-bincode = "2.0.1"
-
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-tokio = { version = "1.47.1", features = ["full"] }
-wtransport = { version = "0.6.1", features = ["dangerous-configuration"] }
-
-[target.'cfg(target_family = "wasm")'.dependencies]
-xwt-web = "0.20.0"
-xwt-core = "0.9.0"
-futures-util = "0.3.31"
-xwt-cert-fingerprint = "0.1.1"
-async-timer = "1.0.0-beta.13"
-wasm-bindgen-futures = "0.4.54"

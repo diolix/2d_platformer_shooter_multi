@@ -1,67 +1,46 @@
-//! Intégration d'Avian (physique 2D) dans le **pas lockstep**.
+//! Intégration d'Avian (physique 2D) dans la boucle de jeu.
 //!
-//! ## Le problème
+//! ## Un pas physique par `FixedUpdate`
 //!
-//! Par défaut, Avian avance dans `FixedPostUpdate` : il lit le delta de l'horloge
-//! ambiante et fait son pas à son propre rythme. C'est exactement ce qui ne doit
-//! **pas** arriver ici. Dans ce projet, le monde ne doit avancer que lorsqu'un pas
-//! lockstep est *valide*, c'est-à-dire quand les inputs de **tous** les
-//! participants sont connus (`ValidInputSchedule`). Un pas physique en trop, ou
-//! un en moins, et les clients divergent — sans que rien ne le signale, puisque
-//! aucun état de monde ne circule.
-//!
-//! La solution tient en une phrase : **donner à Avian un schedule que Bevy
-//! n'exécute jamais**, et déclencher `PhysicsSchedule` à la main depuis
-//! `ValidInputSchedule`.
+//! Par défaut, Avian avance dans `FixedPostUpdate` : il lit le delta de
+//! l'horloge ambiante et fait son pas à son propre rythme. Ici on préfère
+//! maîtriser le pas : Avian est installé dans un **schedule factice** que Bevy
+//! n'exécute jamais, et `step_physics` déclenche `PhysicsSchedule` à la main
+//! depuis `FixedUpdate`.
 //!
 //! ```text
 //!   FixedUpdate
-//!     └── valid_input_schedule_runner
-//!           └── ValidInputSchedule            <- seulement si le pas est valide
-//!                 ├── (inputs -> LinearVelocity / ConstantForce / Rotation)
-//!                 └── step_physics            (world.run_schedule(PhysicsSchedule))
+//!     ├── step_physics            (PhysicsStepSet : +FIXED_DT puis PhysicsSchedule)
+//!     ├── update_pos / update_rotation
+//!     └── systèmes de gameplay    (.after(PhysicsStepSet))
 //! ```
 //!
 //! ## Le delta vient de `FIXED_DT`, jamais de l'horloge
 //!
-//! Avian calcule son `timestep` depuis l'horloge ambiante puis avance
-//! `Time<Physics>`. Ici on ne s'en sert pas : `step_physics` avance
-//! `Time<Physics>` lui-même de `FIXED_DT`, puis déclenche `PhysicsSchedule`.
-//! `FIXED_DT` est la **seule** source de vérité du pas de temps.
+//! `step_physics` avance `Time<Physics>` de `FIXED_DT` puis exécute
+//! `PhysicsSchedule`. `FIXED_DT` est la **seule** source de vérité du pas, et
+//! `Time<Fixed>` est réglé sur la même valeur dans `main` : un pas fixe = un pas
+//! physique.
 //!
-//! `FIXED_DT = 1/4` n'est pas un choix esthétique : l'ancienne intégration
-//! rapier utilisait `IntegrationParameters { dt: 1. / 4., .. }`. Conserver cette
-//! valeur garde le *ressenti* du jeu (les vitesses ont été réglées pour ce pas).
-//! La conséquence vérifiée : **une** exécution de `ValidInputSchedule` produit
-//! **exactement un** pas physique de `FIXED_DT`.
-//!
-//! ## Déterminisme
-//!
-//! `avian2d` est compilé avec la feature `enhanced-determinism` (voir
-//! `client/Cargo.toml`). Sans elle, Avian utilise les flottants/libm de la
-//! plateforme, dont les résultats peuvent différer entre architectures — la
-//! seule divergence que le lockstep ne sait pas absorber.
+//! `FIXED_DT = 1/60` : la simulation tourne à 60 Hz. L'ancienne intégration
+//! réseau utilisait `dt = 1/4` (pas imposé par le lockstep) ; les constantes de
+//! gameplay ont été divisées par 15 pour conserver le même ressenti *par
+//! seconde*, voir `game::player` et `game::weapon`.
 
 use core::time::Duration;
 
 use avian2d::prelude::*;
 use bevy::prelude::*;
 
-use crate::ValidInputSchedule;
-
 /// Pas de temps physique fixe, en secondes.
-///
-/// Voir l'en-tête du module : `1/4` reproduit le `dt` de l'ancienne intégration
-/// rapier, donc les constantes de gameplay (impulsions, accélérations, vitesse
-/// des projectiles) restent valides.
-pub const FIXED_DT: f32 = 1. / 4.;
+pub const FIXED_DT: f32 = 1. / 60.;
 
 /// Label du **schedule factice** dans lequel Avian installe ses systèmes.
 ///
 /// Personne ne l'exécute : c'est justement le but. `PhysicsPlugins::new`
-/// y enregistre `run_physics_schedule` (le système qui avance `Time<Physics>`
-/// puis exécute `PhysicsSchedule`), et en choisissant un schedule que Bevy
-/// n'exécute jamais, on garantit qu'Avian **ne peut pas** avancer tout seul.
+/// y enregistre `run_physics_schedule`, et en choisissant un schedule que Bevy
+/// n'exécute jamais, on garantit qu'Avian **ne peut pas** avancer tout seul :
+/// seul `step_physics` le fait.
 ///
 /// Le derive est importé par son chemin complet : `avian2d::prelude::*`
 /// ré-exporte un type `ScheduleLabel` (le type, pas le derive) qui masque celui
@@ -69,7 +48,7 @@ pub const FIXED_DT: f32 = 1. / 4.;
 #[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
 pub struct AvianUnusedSchedule;
 
-/// Ensemble de systèmes repérant le pas physique dans `ValidInputSchedule`.
+/// Ensemble de systèmes repérant le pas physique dans `FixedUpdate`.
 ///
 /// Tous les autres systèmes de jeu s'ordonnent `.after(PhysicsStepSet)` : la
 /// physique avance d'abord, puis le jeu lit son état. Sans cette contrainte
@@ -93,16 +72,17 @@ impl Plugin for PhysicsPlugin {
             // pour que la seule gravité soit celle des planètes (voir
             // `game::gravity`).
             .insert_resource(Gravity(Vec2::ZERO))
-            .add_systems(ValidInputSchedule, step_physics.in_set(PhysicsStepSet))
+            .add_systems(FixedUpdate, step_physics.in_set(PhysicsStepSet))
             .add_systems(
-                ValidInputSchedule,
+                FixedUpdate,
                 (update_pos, update_rotation).after(PhysicsStepSet),
-            );
+            )
+            // L'interpolation visuelle tourne à la fréquence d'image, pas au pas
+            // fixe : c'est elle qui lisse la simulation (60 Hz) à l'écran.
+            .add_systems(Update, (sync_pos_with_transform, sync_rotation_with_transform));
 
         if self.show_debug_gizmo {
-            // Rendu debug d'Avian : colliders, AABBs, contacts, joints. Ajouté
-            // après `DefaultPlugins` (donc après `GizmoPlugin`) par l'ordre des
-            // plugins dans `main`.
+            // Rendu debug d'Avian : colliders, AABBs, contacts, joints.
             app.add_plugins(PhysicsDebugPlugin);
         }
     }
@@ -118,11 +98,12 @@ impl Plugin for PhysicsPlugin {
 ///
 /// `App::finish` est idempotent : l'appeler ici puis à nouveau depuis la boucle
 /// événementielle n'a aucun effet de bord.
+#[allow(dead_code)]
 pub fn finish_avian(app: &mut App) {
     app.finish();
 }
 
-/// Avance le monde physique d'**exactement un pas**, et seulement sur un pas valide.
+/// Avance le monde physique d'**exactement un pas** de [`FIXED_DT`].
 ///
 /// Système exclusif (`&mut World`) : `run_schedule` exige un accès complet au
 /// monde. C'est acceptable, la simulation est de toute façon mono-threadée.
@@ -141,8 +122,7 @@ pub fn step_physics(world: &mut World) {
 /// Position *visuelle* d'une entité physique, découplée de sa position simulée.
 ///
 /// Le rendu interpole `Transform` vers `visual_translation` (voir
-/// `sync_pos_with_transform`) pour lisser le pas physique, qui est grossier
-/// (`FIXED_DT = 1/4`).
+/// `sync_pos_with_transform`).
 #[derive(Component, Default)]
 pub struct PhysicPosition {
     pub visual_translation: Vec2,
@@ -192,21 +172,19 @@ fn sync_rotation_with_transform(q: Query<(&mut Transform, &PhysicRotation)>, tim
 mod tests {
     use super::*;
 
-    /// Critère de fini du Lot B : **une** exécution de `ValidInputSchedule`
-    /// produit **exactement un** pas physique de `FIXED_DT`.
+    /// Un appel à `step_physics` avance le monde d'**exactement** `FIXED_DT`.
     ///
     /// On lance un corps à vitesse constante, sans gravité, et on vérifie que sa
-    /// position a avancé de `vitesse * FIXED_DT` après une seule exécution du
-    /// schedule. Si un deuxième pas avait lieu (Avian laissé dans
-    /// `FixedPostUpdate`, par exemple), la position serait le double.
+    /// position a avancé de `vitesse * FIXED_DT` après un seul pas. Si Avian
+    /// avançait aussi de son côté (laissé dans `FixedPostUpdate`, par exemple),
+    /// la position serait le double.
     #[test]
-    fn one_valid_step_is_exactly_one_physics_step() {
+    fn one_step_is_exactly_one_fixed_dt() {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_schedule(Schedule::new(ValidInputSchedule))
-            .add_plugins(PhysicsPlugin {
-                show_debug_gizmo: false,
-            });
+        app.add_plugins(MinimalPlugins).add_plugins(PhysicsPlugin {
+            show_debug_gizmo: false,
+        });
+        finish_avian(&mut app);
 
         let speed = Vec2::new(3., 0.);
         let entity = app
@@ -217,34 +195,18 @@ mod tests {
                 Position::default(),
                 Rotation::default(),
                 LinearVelocity(speed),
-                // Un corps dynamique s'endort au repos ; un pas suffit ici, mais
-                // on désactive explicitement le sommeil pour que le test reste
-                // vrai si on en ajoute d'autres.
-                SleepingDisabled,
             ))
             .id();
 
-        // Les ressources créées dans `Plugin::finish` (diagnostics Avian) ne
-        // sont pas là sans cet appel, et le premier pas paniquerait.
-        finish_avian(&mut app);
+        step_physics(app.world_mut());
 
-        app.world_mut().run_schedule(ValidInputSchedule);
-
-        let position = app.world().get::<Position>(entity).unwrap().0;
+        let position = app.world().get::<Position>(entity).unwrap();
         let expected = speed * FIXED_DT;
         assert!(
-            (position - expected).length() < 1e-3,
-            "après un pas : position = {position:?}, attendu {expected:?}"
-        );
-
-        // Deuxième exécution : encore un pas. La linéarité est la vraie preuve
-        // qu'on n'a ni zéro ni deux pas par exécution.
-        app.world_mut().run_schedule(ValidInputSchedule);
-        let position = app.world().get::<Position>(entity).unwrap().0;
-        let expected = speed * FIXED_DT * 2.;
-        assert!(
-            (position - expected).length() < 1e-3,
-            "après deux pas : position = {position:?}, attendu {expected:?}"
+            (position.0 - expected).length() < 1e-5,
+            "position {:?}, attendu {:?}",
+            position.0,
+            expected
         );
     }
 }

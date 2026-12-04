@@ -1,19 +1,15 @@
 use bevy::{color::palettes::tailwind::RED_400, prelude::*};
-use shared::{ClientId, LobbyId};
 
 use crate::{
-    GlobalState, PlayerClient,
     game::player::{PLAYER_MAX_HP, Player},
+    profile::LocalPlayerProfile,
 };
 
 pub struct InMatchUiPlugin;
 
 impl Plugin for InMatchUiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(GlobalState::InMatch), spawn_match_ui)
-            .add_systems(OnEnter(GlobalState::InLocalTesting), spawn_match_ui)
-            .add_systems(OnExit(GlobalState::InMatch), despawn_ui)
-            .add_systems(OnExit(GlobalState::InLocalTesting), despawn_ui)
+        app.add_systems(Startup, spawn_match_ui)
             .add_systems(Update, update_player_hp);
     }
 }
@@ -21,12 +17,7 @@ impl Plugin for InMatchUiPlugin {
 #[derive(Debug, Component)]
 struct RootNode;
 
-fn spawn_match_ui(mut commands: Commands, q: Query<&PlayerClient>) {
-    let clients_id: Vec<(ClientId, String)> = q
-        .iter()
-        .map(|player_client| (player_client.id.clone(), player_client.pseudo.clone()))
-        .collect();
-
+fn spawn_match_ui(mut commands: Commands, profile: Res<LocalPlayerProfile>) {
     commands.spawn((
         RootNode,
         Node {
@@ -44,25 +35,18 @@ fn spawn_match_ui(mut commands: Commands, q: Query<&PlayerClient>) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            Children::spawn(SpawnIter(
-                clients_id
-                    .into_iter()
-                    .map(|(id, pseudo)| player_hp_ui(id, pseudo)),
-            )),
+            Children::spawn(Spawn(player_hp_ui(profile.pseudo.clone()))),
         )),)),
     ));
 }
 
+/// Barre de vie du joueur unique.
 #[derive(Debug, Component)]
-struct PlayerHpUi {
-    client_id: ClientId,
-}
+struct PlayerHpUi;
 
 const MAX_HP_WIDTH: f32 = 140.;
 
-fn player_hp_ui(client_id: ClientId, pseudo: String) -> impl Bundle {
-    let text = pseudo;
-
+fn player_hp_ui(pseudo: String) -> impl Bundle {
     (
         Node {
             height: px(60.),
@@ -72,9 +56,9 @@ fn player_hp_ui(client_id: ClientId, pseudo: String) -> impl Bundle {
             ..default()
         },
         children![
-            Text::new(text),
+            Text::new(pseudo),
             (
-                PlayerHpUi { client_id },
+                PlayerHpUi,
                 Node {
                     height: Val::Px(30.),
                     width: Val::Px(MAX_HP_WIDTH),
@@ -86,24 +70,14 @@ fn player_hp_ui(client_id: ClientId, pseudo: String) -> impl Bundle {
     )
 }
 
-fn update_player_hp(
-    q_ui: Query<(&PlayerHpUi, &mut Node), Without<Player>>,
-    q_player: Query<&Player>,
-) {
-    for (player_ui, mut node) in q_ui {
-        match q_player
-            .iter()
-            .find(|player| player.id == player_ui.client_id)
-        {
-            Some(player) => {
-                let percent_hp = player.hp / PLAYER_MAX_HP;
-                node.width = px(MAX_HP_WIDTH * percent_hp);
-            }
-            None => node.width = px(0.),
-        }
-    }
-}
+fn update_player_hp(mut q_ui: Query<&mut Node, With<PlayerHpUi>>, q_player: Query<&Player>) {
+    let player = q_player.iter().next();
 
-fn despawn_ui(mut commands: Commands, q: Single<Entity, With<RootNode>>) {
-    commands.entity(*q).despawn();
+    for mut node in &mut q_ui {
+        node.width = px(match player {
+            Some(player) => MAX_HP_WIDTH * (player.hp / PLAYER_MAX_HP).clamp(0., 1.),
+            // Le joueur est mort et attend de réapparaître : barre vide.
+            None => 0.,
+        });
+    }
 }

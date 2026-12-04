@@ -8,12 +8,11 @@ use bevy_rand::prelude::WyRand;
 use rand_core::Rng;
 
 use crate::{
-    ValidInputSchedule,
     game::{
-        PLAYER_COLLISION_GROUP, Player, WEAPON_PICKUP_COLLISION_GROUP,
+        PLAYER_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP, player::Player,
         weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
     },
-    network::CurrentStepInputs,
+    input::LocalInput,
     physics::{PhysicPosition, PhysicsStepSet},
 };
 
@@ -34,7 +33,7 @@ impl Plugin for WeaponPlugin {
             .init_resource::<WeaponsManager>()
             .init_resource::<WeaponPickupAsset>()
             .add_systems(
-                ValidInputSchedule,
+                FixedUpdate,
                 (
                     handle_weapon_translation_and_rotation,
                     handle_shoot,
@@ -191,21 +190,21 @@ fn on_player_despawn(
 }
 
 fn handle_weapon_translation_and_rotation(
-    q_player: Query<(&Player, &Rotation, &Position)>,
+    q_player: Query<(&Rotation, &Position)>,
     q_rotor: Query<&mut WeaponRotor>,
-    inputs: Res<CurrentStepInputs>,
+    local_input: Res<LocalInput>,
 ) {
+    let input = &local_input.0;
+
     for mut weapon_rotor in q_rotor {
-        let (player, rotation, position) = match q_player.get(weapon_rotor.player_entity) {
-            Ok(player) => player,
-            Err(_) => continue,
+        let Ok((rotation, position)) = q_player.get(weapon_rotor.player_entity) else {
+            continue;
         };
-        let input = inputs.get_input(&player.id);
+
         weapon_rotor.translation =
             *rotation * Vec2::new(WEAPON_LOCAL_X, WEAPON_LOCAL_Y) + position.0;
 
-        let weapon_direction =
-            Vec2::new(input.mouse_pos.x, input.mouse_pos.y) - weapon_rotor.translation;
+        let weapon_direction = input.mouse_pos - weapon_rotor.translation;
         weapon_rotor.angle = weapon_direction.y.atan2(weapon_direction.x);
     }
 }
@@ -225,19 +224,19 @@ fn interpolate_weapon_transform(
 }
 
 fn handle_shoot(
-    inputs: Res<CurrentStepInputs>,
-    mut q_player: Query<(&Player, &mut PlayerWeapon, &PhysicPosition)>,
+    local_input: Res<LocalInput>,
+    mut q_player: Query<&mut PlayerWeapon>,
     q_weapon: Query<(Entity, &WeaponVisual)>,
     q_rotor: Query<&WeaponRotor>,
     mut commands: Commands,
     manager: Res<WeaponsManager>,
 ) {
+    let input = &local_input.0;
+
     for (weapon_entity, weapon_visual) in q_weapon {
-        let (player, mut player_weapon, player_pos) =
-            match q_player.get_mut(weapon_visual.player_entity) {
-                Ok(player) => player,
-                Err(_) => continue,
-            };
+        let Ok(mut player_weapon) = q_player.get_mut(weapon_visual.player_entity) else {
+            continue;
+        };
         if player_weapon.id == NO_WEAPON_ID.to_string() {
             continue;
         }
@@ -247,7 +246,6 @@ fn handle_shoot(
             continue;
         }
 
-        let input = inputs.get_input(&player.id);
         if !input.shoot {
             continue;
         }

@@ -1,17 +1,13 @@
 use avian2d::prelude::*;
 use bevy::prelude::*;
 
-use crate::{
-    ValidInputSchedule,
-    physics::PhysicsStepSet,
-    utils::lerp_angle,
-};
+use crate::{physics::PhysicsStepSet, utils::lerp_angle};
 
 pub struct GravityPlugin;
 impl Plugin for GravityPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Orbit>().add_systems(
-            ValidInputSchedule,
+            FixedUpdate,
             (handle_gravity, handle_orbiter_orientation).after(PhysicsStepSet),
         );
     }
@@ -129,9 +125,9 @@ fn handle_orbiter_orientation(
         if orbiter.lerp_amount > 0. {
             orbiter.lerp_amount -= orbiter.lerp_speed;
             let angle = lerp_angle(target_angle, orbiter.prev_orbit_angle, orbiter.lerp_amount);
-            *rotation = Rotation::from_radians(angle);
+            *rotation = Rotation::radians(angle);
         } else {
-            *rotation = Rotation::from_radians(target_angle);
+            *rotation = Rotation::radians(target_angle);
         }
     }
 }

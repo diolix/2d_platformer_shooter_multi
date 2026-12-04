@@ -26,13 +26,6 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 target-dir = "/home/wstefini/Projects/bevy/.shared-target"
 
 # ---------------------------------------------------------------------------
-# Le runner wasm est le seul réglage propre à CE projet ; il est conservé tel
-# quel. Il ne concerne pas la cible native, donc il n'entre pas dans le partage
-# de cache.
-[target.wasm32-unknown-unknown]
-runner = "wasm-server-runner"
-
-# ---------------------------------------------------------------------------
 # Alias : le geste qu'on répète toute la journée doit être court.
 [alias]
 c = "check"

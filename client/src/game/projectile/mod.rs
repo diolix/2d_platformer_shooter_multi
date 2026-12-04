@@ -1,11 +1,9 @@
 use avian2d::prelude::*;
 use bevy::prelude::*;
-use shared::ClientId;
 
 use crate::{
-    ValidInputSchedule,
     game::{
-        Player,
+        player::Player,
         projectile::{grenade::GrenadePlugin, laser::LaserPlugin},
     },
     physics::PhysicsStepSet,
@@ -19,21 +17,25 @@ pub struct ProjectilePlugin;
 impl Plugin for ProjectilePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((GrenadePlugin, LaserPlugin))
-            .add_systems(ValidInputSchedule, projectile_contact.after(PhysicsStepSet));
+            .add_systems(FixedUpdate, projectile_contact.after(PhysicsStepSet));
     }
 }
 
 #[derive(Debug, Component)]
 struct Projectile {
-    /// Entités (le tireur) avec lesquelles ce projectile ne doit pas interagir.
+    /// Entités (le plus souvent le tireur) avec lesquelles ce projectile ne doit
+    /// pas interagir.
     ignore_coll: Vec<Entity>,
 }
 
 #[derive(Debug, EntityEvent)]
 pub struct ProjectileHit {
     pub entity: Entity,
-    pub hit_collider: Entity,
-    pub opt_player_hit: Option<ClientId>,
+    /// Entité touchée.
+    #[allow(dead_code)] // utile pour un futur effet d'impact localisé
+    pub hit_entity: Entity,
+    /// Vaut `Some(hit_entity)` si l'entité touchée est le joueur.
+    pub hit_player: Option<Entity>,
 }
 
 /// Déclenche `ProjectileHit` quand un projectile touche quelque chose.
@@ -42,27 +44,24 @@ pub struct ProjectileHit {
 /// actuellement en contact : l'équivalent direct des `contact_pairs_with(..)
 /// .has_any_active_contact()` de rapier.
 fn projectile_contact(
-    q_projectile: Query<(Entity, &CollidingEntities, &Projectile), Without<Player>>,
-    q_player: Query<&Player>,
+    q_projectile: Query<(Entity, &CollidingEntities, &Projectile)>,
+    q_player: Query<(), With<Player>>,
     mut commands: Commands,
 ) {
     for (projectile_entity, colliding, projectile) in q_projectile {
-        for other_collider in colliding.0.iter().copied() {
-            if projectile.ignore_coll.contains(&other_collider) {
-                info!("ignore projectlie contact");
+        for other_entity in colliding.0.iter().copied() {
+            if projectile.ignore_coll.contains(&other_entity) {
+                info!("ignore projectile contact");
                 continue;
             }
 
-            let opt_player = q_player
-                .get(other_collider)
-                .ok()
-                .map(|player| player.id.clone());
+            let hit_player = q_player.get(other_entity).ok().map(|_| other_entity);
 
-            info!("Projectile hit {other_collider:?}");
+            info!("Projectile hit {other_entity:?}");
             commands.trigger(ProjectileHit {
                 entity: projectile_entity,
-                hit_collider: other_collider,
-                opt_player_hit: opt_player,
+                hit_entity: other_entity,
+                hit_player,
             });
         }
     }

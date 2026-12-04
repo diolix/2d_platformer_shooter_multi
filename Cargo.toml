@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["client", "server", "shared"]
+members = ["client"]
 
 # ============================================================================
 # Profils de compilation — alignés sur auto-battler / merchant-rpg

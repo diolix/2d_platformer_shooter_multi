@@ -1,15 +1,12 @@
 use avian2d::prelude::*;
 use bevy::prelude::*;
 
-use crate::{
-    GlobalState, PlayerClient,
-    game::{
-        explosion::ExplosionPlugin,
-        gravity::{GravityPlugin, Orbit},
-        player::{Player, PlayerPlugin, SpawnPlayer},
-        projectile::ProjectilePlugin,
-        weapon::{SpawnWeaponPickup, WeaponPlugin, WeaponVisual},
-    },
+use crate::game::{
+    explosion::ExplosionPlugin,
+    gravity::{GravityPlugin, Orbit},
+    player::{PlayerPlugin, SpawnPlayer},
+    projectile::ProjectilePlugin,
+    weapon::{SpawnWeaponPickup, WeaponPlugin},
 };
 
 mod explosion;
@@ -29,12 +26,18 @@ impl Plugin for GamePlugin {
             ProjectilePlugin,
             PlayerPlugin,
         ))
-        .add_systems(OnEnter(GlobalState::InMatch), setup_level)
-        .add_systems(OnEnter(GlobalState::InLocalTesting), setup_level)
-        .add_systems(OnExit(GlobalState::InMatch), despawn_level)
+        .insert_resource(RespawnPoint(PLAYER_POS))
+        // `PostStartup` : la caméra (créée dans `Startup`) doit exister, sinon le
+        // `Single<Entity, With<Camera>>` de `setup_level` invalide le système et
+        // le niveau n'est jamais monté.
+        .add_systems(PostStartup, setup_level)
         .add_observer(on_spawn_planet);
     }
 }
+
+/// Point de réapparition du joueur unique (solo).
+#[derive(Debug, Resource)]
+pub struct RespawnPoint(pub Vec2);
 
 // Groupes de collision. Ce sont de simples bitmasks : `CollisionLayers::from_bits`
 /// les traduit directement, exactement comme l'ancien `InteractionGroups::new`.
@@ -43,48 +46,13 @@ pub const WEAPON_PICKUP_COLLISION_GROUP: u32 = 1 << 1;
 pub const TERRAIN_COLLISION_GROUP: u32 = 1 << 2;
 pub const PROJECTILE_COLLISION_GROUP: u32 = 1 << 3;
 
-const PLAYER_POS: [Vec2; 4] = [
-    Vec2::new(-600., 0.),
-    Vec2::new(600., 0.),
-    Vec2::new(120., 30.),
-    Vec2::new(30., 0.),
-];
+const PLAYER_POS: Vec2 = Vec2::new(-600., 0.);
 
 #[derive(Component)]
 pub struct BackgroundImage;
 
-/// Détruit tout ce que le niveau a fait naître.
-///
-/// Depuis le passage à Avian, déspawner une entité suffit : elle emporte son
-/// `RigidBody`, son `Collider` et son éventuel `Sensor`. Plus besoin de tenir des
-/// handles de corps/colliders à retirer à la main.
-fn despawn_level(
-    mut commands: Commands,
-    q_physics: Query<Entity, With<RigidBody>>,
-    q_sensor: Query<Entity, With<Sensor>>,
-    q_weapon: Query<Entity, With<WeaponVisual>>,
-    q_background: Query<Entity, With<BackgroundImage>>,
-) {
-    for entity in q_physics {
-        commands.entity(entity).despawn();
-    }
-
-    for entity in q_sensor {
-        commands.entity(entity).despawn();
-    }
-
-    for entity in q_weapon {
-        commands.entity(entity).despawn();
-    }
-
-    for entity in q_background {
-        commands.entity(entity).despawn();
-    }
-}
-
 fn setup_level(
     mut commands: Commands,
-    q_player: Query<&PlayerClient>,
     q_cam: Single<Entity, With<Camera>>,
     asset_server: Res<AssetServer>,
 ) {
@@ -102,12 +70,10 @@ fn setup_level(
         ChildOf(q_cam.into_inner()),
     ));
 
-    for (index, player_client) in q_player.iter().enumerate() {
-        commands.trigger(SpawnPlayer {
-            client_id: player_client.id.clone(),
-            translation: PLAYER_POS[index],
-        });
-    }
+    // Un seul joueur : il n'y a plus de roster de clients à parcourir.
+    commands.trigger(SpawnPlayer {
+        translation: PLAYER_POS,
+    });
 
     commands.trigger(SpawnPlanet {
         planet_name: "planet1".to_string(),

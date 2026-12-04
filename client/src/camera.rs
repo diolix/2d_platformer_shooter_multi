@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::{SelfId, game::player::Player};
+use crate::game::player::Player;
 
 pub struct GameCameraPlugin;
 
@@ -49,26 +49,13 @@ fn handle_follow_player(
     }
 }
 
-fn on_player_spawn(
-    event: On<Add<Player>>,
-    self_id: Res<SelfId>,
-    mut camera_follow: Single<&mut FollowEntity>,
-    q_player: Query<&Player>,
-) {
-    let player = q_player.get(event.event_target()).unwrap();
-    if player.id == **self_id {
-        ***camera_follow = Some(event.event_target());
-    }
+/// En solo, la caméra suit simplement le joueur (il n'y en a qu'un).
+fn on_player_spawn(event: On<Add<Player>>, mut camera_follow: Single<&mut FollowEntity>) {
+    ***camera_follow = Some(event.event_target());
 }
 
-fn on_player_despawn(
-    event: On<Despawn<Player>>,
-    self_id: Res<SelfId>,
-    q_player: Query<&Player>,
-    mut camera_follow: Single<&mut FollowEntity>,
-) {
-    let player = q_player.get(event.event_target()).unwrap();
-    if player.id == **self_id {
+fn on_player_despawn(event: On<Despawn<Player>>, mut camera_follow: Single<&mut FollowEntity>) {
+    if ***camera_follow == Some(event.event_target()) {
         ***camera_follow = None;
     }
 }
