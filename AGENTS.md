@@ -19,18 +19,25 @@
 - Des **astéroïdes** petits et solides orbitent la planète
   (`client/src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
   altitudes variées : une explosion les détruit (10 PV, pas de respawn). Ce sont
-  des corps **dynamiques** (`RigidBody::Dynamic`, masse explicite très lourde)
-  mais **soumis à aucune gravité planétaire** : seul un `Orbiter` subit le champ,
-  et ils n'en portent pas. Leur orbite est **pilotée** : `handle_asteroid_orbit`
-  écrit une `ConstantLinearAcceleration` (centripète de l'orbite nominale + deux
-  ressorts amortis), donc un rocher encaissé par une explosion est projeté puis
-  **se réorbite**. La **vitesse et le sens** de rotation varient (chaque amas et
+  des corps **dynamiques** (`RigidBody::Dynamic`, masse explicite lourde) mais
+  **soumis à aucune gravité planétaire** : seul un `Orbiter` subit le champ, et ils
+  n'en portent pas. Leur orbite est **pilotée** : `handle_asteroid_orbit` écrit une
+  `ConstantLinearAcceleration` (centripète + deux ressorts amortis) sur une cible
+  **mobile**, qui *suit* le rocher (τ = 1 s) et n'est ramenée vers son rayon de
+  naissance que très lentement (τ = 120 s) : un rocher est donc **poussable** — par
+  le joueur qui le percute, par un autre rocher, par une explosion — et le
+  déplacement tient une à deux minutes avant de s'estomper. Trois garde-fous : la
+  cible reste à moins de `ASTEROID_MAX_ORBIT_DRIFT` (`200 u`) de sa naissance, un
+  **plafond** dur (`ASTEROID_CEILING_ALTITUDE`) l'empêche de fuir vers le haut, et
+  les rochers se percutent **entre eux et avec la planète** (`terrain_layers`,
+  restitution `0.5`). La **vitesse et le sens** de rotation varient (chaque amas et
   chaque solitaire tire sa période dans `±40 %` de la période nominale, et son
   sens ; les membres d'un amas partagent la vitesse de leur amas à `±2 %` près,
   donc l'amas vit sans se dissoudre). Le joueur posé dessus est **transporté** (sa
-  vitesse propre + celle du support, voir `client/src/game/player.rs`) et ne peut
-  pas le pousser. Le « hasard » de la répartition est un **hash** déterministe,
-  pas un RNG (`bevy_rand` est retiré).
+  vitesse propre + celle du support, voir `client/src/game/player.rs`) ; son poids
+  est une force *persistante*, qui fait lentement osciller le rocher dans les
+  limites du bornage de dérive au lieu de l'enfoncer sans fin. Le « hasard » de la
+  répartition est un **hash** déterministe, pas un RNG (`bevy_rand` est retiré).
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
 - **Aucun fichier d'asset.** Tous les visuels sont des placeholders procéduraux

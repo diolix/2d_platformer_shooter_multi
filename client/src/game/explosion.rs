@@ -72,10 +72,11 @@ fn on_spawn_explosion(
         let dir = (position.0 - event.position).normalize_or_zero();
 
         if opt_asteroid.is_some() {
-            // Les rochers sont volontairement très lourds (`ASTEROID_MASS`) pour
-            // que le joueur ne puisse pas les pousser. `intensité × 1/masse` y
-            // donnerait donc `1.5 u/s`, invisible : on écrit directement la
-            // vitesse de projection, indépendante de la masse.
+            // Les rochers sont très lourds (`ASTEROID_MASS`), assez pour qu'un
+            // joueur posé dessus les enfonce de quelques unités seulement.
+            // `intensité × 1/masse` y donnerait ≈ `15 u/s`, invisible à côté des
+            // ~`90 u/s` d'orbite : on écrit directement la vitesse de projection,
+            // indépendante de la masse.
             linvel.0 += dir * ASTEROID_KNOCK_SPEED;
         } else {
             // Impulsion -> variation de vitesse : `impulsion * (1/masse)`, comme

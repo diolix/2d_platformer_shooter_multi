@@ -51,6 +51,21 @@ pub const PLAYER_COLLISION_GROUP: u32 = 1 << 0;
 pub const TERRAIN_COLLISION_GROUP: u32 = 1 << 2;
 pub const PROJECTILE_COLLISION_GROUP: u32 = 1 << 3;
 
+/// Couches de collision d'un **solide** du décor : la planète, et les
+/// astéroïdes qui se comportent comme elle.
+///
+/// `TERRAIN` figure des deux côtés, appartenance **et** filtre, et c'est ce qui
+/// fait que deux solides se percutent : Avian ne teste une paire que si les deux
+/// corps se voient mutuellement. Avant ce lot, le filtre ne contenait ni
+/// `TERRAIN` ni rien qui aille dans ce sens, donc planète et rochers se
+/// traversaient mutuellement.
+pub(crate) fn terrain_layers() -> CollisionLayers {
+    CollisionLayers::from_bits(
+        TERRAIN_COLLISION_GROUP,
+        TERRAIN_COLLISION_GROUP | PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
+    )
+}
+
 /// Centre de la planète unique du niveau.
 const PLANET_CENTER: Vec2 = Vec2::new(0., 0.);
 
@@ -151,10 +166,9 @@ fn on_spawn_planet(
         // l'échelle deux fois (rayon `5120` au lieu de `512` pour une planète
         // ×10) et le joueur est éjecté hors du champ de gravité.
         Collider::circle(PLANET_BASE_RADIUS),
-        CollisionLayers::from_bits(
-            TERRAIN_COLLISION_GROUP,
-            PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
-        ),
+        // Solide partagé : le joueur, les projectiles **et** les astéroïdes s'y
+        // arrêtent (voir `terrain_layers`).
+        terrain_layers(),
         Position(event.pos),
     ));
 }
