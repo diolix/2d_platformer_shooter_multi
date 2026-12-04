@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use bevy::{
     color::palettes::tailwind::{BLUE_400, GREEN_400, RED_400, YELLOW_400},
-    ecs::schedule::{ExecutorKind, ScheduleLabel},
+    ecs::schedule::{ScheduleLabel, SingleThreadedExecutor},
     prelude::*,
     window::PrimaryWindow,
 };
@@ -29,7 +29,11 @@ pub mod utils;
 
 fn main() {
     let mut valid_input_schedule = Schedule::new(ValidInputSchedule);
-    valid_input_schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+    // Bevy 0.18 a supprimé `ExecutorKind` / `set_executor_kind`. L'exécuteur
+    // mono-threadé reste disponible et explicitement sélectionnable : il est
+    // requis ici, car l'ordre déterministe des systèmes du pas lockstep
+    // conditionne la non-divergence des clients.
+    valid_input_schedule.set_executor(SingleThreadedExecutor::new());
     println!("test");
     App::new()
         .add_schedule(valid_input_schedule)
@@ -51,7 +55,7 @@ fn main() {
         .add_systems(
             FixedUpdate,
             valid_input_schedule_runner
-                .run_if(in_state(GlobalState::InMatch).or(in_state(GlobalState::InLocalTesting))),
+                .run_if(in_state(GlobalState::InMatch).or_else(in_state(GlobalState::InLocalTesting))),
         )
         .add_systems(
             FixedPreUpdate,
@@ -189,7 +193,9 @@ fn local_gameplay_testing(
         Some(cursor_viewport) => {
             let (cam, cam_t) = q_cam.into_inner();
             let cursor_pos = cam.viewport_to_world_2d(cam_t, cursor_viewport).unwrap();
-            Vector2::from(cursor_pos)
+            // Conversion bevy -> nalgebra écrite à la main : la feature
+            // `convert-glam030` de nalgebra a été retirée (voir `Cargo.toml`).
+            Vector2::new(cursor_pos.x, cursor_pos.y)
         }
         None => Vector2::new(0., 0.),
     };

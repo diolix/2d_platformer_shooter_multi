@@ -3,49 +3,64 @@ name = "client"
 version = "0.1.0"
 edition = "2024"
 
+# ============================================================================
+# Bevy — 2D + UI + audio
+# ============================================================================
+# `default-features = false` : on ne compile QUE ce dont le jeu a besoin. Le
+# preset par défaut active `["2d", "3d", "ui", "audio"]`, donc tout le moteur
+# 3D (PBR, glTF, lumières, meshlet, ombres...) part dans le build alors qu'un
+# platformer 2D n'en touche pas une ligne.
+#
+# Les features sont VOLONTAIREMENT celles de `../merchant-rpg`, plus `mp3`
+# (comme `../auto-battler`, dont les cinq sons de ce jeu sont des MP3). Ce n'est
+# pas une coquetterie : le `target-dir` est partagé entre les prototypes Bevy de
+# ~/Projects/bevy (`.cargo/config.toml`) et toute différence de features change
+# le hash des artefacts, donc recompile Bevy entier pour ce projet seul.
+#
+# Les agrégats ci-dessous tirent des chaînes de features cohérentes maintenues
+# par Bevy :
+#   - `2d`   -> default_app + default_platform + 2d_bevy_render (sprite,
+#               camera2d, core pipeline, post-process, gizmos, picking, scene,
+#               png, default_font, multi_threaded, x11/wayland, gilrs...)
+#   - `ui`   -> ui_api + ui_bevy_render (bevy_ui, bevy_text, bevy_input_focus)
+#   - `audio`-> bevy_audio + vorbis (décodeur .ogg)
+#
+# Les formats d'image en plus de `png` (impliqué par `2d`) sont déclarés bien
+# que le jeu ne charge aujourd'hui que des PNG : c'est le prix assumé du cache
+# partagé avec `merchant-rpg`.
 [dependencies.bevy]
-version = "0.17.2"
+version = "0.20.1"
 default-features = false
 features = [
+    "2d",
+    "ui",
+    "audio",
+    "wav",
+    "jpeg",
+    "webp",
     "mp3",
-    "bevy_asset",
-    "bevy_audio",
-    "bevy_camera",
-    "bevy_color",
-    "bevy_core_pipeline",
-    "bevy_gizmos",
-    "bevy_image",
-    "bevy_log",
-    "bevy_render",
-    "bevy_sprite",
-    "bevy_sprite_render",
-    "bevy_state",
-    "bevy_text",
-    "bevy_ui",
-    "bevy_ui_render",
-    "bevy_window",
-    "bevy_winit",
-    "debug",
-    "default_font",
-    "multi_threaded",
-    "png",
-    "std",
-    "x11"
 ]
 
 [dependencies]
 shared = { path = "../shared" }
-bevy_egui = "0.37"
-bevy-inspector-egui = "0.34"
-bevy_simple_text_input = "0.12"
+bevy_egui = "0.43"
+bevy-inspector-egui = "0.38"
 strum = "0.27.2"
 strum_macros = "0.27"
-bevy_rand = { version = "0.12.1", features = ["wyrand"] }
-rand_core = "0.9.3"
-bevy_hanabi = "0.17"
+bevy_rand = { version = "0.16", features = ["wyrand"] }
+# `bevy_rand` 0.16 s'appuie sur `rand`/`rand_core` 0.10 : la version doit
+# suivre, sinon `SeedableRng` désigne deux traits distincts.
+rand_core = "0.10"
+bevy_hanabi = "0.20"
 
 #physics
-nalgebra = { version = "0.34.1", features = ["convert-glam030"] }
+# Lot A : rapier et nalgebra restent en 0.29 / 0.34. La conversion
+# `convert-glam030` est RETIRÉE : elle ne servait qu'à l'unique conversion
+# nalgebra -> Vec<bevy> de `physics.rs`, désormais écrite à la main
+# (`Vec2::new(v.x, v.y)`). On évite ainsi de faire suivre rapier jusqu'à 0.36,
+# dont l'API a changé (`Rot2`, `Pose2`) — travail rendu inutile par le Lot B qui
+# remplace rapier entièrement.
+nalgebra = "0.34.1"
 rapier2d = { version = "0.29.0", features = ["enhanced-determinism"] }
 
 #network
@@ -64,6 +79,3 @@ futures-util = "0.3.31"
 xwt-cert-fingerprint = "0.1.1"
 async-timer = "1.0.0-beta.13"
 wasm-bindgen-futures = "0.4.54"
-
-[profile.dev.package.rapier2d]
-opt-level = 3

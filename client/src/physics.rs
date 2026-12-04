@@ -283,11 +283,11 @@ pub struct PhysicRotation {
 }
 
 fn on_rigid_body_comp_despawn(
-    despawned: On<Despawn, RigidBodyComp>,
+    despawned: On<Despawn<RigidBodyComp>>,
     mut physics: ResMut<PhysicsStates>,
     q: Query<&RigidBodyComp>,
 ) {
-    let rb_c = q.get(despawned.entity).unwrap();
+    let rb_c = q.get(despawned.event_target()).unwrap();
     physics.remove_rb(rb_c.rb_handle);
 }
 
@@ -303,7 +303,10 @@ fn update_pos(q: Query<(&mut PhysicPosition, &RigidBodyComp)>, physics_state: Re
 
 fn sync_pos_with_transform(q: Query<(&mut Transform, &PhysicPosition)>, time: Res<Time>) {
     for (mut transform, physic_pos) in q {
-        let pos_as_vec2: Vec2 = (physic_pos.visual_translation).into();
+        // Conversion nalgebra -> bevy écrite à la main : la feature
+        // `convert-glam030` de nalgebra a été retirée (voir `Cargo.toml`).
+        let pos_as_vec2: Vec2 =
+            Vec2::new(physic_pos.visual_translation.x, physic_pos.visual_translation.y);
         transform.translation = transform.translation.lerp(
             pos_as_vec2.extend(0.),
             physic_pos.interpolation_factor * time.delta_secs(),

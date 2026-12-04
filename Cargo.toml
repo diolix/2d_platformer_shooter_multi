@@ -1,3 +1,76 @@
 [workspace]
 resolver = "3"
-members = ["client","server", "shared"]
+members = ["client", "server", "shared"]
+
+# ============================================================================
+# Profils de compilation — alignés sur auto-battler / merchant-rpg
+# ============================================================================
+# Objectif : que la boucle d'itération (édition -> test) coûte des SECONDES.
+#
+# Cargo ne lit `[profile.*]` QU'À LA RACINE du workspace : tout profil déclaré
+# dans `client/Cargo.toml` est silencieusement ignoré. C'est pourquoi ils vivent
+# ici et non dans les crates membres.
+#
+# Ces valeurs sont copiées À L'IDENTIQUE de `../merchant-rpg` (lui-même aligné
+# sur `auto-battler` / `texture-shader`). C'est nécessaire pour que le
+# `target-dir` PARTAGÉ (voir .cargo/config.toml) réutilise le même cache de
+# dépendances : toute différence de flag (opt-level, debug, codegen-units,
+# split-debuginfo) sur une dépendance forke son artefact et force une
+# recompilation complète de Bevy.
+
+# ---------------------------------------------------------------------------
+# DEV : jeu lancé en local.
+#
+# `opt-level = 0` sur NOTRE crate est le principal levier de temps de build.
+# Bevy est massivement générique : la seule monomorphisation de notre crate
+# coûte plusieurs minutes si on l'optimise.
+[profile.dev]
+opt-level = 0
+# `debug = 1` = tables de lignes uniquement : backtraces lisibles dans NOTRE
+# code, sans le DWARF complet (niveau 2, le défaut) qui coûte des Go et
+# plusieurs minutes de codegen sur un projet aussi générique que Bevy.
+debug = 1
+# Debug info dans des fichiers `*.dwo` séparés, donc plus recopié à chaque lien.
+split-debuginfo = "unpacked"
+# Bevy est massivement génériquement instancié ; beaucoup de codegen-units
+# accélèrent le build sans gonfler l'empreinte.
+codegen-units = 256
+# Pas d'incrémental : `incremental/` pèse plusieurs Go et ne sert qu'à
+# recompiler NOTRE crate (petit). Repasser à `true` localement si tu itères
+# des heures sur `client/src/`.
+incremental = false
+
+# Dépendances (Bevy en tête) très optimisées : compilées une fois puis cachées.
+# `debug = false` est LE levier disque : les sections `.debug_*` faisaient 85 %
+# du volume d'un binaire de debug. Contrepartie assumée : une panique à
+# l'intérieur de Bevy perd ses numéros de ligne (les symboles restent).
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+split-debuginfo = "unpacked"
+codegen-units = 256
+
+# ---------------------------------------------------------------------------
+# TEST : retour rapide. Les tests de ce projet ne lancent pas le rendu : rien à
+# gagner à optimiser Bevy pour eux.
+[profile.test]
+opt-level = 0
+debug = 1
+split-debuginfo = "unpacked"
+codegen-units = 256
+
+[profile.test.package."*"]
+opt-level = 1
+debug = false
+split-debuginfo = "unpacked"
+codegen-units = 256
+
+# ---------------------------------------------------------------------------
+# RELEASE : build de diffusion. Peu importe le temps ici, on veut le frame time
+# le plus bas et un binaire propre.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = false
+strip = "debuginfo"

@@ -1,2 +1,41 @@
+# ============================================================================
+# Configuration Cargo — 2d_platformer_shooter_multi
+# ============================================================================
+# Alignée sur `../auto-battler` / `../merchant-rpg` / `../texture-shader` :
+# linker rapide et cache de compilation partagé entre tous les prototypes Bevy
+# de ~/Projects/bevy.
+
+# ---------------------------------------------------------------------------
+# LINKAGE : `ld` met plusieurs minutes à lier un binaire Bevy de debug.
+# `mold` est installé sur la machine et ramène ça à quelques secondes.
+#
+# ATTENTION : RUSTFLAGS entre dans le hash des artefacts. Ces flags sont
+# volontairement ceux des voisins, pour partager leur cache. `multiplayer-
+# prototype-1` n'en met pas : c'est pourquoi il ne partage PAS ce cache.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+# ---------------------------------------------------------------------------
+# CACHE PARTAGÉ : un seul `target/` pour les prototypes Bevy. Les dépendances
+# sont compilées une fois, réutilisées dès que version, features ET profils
+# coïncident (voir le commentaire des features dans `client/Cargo.toml`).
+#
+# Le cache vit hors du dépôt : il ne pollue aucun `git status`.
+# ATTENTION : `cargo clean` devient global. Utiliser `cargo clean -p client`.
+[build]
+target-dir = "/home/wstefini/Projects/bevy/.shared-target"
+
+# ---------------------------------------------------------------------------
+# Le runner wasm est le seul réglage propre à CE projet ; il est conservé tel
+# quel. Il ne concerne pas la cible native, donc il n'entre pas dans le partage
+# de cache.
 [target.wasm32-unknown-unknown]
 runner = "wasm-server-runner"
+
+# ---------------------------------------------------------------------------
+# Alias : le geste qu'on répète toute la journée doit être court.
+[alias]
+c = "check"
+r = "run"
+rr = "run --profile release"
+t = "test --lib --bins"

@@ -167,7 +167,9 @@ fn feed_playout_input_buffer(
             Some(cursor_viewport) => {
                 let (cam, cam_t) = q_cam.into_inner();
                 let cursor_pos = cam.viewport_to_world_2d(cam_t, cursor_viewport).unwrap();
-                Vector2::from(cursor_pos)
+                // Conversion bevy -> nalgebra écrite à la main : la feature
+                // `convert-glam030` de nalgebra a été retirée (voir `Cargo.toml`).
+                Vector2::new(cursor_pos.x, cursor_pos.y)
             }
             None => Vector2::new(0., 0.),
         };

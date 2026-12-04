@@ -3,7 +3,9 @@ use std::{collections::HashMap, f32};
 use bevy::prelude::*;
 use bevy_rand::prelude::WyRand;
 use nalgebra::{ComplexField, RealField, Vector2};
-use rand_core::RngCore;
+// rand_core 0.10 déplace `next_u32` sur le trait `Rng` : `RngCore` n'est plus
+// qu'un squelette déprécié, et l'importer ne met plus la méthode en portée.
+use rand_core::Rng;
 use rapier2d::prelude::{ColliderBuilder, ColliderHandle, InteractionGroups, RigidBody};
 
 use crate::{
@@ -149,9 +151,9 @@ pub struct Shoot {
     pub player_coll: ColliderHandle,
 }
 
-fn on_player_spawn(event: On<Add, Player>, mut commands: Commands) {
+fn on_player_spawn(event: On<Add<Player>>, mut commands: Commands) {
     commands
-        .entity(event.entity)
+        .entity(event.event_target())
         .insert(PlayerWeapon::default());
 
     let rotor_entity = commands
@@ -159,7 +161,7 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands) {
             WeaponRotor {
                 angle: 0.,
                 translation: Vector2::zeros(),
-                player_entity: event.entity,
+                player_entity: event.event_target(),
             },
             Transform::default(),
         ))
@@ -167,7 +169,7 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands) {
 
     commands.spawn((
         WeaponVisual {
-            player_entity: event.entity,
+            player_entity: event.event_target(),
         },
         ChildOf(rotor_entity),
         Transform { ..default() },
@@ -175,13 +177,13 @@ fn on_player_spawn(event: On<Add, Player>, mut commands: Commands) {
 }
 
 fn on_player_despawn(
-    event: On<Despawn, Player>,
+    event: On<Despawn<Player>>,
     q: Query<(Entity, &WeaponVisual)>,
     mut commands: Commands,
 ) {
     let (entity, _) = q
         .iter()
-        .find(|(_, weapon_visual)| weapon_visual.player_entity == event.entity)
+        .find(|(_, weapon_visual)| weapon_visual.player_entity == event.event_target())
         .unwrap();
 
     commands.entity(entity).despawn();

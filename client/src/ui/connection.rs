@@ -39,7 +39,7 @@ fn connection_ui(mut contexts: EguiContexts, mut commands: Commands, mut state: 
 
                 ui.horizontal(|ui| {
                     ui.label("port");
-                    ui.add(egui::DragValue::new(&mut state.port).clamp_range(1..=65535));
+                    ui.add(egui::DragValue::new(&mut state.port).range(1..=65535));
                 });
 
                 ui.checkbox(&mut state.secure_connection, "secure connection");
