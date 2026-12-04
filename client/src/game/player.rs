@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use crate::{
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
-        WEAPON_PICKUP_COLLISION_GROUP, RespawnPoint,
+        RespawnPoint,
         gravity::Orbiter,
         visuals::Visuals,
     },
@@ -145,7 +145,6 @@ fn on_player_spawn(
             CollisionLayers::from_bits(
                 PLAYER_COLLISION_GROUP,
                 TERRAIN_COLLISION_GROUP
-                    | WEAPON_PICKUP_COLLISION_GROUP
                     | PLAYER_COLLISION_GROUP
                     | PROJECTILE_COLLISION_GROUP,
             ),

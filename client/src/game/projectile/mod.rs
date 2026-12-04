@@ -3,19 +3,23 @@ use bevy::prelude::*;
 
 use crate::{
     game::{
-        player::Player,
-        projectile::{grenade::GrenadePlugin, laser::LaserPlugin},
+        PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
+        explosion::SpawnExplosion,
+        gravity::Orbiter,
+        visuals::Visuals,
     },
 };
 
-pub mod grenade;
-pub mod laser;
+pub(crate) const PROJECTILE_RADIUS: f32 = 10.;
+const EXPLOSION_RADIUS: f32 = 200.;
+// Impulsion ×15 : voir le commentaire des constantes dans `game::player`.
+const EXPLOSION_EJECTION_INTENSITY: f32 = 1500000.;
 
 pub struct ProjectilePlugin;
 
 impl Plugin for ProjectilePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((GrenadePlugin, LaserPlugin)).add_systems(
+        app.add_systems(
             // Après le pas : lit les événements de collision du tick.
             FixedPostUpdate,
             projectile_contact.after(PhysicsSystems::StepSimulation),
@@ -23,10 +27,10 @@ impl Plugin for ProjectilePlugin {
     }
 }
 
+/// Le projectile unique du lance-grenades.
 #[derive(Debug, Component)]
 struct Projectile {
-    /// Entités (le plus souvent le tireur) avec lesquelles ce projectile ne doit
-    /// pas interagir.
+    /// Entités (le tireur) avec lesquelles ce projectile ne doit pas interagir.
     ignore_coll: Vec<Entity>,
 }
 
@@ -36,8 +40,59 @@ pub struct ProjectileHit {
     /// Entité touchée.
     #[allow(dead_code)] // utile pour un futur effet d'impact localisé
     pub hit_entity: Entity,
-    /// Vaut `Some(hit_entity)` si l'entité touchée est le joueur.
-    pub hit_player: Option<Entity>,
+}
+
+/// Fait apparaître le projectile du lance-grenades.
+///
+/// Appelé directement par `game::weapon` : il n'y a qu'un projectile, plus
+/// d'événement intermédiaire ni de dispatch par type d'arme.
+pub(crate) fn spawn_grenade(
+    commands: &mut Commands,
+    visuals: &Visuals,
+    translation: Vec2,
+    lin_vel: Vec2,
+    ignore: Vec<Entity>,
+) {
+    let entity = commands
+        .spawn((
+            Mesh2d(visuals.projectile_mesh.clone()),
+            MeshMaterial2d(visuals.projectile_material.clone()),
+            Orbiter::new(0.),
+            Transform {
+                translation: vec3(translation.x, translation.y, 2.),
+                ..default()
+            },
+            Projectile {
+                ignore_coll: ignore,
+            },
+            RigidBody::Dynamic,
+            Collider::circle(PROJECTILE_RADIUS),
+            CollisionLayers::from_bits(
+                PROJECTILE_COLLISION_GROUP,
+                PLAYER_COLLISION_GROUP | TERRAIN_COLLISION_GROUP,
+            ),
+            LockedAxes::ROTATION_LOCKED,
+            Position(translation),
+            LinearVelocity(lin_vel),
+            CollidingEntities::default(),
+        ))
+        .id();
+
+    commands.entity(entity).observe(on_hit);
+}
+
+fn on_hit(
+    event: On<ProjectileHit>,
+    mut commands: Commands,
+    q: Query<&Position, With<Projectile>>,
+) {
+    let position = q.get(event.entity).unwrap().0;
+    commands.entity(event.entity).despawn();
+    commands.trigger(SpawnExplosion {
+        position,
+        ejection_intensity: EXPLOSION_EJECTION_INTENSITY,
+        radius: EXPLOSION_RADIUS,
+    });
 }
 
 /// Déclenche `ProjectileHit` quand un projectile touche quelque chose.
@@ -47,7 +102,6 @@ pub struct ProjectileHit {
 /// .has_any_active_contact()` de rapier.
 fn projectile_contact(
     q_projectile: Query<(Entity, &CollidingEntities, &Projectile)>,
-    q_player: Query<(), With<Player>>,
     mut commands: Commands,
 ) {
     for (projectile_entity, colliding, projectile) in q_projectile {
@@ -57,13 +111,10 @@ fn projectile_contact(
                 continue;
             }
 
-            let hit_player = q_player.get(other_entity).ok().map(|_| other_entity);
-
             info!("Projectile hit {other_entity:?}");
             commands.trigger(ProjectileHit {
                 entity: projectile_entity,
                 hit_entity: other_entity,
-                hit_player,
             });
         }
     }

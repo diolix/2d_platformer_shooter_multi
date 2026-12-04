@@ -45,10 +45,6 @@ features = [
 [dependencies]
 strum = "0.27.2"
 strum_macros = "0.27"
-bevy_rand = { version = "0.16", features = ["wyrand"] }
-# `bevy_rand` 0.16 s'appuie sur `rand`/`rand_core` 0.10 : la version doit
-# suivre, sinon `SeedableRng` désigne deux traits distincts.
-rand_core = "0.10"
 bevy_hanabi = "0.20"
 
 # ============================================================================

@@ -1,6 +1,5 @@
 use bevy::prelude::*;
 use bevy_hanabi::HanabiPlugin;
-use bevy_rand::{plugin::EntropyPlugin, prelude::WyRand};
 
 use crate::{
     camera::GameCameraPlugin,
@@ -24,7 +23,6 @@ fn main() {
         .add_plugins((
             DefaultPlugins,
             HanabiPlugin,
-            EntropyPlugin::<WyRand>::default(),
             PhysicsPlugin {
                 show_debug_gizmo: false,
             },

@@ -1,149 +1,75 @@
-use std::{collections::HashMap, f32};
+use std::f32;
 
 use avian2d::prelude::*;
 use bevy::prelude::*;
-use bevy_rand::prelude::WyRand;
-// rand_core 0.10 déplace `next_u32` sur le trait `Rng` : `RngCore` n'est plus
-// qu'un squelette déprécié, et l'importer ne met plus la méthode en portée.
-use rand_core::Rng;
 
 use crate::{
     game::{
-        PLAYER_COLLISION_GROUP, WEAPON_PICKUP_COLLISION_GROUP, player::Player,
-        visuals::Visuals,
-        weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
+        player::Player,
+        projectile::spawn_grenade,
+        visuals::{GRENADE_LAUNCHER_COLOR, Visuals},
     },
     input::LocalInput,
 };
 
-mod grenade_launcher;
-mod laser_gun;
-
+// Vitesse ×15 : voir le commentaire des constantes dans `game::player`.
+const PROJECTILE_SPEED: f32 = 2250.;
 const SHOOT_TIMER: u8 = 60;
 const WEAPON_LOCAL_Y: f32 = 0.;
 const WEAPON_LOCAL_X: f32 = 0.;
-const WEAPON_PICKUP_TIMER: u64 = 400;
-const NO_WEAPON_ID: &'static str = "no weapon";
 
 pub struct WeaponPlugin;
 
 impl Plugin for WeaponPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (register_laser_gun, register_normal_gun))
-            .init_resource::<WeaponsManager>()
-            .add_systems(
-                // Avant le pas : pose de l'arme, tir (spawn de projectile) et
-                // ramassage lisent l'état du tick et écrivent leurs intentions.
-                FixedUpdate,
-                (
-                    handle_weapon_translation_and_rotation,
-                    handle_shoot,
-                    handle_weapon_pickup_by_player,
-                ),
-            )
-            .add_systems(Update, interpolate_weapon_transform)
-            .add_observer(on_player_spawn)
-            .add_observer(on_spawn_weapon_pickup)
-            .add_observer(on_player_despawn);
+        app.add_systems(
+            // Avant le pas : pose de l'arme et tir (spawn de projectile) lisent
+            // l'état du tick et écrivent leurs intentions.
+            FixedUpdate,
+            (handle_weapon_translation_and_rotation, handle_shoot),
+        )
+        .add_systems(Update, interpolate_weapon_transform)
+        .add_observer(on_player_spawn)
+        .add_observer(on_player_despawn);
     }
 }
 
-pub type WeaponId = String;
-
-#[derive(Debug)]
-pub struct WeaponEventHandler {
-    pub on_spawn: Entity,
-    pub on_shoot: Entity,
-}
-
-#[derive(Debug, Resource)]
-pub struct WeaponsManager {
-    weapons: HashMap<WeaponId, (u32, WeaponEventHandler)>,
-}
-
-impl Default for WeaponsManager {
-    fn default() -> Self {
-        let mut weapons = HashMap::<WeaponId, WeaponEventHandler>::new();
-        weapons.insert(
-            NO_WEAPON_ID.to_string(),
-            WeaponEventHandler {
-                on_spawn: Entity::PLACEHOLDER,
-                on_shoot: Entity::PLACEHOLDER,
-            },
-        );
-        Self {
-            weapons: Default::default(),
-        }
-    }
-}
-
-impl WeaponsManager {
-    pub fn register_weapon(
-        &mut self,
-        id: String,
-        munition: u32,
-        events_handler: WeaponEventHandler,
-    ) {
-        self.weapons.insert(id, (munition, events_handler));
-    }
-}
-
-#[derive(Debug, Component)]
-struct PlayerWeapon {
-    id: WeaponId,
+/// Arme unique du joueur : le lance-grenades, à munitions illimitées.
+#[derive(Debug, Component, Default)]
+struct Weapon {
     shoot_step_timer: u8,
-    munition: u32,
-}
-
-impl Default for PlayerWeapon {
-    fn default() -> Self {
-        Self {
-            id: NO_WEAPON_ID.to_string(),
-            shoot_step_timer: Default::default(),
-            munition: Default::default(),
-        }
-    }
 }
 
 #[derive(Debug, Component)]
-pub struct WeaponVisual {
+struct WeaponVisual {
     player_entity: Entity,
 }
 
 #[derive(Debug, Component)]
-pub struct WeaponRotor {
+struct WeaponRotor {
     angle: f32,
     translation: Vec2,
     player_entity: Entity,
 }
 
-#[derive(Debug, EntityEvent)]
-pub struct SpawnWeapon {
-    #[event_target]
-    pub entity: Entity,
-    pub player_entity: Entity,
-}
+fn on_player_spawn(
+    event: On<Add<Player>>,
+    visuals: Res<Visuals>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut commands: Commands,
+) {
+    let player_entity = event.event_target();
 
-#[derive(Debug, EntityEvent)]
-pub struct Shoot {
-    pub entity: Entity,
-    pub rotor_pos: Vec2,
-    pub direction: Vec2,
-    /// Entité du joueur tireur (son collider, qui est aussi son `RigidBody`).
-    pub player_coll: Entity,
-}
+    commands.entity(player_entity).insert(Weapon::default());
 
-fn on_player_spawn(event: On<Add<Player>>, mut commands: Commands) {
-    commands
-        .entity(event.event_target())
-        .insert(PlayerWeapon::default());
-
+    // Le rotor est un pivot libre (position + angle) que l'arme suit : il n'est
+    // pas enfant du joueur, sa transformation est écrite chaque tick.
     let rotor_entity = commands
         .spawn((
             WeaponRotor {
                 angle: 0.,
                 translation: Vec2::ZERO,
-                player_entity: event.event_target(),
+                player_entity,
             },
             // Le visuel d'arme est un `Mesh2d` enfant : la visibilité doit
             // pouvoir se propager depuis ce parent.
@@ -153,25 +79,37 @@ fn on_player_spawn(event: On<Add<Player>>, mut commands: Commands) {
         .id();
 
     commands.spawn((
-        WeaponVisual {
-            player_entity: event.event_target(),
-        },
+        WeaponVisual { player_entity },
         ChildOf(rotor_entity),
-        Transform { ..default() },
+        Transform {
+            translation: vec3(50., -42., 1.),
+            rotation: Quat::from_rotation_z(2. * f32::consts::PI),
+            ..default()
+        },
+        Mesh2d(visuals.gun_mesh.clone()),
+        MeshMaterial2d(materials.add(ColorMaterial::from(GRENADE_LAUNCHER_COLOR))),
     ));
 }
 
 fn on_player_despawn(
     event: On<Despawn<Player>>,
-    q: Query<(Entity, &WeaponVisual)>,
+    q_visual: Query<(Entity, &WeaponVisual)>,
+    q_rotor: Query<(Entity, &WeaponRotor)>,
     mut commands: Commands,
 ) {
-    let (entity, _) = q
-        .iter()
-        .find(|(_, weapon_visual)| weapon_visual.player_entity == event.event_target())
-        .unwrap();
+    // Le visuel d'abord : il est enfant du rotor, le supprimer d'abord évite un
+    // double despawn quand le rotor retire à son tour ses enfants.
+    for (entity, weapon_visual) in q_visual {
+        if weapon_visual.player_entity == event.event_target() {
+            commands.entity(entity).despawn();
+        }
+    }
 
-    commands.entity(entity).despawn();
+    for (entity, weapon_rotor) in q_rotor {
+        if weapon_rotor.player_entity == event.event_target() {
+            commands.entity(entity).despawn();
+        }
+    }
 }
 
 fn handle_weapon_translation_and_rotation(
@@ -210,24 +148,21 @@ fn interpolate_weapon_transform(
 
 fn handle_shoot(
     local_input: Res<LocalInput>,
-    mut q_player: Query<&mut PlayerWeapon>,
-    q_weapon: Query<(Entity, &WeaponVisual)>,
+    mut q_player: Query<&mut Weapon>,
+    q_weapon: Query<&WeaponVisual>,
     q_rotor: Query<&WeaponRotor>,
+    visuals: Res<Visuals>,
     mut commands: Commands,
-    manager: Res<WeaponsManager>,
 ) {
     let input = &local_input.0;
 
-    for (weapon_entity, weapon_visual) in q_weapon {
-        let Ok(mut player_weapon) = q_player.get_mut(weapon_visual.player_entity) else {
+    for weapon_visual in &q_weapon {
+        let Ok(mut weapon) = q_player.get_mut(weapon_visual.player_entity) else {
             continue;
         };
-        if player_weapon.id == NO_WEAPON_ID.to_string() {
-            continue;
-        }
 
-        if player_weapon.shoot_step_timer > 0 {
-            player_weapon.shoot_step_timer -= 1;
+        if weapon.shoot_step_timer > 0 {
+            weapon.shoot_step_timer -= 1;
             continue;
         }
 
@@ -235,117 +170,22 @@ fn handle_shoot(
             continue;
         }
 
-        if let Some((_, shoot_events)) = manager.weapons.get(&player_weapon.id) {
-            player_weapon.munition -= 1;
+        weapon.shoot_step_timer = SHOOT_TIMER;
 
-            let shoot_event_entity = shoot_events.on_shoot;
-            player_weapon.shoot_step_timer = SHOOT_TIMER;
+        let rotor = q_rotor
+            .iter()
+            .find(|rotor| rotor.player_entity == weapon_visual.player_entity)
+            .unwrap();
 
-            let rotor = q_rotor
-                .iter()
-                .find(|rotor| rotor.player_entity == weapon_visual.player_entity)
-                .unwrap();
+        let direction = Vec2::new(rotor.angle.cos(), rotor.angle.sin());
+        let rotor_pos = rotor.translation + (direction * 10.);
 
-            let direction = Vec2::new(rotor.angle.cos(), rotor.angle.sin());
-            let rotor_pos = rotor.translation + (direction * 10.);
-
-            commands.trigger(Shoot {
-                entity: shoot_event_entity,
-                rotor_pos,
-                direction,
-                player_coll: weapon_visual.player_entity,
-            });
-
-            if player_weapon.munition == 0 {
-                commands
-                    .entity(weapon_entity)
-                    .remove::<Mesh2d>()
-                    .remove::<MeshMaterial2d<ColorMaterial>>();
-                player_weapon.id = NO_WEAPON_ID.to_string();
-            }
-        }
-    }
-}
-
-#[derive(Debug, Component, Default)]
-struct WeaponPickUp {
-    timer: u64,
-}
-
-impl WeaponPickUp {
-    fn new() -> Self {
-        Self { timer: 0 }
-    }
-}
-
-#[derive(Debug, Component, Event)]
-pub struct SpawnWeaponPickup {
-    pub pos: Vec2,
-}
-
-fn on_spawn_weapon_pickup(
-    event: On<SpawnWeaponPickup>,
-    mut commands: Commands,
-    visuals: Res<Visuals>,
-) {
-    commands.spawn((
-        Mesh2d(visuals.pickup_mesh.clone()),
-        MeshMaterial2d(visuals.pickup_available.clone()),
-        WeaponPickUp::new(),
-        Transform {
-            translation: vec3(event.pos.x, event.pos.y, -1.),
-            ..default()
-        },
-        Collider::circle(1.),
-        Sensor,
-        CollisionLayers::from_bits(WEAPON_PICKUP_COLLISION_GROUP, PLAYER_COLLISION_GROUP),
-        Position(event.pos),
-        CollidingEntities::default(),
-    ));
-}
-
-fn handle_weapon_pickup_by_player(
-    q_pickup: Query<(&mut WeaponPickUp, &CollidingEntities, &mut MeshMaterial2d<ColorMaterial>)>,
-    mut q_player: Query<(Entity, &mut PlayerWeapon)>,
-    mut commands: Commands,
-    manager: Res<WeaponsManager>,
-    visuals: Res<Visuals>,
-    mut rand: Single<&mut WyRand>,
-) {
-    for (mut weapon_pick_up, pickup_colliding, mut material) in q_pickup {
-        if weapon_pick_up.timer > 0 {
-            material.0 = visuals.pickup_loading.clone();
-            weapon_pick_up.timer -= 1;
-            continue;
-        }
-
-        material.0 = visuals.pickup_available.clone();
-
-        for player_entity in pickup_colliding.0.iter().copied() {
-            let (player_entity, mut weapon) = match q_player.get_mut(player_entity) {
-                Ok(player) => player,
-                Err(_) => continue,
-            };
-
-            info!("weapon_id: {}", weapon.id);
-            if weapon.id != NO_WEAPON_ID.to_string() {
-                continue;
-            }
-
-            let mut weapon_id_vec: Vec<&WeaponId> = manager.weapons.keys().collect();
-            weapon_id_vec.sort_by(|a, b| a.cmp(b));
-            let weapon_id_index = (rand.next_u32() % ((weapon_id_vec.len()) as u32)) as usize;
-            let weapon_id = &weapon_id_vec[weapon_id_index];
-            if let Some((munition, events_handler)) = manager.weapons.get(*weapon_id) {
-                weapon.id = weapon_id.to_string();
-                commands.trigger(SpawnWeapon {
-                    entity: events_handler.on_spawn,
-                    player_entity,
-                });
-                weapon.munition = *munition;
-                weapon.shoot_step_timer = 0;
-                weapon_pick_up.timer = WEAPON_PICKUP_TIMER;
-            }
-        }
+        spawn_grenade(
+            &mut commands,
+            &visuals,
+            rotor_pos + direction,
+            direction * PROJECTILE_SPEED,
+            vec![weapon_visual.player_entity],
+        );
     }
 }

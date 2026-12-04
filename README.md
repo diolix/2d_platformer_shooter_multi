@@ -10,10 +10,7 @@ A single-player 2D physics‑based platformer shooter written in Rust with Bevy.
   - Double jump
   - Affected by external forces
   - Aim and shoot with a weapon
-- Weapon pickups give a random weapon on contact (with cooldowns)
-- Two weapons are available:
-  - **Grenade launcher (yellow)**: physical projectile that explodes on impact, damaging and pushing nearby objects
-  - **Laser gun (green)**: straight projectile that damages the player on hit
+- The player always spawns with a single weapon, the **Grenade launcher (yellow)**, and has unlimited ammo (no more weapon pickups): physical projectile that explodes on impact, damaging and pushing nearby objects
 - Gravity, the player, and projectiles orbit around planets and can move between different planets
 - Dying respawns the player at the level start after a short delay
 

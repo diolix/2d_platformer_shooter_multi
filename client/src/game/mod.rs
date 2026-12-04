@@ -7,7 +7,7 @@ use crate::game::{
     player::{PlayerPlugin, SpawnPlayer},
     projectile::ProjectilePlugin,
     visuals::{PLANET_BASE_RADIUS, PLANET_COLORS, Visuals},
-    weapon::{SpawnWeaponPickup, WeaponPlugin},
+    weapon::WeaponPlugin,
 };
 
 mod explosion;
@@ -45,7 +45,6 @@ pub struct RespawnPoint(pub Vec2);
 // Groupes de collision. Ce sont de simples bitmasks : `CollisionLayers::from_bits`
 /// les traduit directement, exactement comme l'ancien `InteractionGroups::new`.
 pub const PLAYER_COLLISION_GROUP: u32 = 1 << 0;
-pub const WEAPON_PICKUP_COLLISION_GROUP: u32 = 1 << 1;
 pub const TERRAIN_COLLISION_GROUP: u32 = 1 << 2;
 pub const PROJECTILE_COLLISION_GROUP: u32 = 1 << 3;
 
@@ -94,17 +93,6 @@ fn setup_level(mut commands: Commands) {
         pos: Vec2::new(-2500., 500.),
         distance_modifier: 0.,
         color: PLANET_COLORS[2],
-    });
-
-    //spawn weapon pick up
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vec2::new(0., 800.),
-    });
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vec2::new(-1250., 500.),
-    });
-    commands.trigger(SpawnWeaponPickup {
-        pos: Vec2::new(-3200., 500.),
     });
 }
 

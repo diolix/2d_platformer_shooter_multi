@@ -13,8 +13,9 @@
 - Le joueur **orbite des planètes** (champ de gravité géométrique,
   `client/src/game/gravity.rs`), se déplace au sol et en l'air, double saute et
   tire.
-- Deux armes ramassables au contact : **laser** (projectile direct) et
-  **lance-grenades** (projectile explosif, particules Hanabi).
+- Une arme permanente, le **lance-grenades** (projectile explosif, particules
+  Hanabi) : le joueur en est équipé au spawn et tire avec des **munitions
+  illimitées** ; il n'y a plus de pickup d'arme.
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
 - **Aucun fichier d'asset.** Tous les visuels sont des placeholders procéduraux

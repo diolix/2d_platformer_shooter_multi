@@ -1500,41 +1500,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "bevy_prng"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5f09701cb879adb83cd93acc2a86aa5fdeb58e4a16bdeebeae4f70877b3ac59"
-dependencies = [
- "bevy_ecs",
- "bevy_reflect",
- "chacha20",
- "getrandom 0.4.3",
- "rand_core",
- "rand_pcg",
- "rand_xoshiro",
- "serde",
- "wyrand",
-]
-
-[[package]]
 name = "bevy_ptr"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "845b9f43ea7e4be1a19b93673325d47c091df8e3a57a2cd30dd003d0972796be"
-
-[[package]]
-name = "bevy_rand"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edb0ad1fb9249d7f41fc3261a6ea5ba5cda355a4436cd8bded3fa9f05ca6fb80"
-dependencies = [
- "bevy_app",
- "bevy_ecs",
- "bevy_prng",
- "bevy_reflect",
- "getrandom 0.4.3",
- "rand_core",
-]
 
 [[package]]
 name = "bevy_reflect"
@@ -2368,8 +2337,6 @@ dependencies = [
  "avian2d",
  "bevy",
  "bevy_hanabi",
- "bevy_rand",
- "rand_core",
  "strum",
  "strum_macros",
 ]
@@ -5041,17 +5008,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
 dependencies = [
  "rand_core",
- "serde",
-]
-
-[[package]]
-name = "rand_xoshiro"
-version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "905ba3ffb2d41441ed3382287a8c9d7cde1bdf49c33db808956e9f01ebb13436"
-dependencies = [
- "rand_core",
- "serde",
 ]
 
 [[package]]
@@ -7105,16 +7061,6 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
-
-[[package]]
-name = "wyrand"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "314cab1cba1cc8e3badd07970a62a7ca57ec424afbc56623772d7ecac491b1c4"
-dependencies = [
- "rand_core",
- "serde",
-]
 
 [[package]]
 name = "wyz"
