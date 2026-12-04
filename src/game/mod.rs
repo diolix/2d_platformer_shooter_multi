@@ -25,6 +25,10 @@ pub mod upgrade;
 pub mod visuals;
 mod weapon;
 
+// Re-export du plan de spawn : `main` (feature `bench`) remplace le plan par
+// défaut par un total tiré de `--asteroids`.
+pub use asteroid::AsteroidSpawnPlan;
+
 pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
@@ -41,6 +45,9 @@ impl Plugin for GamePlugin {
             UpgradeUiPlugin,
         ))
         .init_resource::<Visuals>()
+        // Plan de spawn par défaut (`24 × 10 + 80`) : la feature `bench`
+        // l'écrase après l'ajout des plugins, pour ne pas toucher au niveau livré.
+        .init_resource::<AsteroidSpawnPlan>()
         // `PostStartup` : la caméra est créée dans `Startup` et l'observateur
         // `on_player_spawn` (qui règle la cible qu'elle suit) a besoin qu'elle
         // existe. En montant le niveau ici, le joueur naît après la caméra.
@@ -99,7 +106,7 @@ const PLAYER_SPAWN: Vec2 = Vec2::new(
     PLANET_CENTER.y + PLANET_RADIUS + PLAYER_RADIUS + PLAYER_SPAWN_MARGIN,
 );
 
-fn setup_level(mut commands: Commands) {
+fn setup_level(mut commands: Commands, asteroid_plan: Res<AsteroidSpawnPlan>) {
     info!("setup level");
 
     // Le fond n'est plus une entité : la `Camera2d` porte une couleur de
@@ -130,7 +137,7 @@ fn setup_level(mut commands: Commands) {
 
     // Astéroïdes destructibles (amas + solitaires) autour de la planète
     // (game::asteroid).
-    spawn_asteroids(&mut commands, PLANET_CENTER);
+    spawn_asteroids(&mut commands, PLANET_CENTER, *asteroid_plan);
 }
 
 #[derive(Debug, Event)]

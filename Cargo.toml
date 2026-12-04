@@ -4,6 +4,19 @@ version = "0.1.0"
 edition = "2024"
 
 # ============================================================================
+# Scènes de test « combien d'astéroïdes le jeu encaisse » (`docs/bench.md`).
+# ============================================================================
+# Désactivée par défaut : sans elle, le binaire est **exactement** le jeu livré,
+# et `cargo c` / `cargo t` de la Definition of Done ne compilent pas une ligne de
+# banc.
+#
+# C'est une feature de NOTRE crate uniquement. La liste de features de `bevy`,
+# ci-dessous, n'est jamais touchée : toute différence ferait forker le hash des
+# artefacts et recompiler Bevy entier dans le `target-dir` partagé.
+[features]
+bench = []
+
+# ============================================================================
 # Bevy — 2D + UI
 # ============================================================================
 # Le jeu n'a plus de code d'UI (le joueur est immortel, donc plus de barre de

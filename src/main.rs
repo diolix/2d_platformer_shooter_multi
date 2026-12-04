@@ -9,6 +9,8 @@ use crate::{
     profile::LocalPlayerProfile,
 };
 
+#[cfg(feature = "bench")]
+mod bench;
 mod camera;
 pub mod game;
 mod input;
@@ -17,22 +19,44 @@ mod profile;
 pub mod utils;
 
 fn main() {
-    App::new()
-        .add_plugins((
-            DefaultPlugins,
-            HanabiPlugin,
-            PhysicsPlugin {
-                show_debug_gizmo: false,
-            },
-            GameCameraPlugin,
-            GamePlugin,
-        ))
-        // `Time<Fixed>` est réglé sur `FIXED_DT` par `PhysicsPlugin` : un tick
-        // fixe = un pas physique.
-        .init_resource::<LocalInput>()
-        .init_resource::<LocalPlayerProfile>()
-        .add_systems(FixedPreUpdate, update_local_input)
-        .run();
+    // Scènes de test « combien d'astéroïdes » : `--asteroids N` et le vsync
+    // coupé (voir `docs/bench.md`). Sans la feature `bench`, rien de tout cela
+    // n'est compilé et le binaire est le jeu livré.
+    #[cfg(feature = "bench")]
+    let bench_config = bench::BenchConfig::from_args(std::env::args());
+
+    #[cfg(feature = "bench")]
+    let default_plugins = DefaultPlugins.set(bench::window_plugin());
+    #[cfg(not(feature = "bench"))]
+    let default_plugins = DefaultPlugins;
+
+    let mut app = App::new();
+    app.add_plugins((
+        default_plugins,
+        HanabiPlugin,
+        PhysicsPlugin {
+            show_debug_gizmo: false,
+        },
+        GameCameraPlugin,
+        GamePlugin,
+    ))
+    // `Time<Fixed>` est réglé sur `FIXED_DT` par `PhysicsPlugin` : un tick
+    // fixe = un pas physique.
+    .init_resource::<LocalInput>()
+    .init_resource::<LocalPlayerProfile>()
+    .add_systems(FixedPreUpdate, update_local_input);
+
+    // Écrit *après* l'ajout des plugins : `GamePlugin` fait
+    // `init_resource::<AsteroidSpawnPlan>` (`Default`), un plan déjà posé
+    // n'aurait pas été réécrit par lui.
+    #[cfg(feature = "bench")]
+    {
+        app.insert_resource(bench_config)
+            .insert_resource(bench_config.plan())
+            .add_plugins(bench::BenchDiagnosticsPlugin);
+    }
+
+    app.run();
 }
 
 #[cfg(test)]

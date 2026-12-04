@@ -217,6 +217,59 @@ pub(crate) const ASTEROID_LONE_COUNT: usize = 80;
 pub(crate) const ASTEROID_COUNT: usize =
     ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE + ASTEROID_LONE_COUNT;
 
+/// Plan de spawn des astéroïdes du niveau.
+///
+/// Le niveau livré utilise son [`Default`] (`24` amas de `10` + `80` solitaires =
+/// `320`). La feature `bench` le remplace par un total arbitraire tiré de
+/// `--asteroids` (voir [`AsteroidSpawnPlan::from_total`]) : la distribution est
+/// alors **la même recette, répétée plus densément**, pas un autre niveau.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsteroidSpawnPlan {
+    /// Nombre d'amas, répartis régulièrement sur l'anneau.
+    pub clusters: usize,
+    /// Membres par amas (figé à `ASTEROID_CLUSTER_SIZE`).
+    pub cluster_size: usize,
+    /// Rochers solitaires, répartis sur tout l'anneau.
+    pub lone: usize,
+}
+
+impl Default for AsteroidSpawnPlan {
+    fn default() -> Self {
+        Self {
+            clusters: ASTEROID_CLUSTER_COUNT,
+            cluster_size: ASTEROID_CLUSTER_SIZE,
+            lone: ASTEROID_LONE_COUNT,
+        }
+    }
+}
+
+impl AsteroidSpawnPlan {
+    /// Nombre total de rochers que ce plan fait naître.
+    pub fn total(&self) -> usize {
+        self.clusters * self.cluster_size + self.lone
+    }
+
+    /// Dérive un plan d'un **total** de rochers.
+    ///
+    /// Le ratio livré (`240/320 = 75 %` d'amas) est conservé et la taille d'amas
+    /// reste `ASTEROID_CLUSTER_SIZE` : seul le **nombre d'amas** grandit. Sous
+    /// `n = ASTEROID_COUNT`, la sortie est identique à [`Default`].
+    ///
+    /// Le `min` borne le nombre d'amas à `n / cluster_size` pour que `lone` reste
+    /// positif : sans lui, `n = 8` donnerait `lone = -2`, et un `usize` qui
+    /// soustrait sous zéro **panique**.
+    pub fn from_total(n: usize) -> Self {
+        let cluster_size = ASTEROID_CLUSTER_SIZE;
+        let ratio = ASTEROID_CLUSTER_COUNT as f32 / ASTEROID_COUNT as f32;
+        let clusters = ((n as f32 * ratio).round() as usize).min(n / cluster_size);
+        Self {
+            clusters,
+            cluster_size,
+            lone: n - clusters * cluster_size,
+        }
+    }
+}
+
 /// Bande d'altitude : distance au-dessus de la surface où vivent les rochers.
 ///
 /// Le minimum (`120`) garde le bord inférieur au-dessus de la surface
@@ -430,14 +483,17 @@ fn orbit_period(seed: u32, variation: f32) -> f32 {
 /// Répartition déterministe des astéroïdes : des amas denses et des solitaires,
 /// à des altitudes variées.
 ///
-/// Fonction pure (pas de RNG, pas d'accès au monde) : directement testable.
-fn asteroid_slots() -> Vec<OrbitalSlot> {
-    let mut slots = Vec::with_capacity(ASTEROID_COUNT);
+/// Fonction pure (pas de RNG, pas d'accès au monde) : directement testable. Sous
+/// [`AsteroidSpawnPlan::default`], c'est **le niveau livré**, à l'octet près ; un
+/// plan plus grand répète la même recette avec un `slot_width` plus fin, et non un
+/// tirage différent.
+fn asteroid_slots_with(plan: AsteroidSpawnPlan) -> Vec<OrbitalSlot> {
+    let mut slots = Vec::with_capacity(plan.total());
 
     // Amas : un centre par amas, réparti régulièrement sur l'anneau avec un peu
-    // de jeu, puis `ASTEROID_CLUSTER_SIZE` membres dispersés autour de lui.
-    let slot_width = TAU / ASTEROID_CLUSTER_COUNT as f32;
-    for cluster in 0..ASTEROID_CLUSTER_COUNT {
+    // de jeu, puis `plan.cluster_size` membres dispersés autour de lui.
+    let slot_width = TAU / plan.clusters as f32;
+    for cluster in 0..plan.clusters {
         let seed = cluster as u32 * 2;
         // Vitesse et sens **de l'amas** : ses membres partagent cette base, donc
         // l'amas reste un groupe. Les solitaires, eux, tirent les leurs.
@@ -451,8 +507,8 @@ fn asteroid_slots() -> Vec<OrbitalSlot> {
         );
 
         // Grille implicite + jeu : une grappe serrée, sans rochers confondus.
-        for member in 0..ASTEROID_CLUSTER_SIZE {
-            let seed = 0x1000 + (cluster * ASTEROID_CLUSTER_SIZE + member) as u32 * 2;
+        for member in 0..plan.cluster_size {
+            let seed = 0x1000 + (cluster * plan.cluster_size + member) as u32 * 2;
             let column = member % ASTEROID_CLUSTER_COLS;
             let row = member / ASTEROID_CLUSTER_COLS;
 
@@ -474,7 +530,7 @@ fn asteroid_slots() -> Vec<OrbitalSlot> {
             // de son amas. Le facteur reste positif (`>= 0.98`), donc le sens de
             // l'amas est conservé.
             let jitter =
-                1. + (rand01(0xa000 + (cluster * ASTEROID_CLUSTER_SIZE + member) as u32) * 2. - 1.)
+                1. + (rand01(0xa000 + (cluster * plan.cluster_size + member) as u32) * 2. - 1.)
                     * ASTEROID_CLUSTER_PERIOD_JITTER;
 
             slots.push(OrbitalSlot {
@@ -487,9 +543,9 @@ fn asteroid_slots() -> Vec<OrbitalSlot> {
 
     // Solitaires : répartis sur tout l'anneau, altitude libre dans la bande, et
     // chacun sa vitesse et son sens.
-    for lone in 0..ASTEROID_LONE_COUNT {
+    for lone in 0..plan.lone {
         let seed = 0x5000 + lone as u32 * 2;
-        let angle = TAU * (lone as f32 + rand01(seed)) / ASTEROID_LONE_COUNT as f32;
+        let angle = TAU * (lone as f32 + rand01(seed)) / plan.lone as f32;
         let altitude = lerp(
             ASTEROID_MIN_ALTITUDE,
             ASTEROID_MAX_ALTITUDE,
@@ -506,9 +562,9 @@ fn asteroid_slots() -> Vec<OrbitalSlot> {
     slots
 }
 
-/// Émet les `SpawnAsteroid` des astéroïdes du niveau.
-pub(crate) fn spawn_asteroids(commands: &mut Commands, center: Vec2) {
-    for slot in asteroid_slots() {
+/// Émet les `SpawnAsteroid` des astéroïdes du niveau, selon `plan`.
+pub(crate) fn spawn_asteroids(commands: &mut Commands, center: Vec2, plan: AsteroidSpawnPlan) {
+    for slot in asteroid_slots_with(plan) {
         commands.trigger(SpawnAsteroid {
             position: slot.position(center),
             orbit_center: center,
@@ -742,6 +798,11 @@ mod tests {
     };
     use crate::{game::explosion::EXPLOSION_DAMAGE, physics::PhysicsPlugin};
 
+    /// Répartition **du niveau livré** : le plan par défaut.
+    fn asteroid_slots() -> Vec<OrbitalSlot> {
+        asteroid_slots_with(AsteroidSpawnPlan::default())
+    }
+
     /// Positions des astéroïdes autour de `center` (le niveau tel qu'il est
     /// construit), pour les tests de répartition.
     fn asteroid_positions(center: Vec2) -> Vec<Vec2> {
@@ -822,6 +883,53 @@ mod tests {
                 altitude > ASTEROID_RADIUS,
                 "l'astéroïde mord la surface : altitude {altitude}"
             );
+        }
+    }
+
+    /// Le plan par défaut est exactement le niveau livré : `24 × 10 + 80 = 320`.
+    #[test]
+    fn default_plan_is_the_shipped_level() {
+        let plan = AsteroidSpawnPlan::default();
+        assert_eq!(plan.total(), ASTEROID_COUNT);
+        assert_eq!(plan.clusters, ASTEROID_CLUSTER_COUNT);
+        assert_eq!(plan.cluster_size, ASTEROID_CLUSTER_SIZE);
+        assert_eq!(plan.lone, ASTEROID_LONE_COUNT);
+    }
+
+    /// `from_total` conserve le ratio amas/solitaires du niveau livré et une
+    /// taille d'amas **figée** : seul le nombre d'amas grandit.
+    #[test]
+    fn from_total_preserves_the_shipped_ratio() {
+        // Le total livré redonne exactement le plan par défaut : pas seulement
+        // le même compte, les trois champs coïncident.
+        assert_eq!(
+            AsteroidSpawnPlan::from_total(ASTEROID_COUNT),
+            AsteroidSpawnPlan::default()
+        );
+
+        for n in [320usize, 640, 1280, 2560, 5120] {
+            let plan = AsteroidSpawnPlan::from_total(n);
+            assert_eq!(plan.total(), n, "total incohérent pour {n}");
+            assert_eq!(plan.cluster_size, ASTEROID_CLUSTER_SIZE);
+            assert_eq!(asteroid_slots_with(plan).len(), n);
+            // ~75 % d'amas (l'arrondi du nombre d'amas décale de quelques rochers).
+            let cluster_share = (plan.clusters * plan.cluster_size) as f32 / n as f32;
+            assert!(
+                (cluster_share - 0.75).abs() < 0.02,
+                "ratio amas {cluster_share} pour n={n}"
+            );
+        }
+    }
+
+    /// `from_total` ne fait jamais passer `lone` sous zéro : le nombre d'amas est
+    /// borné à `n / cluster_size`. Sans ce `min`, `n = 8` donnerait un `lone`
+    /// négatif, et le `usize` paniquerait.
+    #[test]
+    fn from_total_never_underflows_lone() {
+        for n in [0usize, 1, 3, 8, 9, 10, 11, 12, 25] {
+            let plan = AsteroidSpawnPlan::from_total(n);
+            assert_eq!(plan.total(), n, "total incohérent pour {n}");
+            assert_eq!(asteroid_slots_with(plan).len(), n);
         }
     }
 
