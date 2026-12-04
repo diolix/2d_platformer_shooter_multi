@@ -4,7 +4,7 @@ use bevy_hanabi::EffectAsset;
 use bevy_hanabi::prelude::*;
 
 use crate::game::{
-    asteroid::{Asteroid, AsteroidTakeDamage},
+    asteroid::{ASTEROID_KNOCK_SPEED, Asteroid, AsteroidTakeDamage},
     player::{Player, PlayerTakeDamage},
 };
 
@@ -69,10 +69,19 @@ fn on_spawn_explosion(
             continue;
         };
 
-        // Impulsion -> variation de vitesse : `impulsion * (1/masse)`, comme
-        // rapier le faisait en interne.
         let dir = (position.0 - event.position).normalize_or_zero();
-        linvel.0 += dir * event.ejection_intensity * mass.inverse();
+
+        if opt_asteroid.is_some() {
+            // Les rochers sont volontairement très lourds (`ASTEROID_MASS`) pour
+            // que le joueur ne puisse pas les pousser. `intensité × 1/masse` y
+            // donnerait donc `1.5 u/s`, invisible : on écrit directement la
+            // vitesse de projection, indépendante de la masse.
+            linvel.0 += dir * ASTEROID_KNOCK_SPEED;
+        } else {
+            // Impulsion -> variation de vitesse : `impulsion * (1/masse)`, comme
+            // rapier le faisait en interne.
+            linvel.0 += dir * event.ejection_intensity * mass.inverse();
+        }
 
         if opt_player.is_some() {
             commands.trigger(PlayerTakeDamage {

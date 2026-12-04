@@ -1,16 +1,24 @@
 //! Astéroïdes en orbite autour de la planète, destructibles au lance-grenades.
 //!
-//! Ils portent `RigidBody::Kinematic` : Avian **n'applique aucune force** à un
-//! corps non-dynamique (`if !rb.is_dynamic() { return; }` dans l'intégration des
-//! vitesses), mais **intègre leur position depuis `LinearVelocity`**
-//! (`integrate_positions`, sauf `CustomPositionIntegration`). On réécrit donc la
-//! vitesse tangentielle à chaque tick et le moteur fait tourner l'astéroïde :
-//! c'est une orbite *scriptée*, pas une orbite gravitationnelle (la
-//! `ConstantForce` du jeu est constante, elle ferait simplement tomber un corps
-//! dynamique).
+//! Ce sont de vrais **corps dynamiques** (`RigidBody::Dynamic`) : le solveur de
+//! contacts les bouscule et une explosion les projette. Mais ils **ne subissent
+//! aucune gravité planétaire** : `handle_gravity` n'attire que les entités
+//! portant `Orbiter`, et un astéroïde n'en porte pas ; la gravité globale d'Avian
+//! est nulle (`Gravity(Vec2::ZERO)` dans `game::physics`).
 //!
-//! Le solveur de contacts lit la vitesse du corps : un astéroïde mobile pousse
-//! donc le joueur qui s'y pose, au lieu de le traverser.
+//! Un corps dynamique sans gravité partirait tout droit : sa trajectoire est donc
+//! **pilotée** par `handle_asteroid_orbit`, qui écrit une
+//! `ConstantLinearAcceleration` — une accélération pure, indépendante de la masse
+//! (là où `ConstantForce` serait divisée par la masse). La commande est la
+//! centripète `ω²·r₀` de l'orbite nominale, plus deux ressorts amortis qui ramènent
+//! le rocher sur son rayon et sa vitesse tangentielle de référence (les gains
+//! viennent de `ASTEROID_ORBIT_SPRING_PERIOD` et `ASTEROID_ORBIT_TANGENT_PERIOD`).
+//! Au repos c'est exactement une orbite circulaire uniforme ; après un coup de
+//! grenade, le rocher dérive puis **se réorbite** (voir `ASTEROID_KNOCK_SPEED`).
+//!
+//! Le rocher est très lourd (`ASTEROID_MASS`) : un joueur posé dessus ne le pousse
+//! qu'à peine. Le transport du joueur reste explicite (`handle_player_movement`
+//! ajoute la vitesse de son support).
 
 use std::f32::consts::TAU;
 
@@ -34,6 +42,37 @@ pub(crate) const ASTEROID_RADIUS: f32 = 18.;
 
 /// Points de vie d'un astéroïde : une seule explosion le détruit.
 pub(crate) const ASTEROID_MAX_HP: f32 = 10.;
+
+/// Masse d'un astéroïde, en unités de masse Avian.
+///
+/// Volontairement énorme devant celle du joueur (capsule `r=20`, `L=40`,
+/// densité `1` → ≈ `2857`) : un joueur posé dessus le pousse à peine. La gravité
+/// du jeu est une `ConstantForce` **constante** (`force_intensity` = `2_025_000`),
+/// soit ≈ `2.03 u/s²` sur une masse de `1e6`, que le ressort radial encaisse en
+/// se décalant de ≈ `0.5 u` — invisible.
+///
+/// Nécessite `NoAutoMass` : sans ce marqueur Avian ignore `Mass` et recalcule la
+/// masse depuis le collider.
+pub(crate) const ASTEROID_MASS: f32 = 1.0e6;
+
+/// Variation de vitesse imprimée à un astéroïde par une explosion, en u/s.
+///
+/// L'explosion n'utilise **pas** `intensité × 1/masse` ici : avec
+/// `ASTEROID_MASS` cela donnerait `1.5 u/s` (invisible), et avec la masse par
+/// défaut du collider (`≈ 1018`) cela donnerait `≈ 1474 u/s` (le rocher quitte
+/// le niveau). On fixe donc directement la vitesse : `400 u/s` écarte le rocher
+/// d'environ `66 u` avant que les ressorts ne le ramènent en quelques secondes.
+pub(crate) const ASTEROID_KNOCK_SPEED: f32 = 400.;
+
+/// Période du ressort radial qui ramène le rocher sur son rayon nominal.
+///
+/// Donne `k_p = (2π/T)²` et un amortissement critique `k_d = 2·(2π/T)`. À `3 s`,
+/// le retour prend quelques secondes — le coup reste visible — et `ω_s·dt`
+/// vaut `0.035`, très loin de l'instabilité de l'Euler explicite.
+pub(crate) const ASTEROID_ORBIT_SPRING_PERIOD: f32 = 3.;
+
+/// Période du rappel tangentiel qui ramène le rocher à sa vitesse d'orbite.
+pub(crate) const ASTEROID_ORBIT_TANGENT_PERIOD: f32 = 1.;
 
 /// Amas : nombre d'amas, et rochers par amas.
 pub(crate) const ASTEROID_CLUSTER_COUNT: usize = 12;
@@ -108,6 +147,9 @@ pub struct Asteroid {
     hp: f32,
     /// Centre de l'orbite (le centre de la planète).
     orbit_center: Vec2,
+    /// Rayon **nominal** de l'orbite, figé au spawn : c'est la cible que le
+    /// ressort radial cherche à retrouver après un coup.
+    orbit_radius: f32,
     /// Vitesse angulaire, en radians par seconde simulée.
     angular_speed: f32,
 }
@@ -240,6 +282,14 @@ fn on_spawn_asteroid(
     visuals: Res<Visuals>,
     mut commands: Commands,
 ) {
+    let offset = event.position - event.orbit_center;
+    let orbit_radius = offset.length();
+    let angular_speed = TAU / ASTEROID_ORBIT_PERIOD;
+    // Vitesse initiale = vitesse de l'orbite nominale : le rocher démarre **sur**
+    // son orbite, sans que le rappel ait à le rattraper.
+    let tangent = Vec2::new(-offset.y, offset.x).normalize_or_zero();
+    let velocity = tangent * angular_speed * orbit_radius;
+
     commands.spawn((
         Name::new("asteroid"),
         // Scale unitaire : le rayon vit dans le collider et le mesh. Un scale
@@ -255,12 +305,23 @@ fn on_spawn_asteroid(
         Asteroid {
             hp: ASTEROID_MAX_HP,
             orbit_center: event.orbit_center,
-            angular_speed: TAU / ASTEROID_ORBIT_PERIOD,
+            orbit_radius,
+            angular_speed,
         },
-        // Kinématique : aucune force, mais la position est intégrée depuis la
-        // vitesse qu'on écrit dans `handle_asteroid_orbit`.
-        RigidBody::Kinematic,
+        // Dynamique : le solveur de contacts et les explosions peuvent le
+        // bousculer. Il ne tombe pas pour autant : `handle_asteroid_orbit` lui
+        // fournit la centripète de son orbite, et rien d'autre ne l'attire.
+        RigidBody::Dynamic,
+        // La rotation est verrouillée : le rocher ne tourne pas (comportement
+        // inchangé) et un impact excentré ne le fait pas pivoter.
+        LockedAxes::ROTATION_LOCKED,
         Collider::circle(ASTEROID_RADIUS),
+        // Masse explicite : `NoAutoMass` est **requis** pour qu'Avian la respecte
+        // au lieu de la recalculer depuis la densité du collider.
+        Mass(ASTEROID_MASS),
+        NoAutoMass,
+        // Canal de la loi de commande d'orbite (voir `handle_asteroid_orbit`).
+        ConstantLinearAcceleration(Vec2::ZERO),
         // Adhérence maximale sur le rocher. Le transport du joueur est assuré
         // explicitement par `handle_player_movement`, le frottement ne fait
         // qu'éviter de glisser sur place (Avian combine `(1.0 + 0.5) / 2`).
@@ -270,20 +331,66 @@ fn on_spawn_asteroid(
             PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
         ),
         Position(event.position),
-        LinearVelocity::ZERO,
+        LinearVelocity(velocity),
     ));
 }
 
-/// Réécrit chaque tick la vitesse tangentielle de chaque astéroïde.
+/// Asservit chaque astéroïde sur son orbite circulaire nominale.
 ///
-/// La vitesse est dérivée de la position **courante** relative au centre : le
-/// rayon est préservé même si le corps a légèrement dérivé, au lieu de dépendre
-/// d'un angle qu'il faudrait tenir à jour.
-fn handle_asteroid_orbit(mut q: Query<(&Position, &Asteroid, &mut LinearVelocity)>) {
-    for (position, asteroid, mut linvel) in &mut q {
-        let radius = position.0 - asteroid.orbit_center;
-        let tangent = Vec2::new(-radius.y, radius.x).normalize_or_zero();
-        linvel.0 = tangent * asteroid.angular_speed * radius.length();
+/// Corps dynamique oblige, on n'écrit plus la vitesse (ce qui effacerait toute
+/// impulsion subie) mais une **accélération** :
+///
+/// ```text
+///   a = -u · ω²·r₀                          centripète de l'orbite nominale
+///       -u · (k_p·(r - r₀) + k_d·v_radial)  ressort radial amorti
+///       -t · k_t·(v_tang - ω·r₀)           rappel tangentiel
+/// ```
+///
+/// `u` est la normale sortante au rayon courant et `t` sa tangente. Tout est
+/// recalculé depuis la position et la vitesse **courantes** : c'est le même
+/// calcul qui tient l'orbite et qui la restaure après un coup.
+///
+/// L'accélération est en **monde** (`ConstantLinearAcceleration`), appliquée
+/// telle quelle par Avian ; elle ne dépend pas de la masse, donc une masse
+/// énorme n'écrase pas la commande.
+fn handle_asteroid_orbit(
+    mut q: Query<(
+        &Position,
+        &Asteroid,
+        &LinearVelocity,
+        &mut ConstantLinearAcceleration,
+    )>,
+) {
+    // Ressort radial : raideur `ω_s²` et amortissement critique `2·ω_s`.
+    let spring_speed = TAU / ASTEROID_ORBIT_SPRING_PERIOD;
+    let radial_kp = spring_speed * spring_speed;
+    let radial_kd = 2. * spring_speed;
+    let tangent_kt = 1. / ASTEROID_ORBIT_TANGENT_PERIOD;
+
+    for (position, asteroid, linvel, mut acceleration) in &mut q {
+        let offset = position.0 - asteroid.orbit_center;
+        let radius = offset.length();
+        // Repère local au rayon courant ; dégénéré au centre exact (impossible
+        // en pratique), on retombe alors sur une base arbitraire.
+        let (radial, tangent) = if radius > f32::EPSILON {
+            let radial = offset / radius;
+            (radial, Vec2::new(-radial.y, radial.x))
+        } else {
+            (Vec2::X, Vec2::Y)
+        };
+
+        let omega = asteroid.angular_speed;
+        let nominal_radius = asteroid.orbit_radius;
+        let nominal_speed = omega * nominal_radius;
+
+        let v_radial = linvel.0.dot(radial);
+        let v_tangent = linvel.0.dot(tangent);
+
+        let a_radial = -(omega * omega * nominal_radius)
+            - (radial_kp * (radius - nominal_radius) + radial_kd * v_radial);
+        let a_tangent = -tangent_kt * (v_tangent - nominal_speed);
+
+        acceleration.0 = radial * a_radial + tangent * a_tangent;
     }
 }
 
@@ -428,11 +535,41 @@ mod tests {
         );
     }
 
-    /// Un astéroïde kinématique piloté par `handle_asteroid_orbit` ne spirale
-    /// pas : son rayon est préservé et il avance le long de son cercle à la
-    /// vitesse angulaire attendue, quelle que soit son altitude de départ.
-    #[test]
-    fn orbit_preserves_radius_and_advances() {
+    /// Un astéroïde du niveau, configuré exactement comme `on_spawn_asteroid`.
+    ///
+    /// Dynamique, masse explicite, rotation verrouillée, et lancé sur sa vitesse
+    /// d'orbite nominale.
+    fn spawn_test_asteroid(app: &mut App, position: Vec2, center: Vec2) -> Entity {
+        let offset = position - center;
+        let radius = offset.length();
+        let angular_speed = TAU / ASTEROID_ORBIT_PERIOD;
+        let tangent = Vec2::new(-offset.y, offset.x).normalize_or_zero();
+
+        app.world_mut()
+            .spawn((
+                Asteroid {
+                    hp: ASTEROID_MAX_HP,
+                    orbit_center: center,
+                    orbit_radius: radius,
+                    angular_speed,
+                },
+                RigidBody::Dynamic,
+                LockedAxes::ROTATION_LOCKED,
+                Collider::circle(ASTEROID_RADIUS),
+                Mass(ASTEROID_MASS),
+                NoAutoMass,
+                ConstantLinearAcceleration(Vec2::ZERO),
+                Position(position),
+                LinearVelocity(tangent * angular_speed * radius),
+            ))
+            .id()
+    }
+
+    fn position_of(app: &App, entity: Entity) -> Vec2 {
+        app.world().get::<Position>(entity).unwrap().0
+    }
+
+    fn test_app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(PhysicsPlugin {
@@ -440,26 +577,22 @@ mod tests {
             })
             .add_plugins(AsteroidPlugin);
         crate::physics::finish_avian(&mut app);
+        app
+    }
+
+    /// Un astéroïde dynamique piloté par `handle_asteroid_orbit` ne spirale pas :
+    /// son rayon est préservé et il avance le long de son cercle à la vitesse
+    /// angulaire attendue, quelle que soit son altitude de départ.
+    #[test]
+    fn orbit_preserves_radius_and_advances() {
+        let mut app = test_app();
 
         let center = Vec2::ZERO;
         // Un astéroïde réel du niveau, à une altitude variée.
         let start = asteroid_positions(center)[0];
         let start_radius = start.length();
         let start_angle = start.y.atan2(start.x);
-        let asteroid = app
-            .world_mut()
-            .spawn((
-                Asteroid {
-                    hp: ASTEROID_MAX_HP,
-                    orbit_center: center,
-                    angular_speed: TAU / ASTEROID_ORBIT_PERIOD,
-                },
-                RigidBody::Kinematic,
-                Collider::circle(ASTEROID_RADIUS),
-                Position(start),
-                LinearVelocity::ZERO,
-            ))
-            .id();
+        let asteroid = spawn_test_asteroid(&mut app, start, center);
 
         // 600 ticks = 10 s simulées.
         let seconds = 10.;
@@ -494,6 +627,7 @@ mod tests {
             .spawn(Asteroid {
                 hp: ASTEROID_MAX_HP,
                 orbit_center: Vec2::ZERO,
+                orbit_radius: 0.,
                 angular_speed: 0.,
             })
             .id();
@@ -606,6 +740,192 @@ mod tests {
             transform.scale,
             Vec3::ONE,
             "un astéroïde ne doit pas porter son rayon en échelle"
+        );
+    }
+
+    /// **La preuve demandée** : au repos, un astéroïde dynamique ne tombe pas.
+    ///
+    /// Sur 1200 ticks (20 s), son rayon ne bouge pas : la loi de commande
+    /// fournit exactement la centripète de son orbite, et rien d'autre ne
+    /// l'attire (aucun `Orbiter`, gravité globale nulle).
+    #[test]
+    fn undisturbed_orbit_does_not_fall() {
+        let mut app = test_app();
+        let center = Vec2::ZERO;
+        let start = asteroid_positions(center)[3];
+        let start_radius = start.length();
+        let asteroid = spawn_test_asteroid(&mut app, start, center);
+
+        for _ in 0..1200 {
+            crate::physics::fixed_step(&mut app);
+        }
+
+        let drift = (position_of(&app, asteroid) - center).length() - start_radius;
+        assert!(
+            drift.abs() < 0.5,
+            "le rocher a dérivé de {drift} u (rayon attendu {start_radius})"
+        );
+    }
+
+    /// Un coup encaissé écarte le rocher, puis la loi de commande le réorbite :
+    /// « projeté puis réorbite ».
+    #[test]
+    fn knock_is_projected_then_returns_to_orbit() {
+        let mut app = test_app();
+        let center = Vec2::ZERO;
+        let start = asteroid_positions(center)[0];
+        let start_radius = start.length();
+        let asteroid = spawn_test_asteroid(&mut app, start, center);
+
+        // Coup radial sortant, comme celui d'une grenade qui explose sous le
+        // rocher.
+        let radial = start.normalize();
+        *app.world_mut().get_mut::<LinearVelocity>(asteroid).unwrap() =
+            LinearVelocity(radial * ASTEROID_KNOCK_SPEED);
+
+        let mut max_drift: f32 = 0.;
+        let mut recovered_at = None;
+        for tick in 1..=600 {
+            crate::physics::fixed_step(&mut app);
+            let drift = (position_of(&app, asteroid) - center).length() - start_radius;
+            max_drift = max_drift.max(drift.abs());
+            if tick > 120 && drift.abs() < 1.0 && recovered_at.is_none() {
+                recovered_at = Some(tick);
+            }
+        }
+
+        assert!(
+            max_drift > 20.,
+            "le coup n'a presque pas bougé le rocher (écart max {max_drift} u)"
+        );
+        assert!(
+            recovered_at.is_some(),
+            "le rocher ne s'est pas réorbité (écart final {:.1} u)",
+            (position_of(&app, asteroid) - center).length() - start_radius
+        );
+    }
+
+    /// Le rocher écrase le joueur en masse : c'est ce qui le rend impoussable et
+    /// ce qui oblige l'explosion à un traitement dédié (et non `1/masse`).
+    #[test]
+    fn asteroid_is_much_heavier_than_player() {
+        use crate::game::player::{PLAYER_HEIGHT, PLAYER_RADIUS};
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(PhysicsPlugin {
+            show_debug_gizmo: false,
+        });
+        crate::physics::finish_avian(&mut app);
+
+        let rock = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::circle(ASTEROID_RADIUS),
+                Mass(ASTEROID_MASS),
+                NoAutoMass,
+            ))
+            .id();
+        let player = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
+            ))
+            .id();
+        crate::physics::fixed_step(&mut app);
+
+        let rock_mass = app.world().get::<ComputedMass>(rock).unwrap().value();
+        let player_mass = app.world().get::<ComputedMass>(player).unwrap().value();
+        assert!(
+            rock_mass > 10. * player_mass,
+            "rocher {rock_mass} vs joueur {player_mass} : trop peu d'écart"
+        );
+    }
+
+    /// Le poids du joueur ne pousse pas le rocher hors de son orbite.
+    ///
+    /// `handle_gravity` applique une `ConstantForce` **constante** de
+    /// `2_025_000` (le poids du joueur, transmis au rocher par le contact). On
+    /// l'applique directement au rocher : c'est le pire cas du joueur posé
+    /// dessus, et le ressort radial l'encaisse sans dériver de plus de `1 u`.
+    #[test]
+    fn player_weight_does_not_push_asteroid() {
+        let mut app = test_app();
+        let center = Vec2::ZERO;
+        let start = asteroid_positions(center)[0];
+        let start_radius = start.length();
+        let asteroid = spawn_test_asteroid(&mut app, start, center);
+
+        app.world_mut()
+            .entity_mut(asteroid)
+            .insert(ConstantForce(-start.normalize() * 2_025_000.));
+
+        let mut max_drift: f32 = 0.;
+        for _ in 0..600 {
+            crate::physics::fixed_step(&mut app);
+            let drift = (position_of(&app, asteroid) - center).length() - start_radius;
+            max_drift = max_drift.max(drift.abs());
+        }
+
+        assert!(
+            max_drift < 1.0,
+            "le poids du joueur a décalé le rocher de {max_drift} u"
+        );
+    }
+
+    /// Une explosion projette l'astéroïde — vitesse dédiée, indépendante de la
+    /// masse — et lui retire ses PV.
+    #[test]
+    fn explosion_knocks_asteroid_and_damages_it() {
+        use crate::game::explosion::{ExplosionPlugin, SpawnExplosion};
+        use bevy::asset::AssetPlugin;
+        use bevy_hanabi::EffectAsset;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_asset::<EffectAsset>()
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(AsteroidPlugin)
+            .add_plugins(ExplosionPlugin);
+        crate::physics::finish_avian(&mut app);
+
+        let center = Vec2::ZERO;
+        let start = asteroid_positions(center)[0];
+        let asteroid = spawn_test_asteroid(&mut app, start, center);
+        // Le rocher survit à cette explosion : on veut lire sa vitesse après.
+        app.world_mut().get_mut::<Asteroid>(asteroid).unwrap().hp =
+            ASTEROID_MAX_HP + EXPLOSION_DAMAGE;
+
+        // Laisse le pipeline de requêtes spatiales voir le rocher.
+        for _ in 0..3 {
+            crate::physics::fixed_step(&mut app);
+        }
+        let before = app.world().get::<LinearVelocity>(asteroid).unwrap().0;
+
+        // Explosion décalée vers l'intérieur : le centre exact donnerait une
+        // direction dégénérée.
+        app.world_mut().trigger(SpawnExplosion {
+            ejection_intensity: 1_500_000.,
+            radius: 200.,
+            position: start - start.normalize() * 50.,
+        });
+        app.update();
+
+        let after = app.world().get::<LinearVelocity>(asteroid).unwrap().0;
+        let delta = (after - before).length();
+        assert!(
+            delta > 0.4 * ASTEROID_KNOCK_SPEED,
+            "l'explosion n'a pas projeté le rocher (Δv = {delta} u/s)"
+        );
+
+        let hp = app.world().get::<Asteroid>(asteroid).unwrap().hp;
+        assert!(
+            (hp - ASTEROID_MAX_HP).abs() < f32::EPSILON,
+            "l'explosion n'a pas retiré ses dégâts au rocher (hp {hp})"
         );
     }
 }
