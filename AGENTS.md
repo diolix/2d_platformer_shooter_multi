@@ -1,0 +1,69 @@
+# AGENTS.md
+
+> Ce fichier s'appelle `AGENTS.md` et pas `agent.md` : c'est le nom que les
+> agents chargent automatiquement (le choix est celui des voisins sous `../`).
+
+## But du projet
+
+`2d_platformer_shooter_multi` est un **platformer shooter 2D à physique**,
+**solo**, en Rust + Bevy 0.20.1.
+
+- Physique **Avian 2D 0.8** : pas fixe `FIXED_DT = 1/60`, un pas physique par
+  `FixedUpdate` (`client/src/physics.rs`).
+- Le joueur **orbite des planètes** (champ de gravité géométrique,
+  `client/src/game/gravity.rs`), se déplace au sol et en l'air, double saute et
+  tire.
+- Deux armes ramassables au contact : **laser** (projectile direct) et
+  **lance-grenades** (projectile explosif, particules Hanabi).
+- Un seul flux d'entrée (`LocalInput`) et un seul joueur
+  (`LocalPlayerProfile`) : c'est un jeu solo.
+- **Aucun fichier d'asset.** Tous les visuels sont des placeholders procéduraux
+  (`Mesh2d` + `MeshMaterial2d<ColorMaterial>`, `client/src/game/visuals.rs`) et
+  il n'y a **pas d'audio**.
+
+Le projet a d'abord été un prototype **lockstep multijoueur** (`client` /
+`server` / `shared`) : les deux crates serveur et tout le code réseau ont été
+retirés, la simulation tourne en local.
+
+Il s'inspire de ses voisins sous `../` :
+
+| Projet | Ce qu'on y reprend |
+|---|---|
+| `auto-battler` | version de Bevy, Avian 2D, features partagées |
+| `merchant-rpg` | profils de build, alias cargo, discipline documentaire |
+| `texture-shader` | règle dure de non-vérification visuelle |
+
+## Definition of Done
+
+```bash
+cargo c   # cargo check --workspace. Exit 0, 0 warning.
+cargo t   # cargo test --bins. Tous verts.
+```
+
+Ces deux commandes sont la **seule** porte vérifiable par un agent. Un
+changement est fini quand elles passent toutes les deux.
+
+## Règle dure : aucune validation visuelle par l'agent
+
+**Un agent ne lance jamais le jeu, n'ouvre jamais de fenêtre, et ne prend jamais
+de capture d'écran pour valider un rendu.** Pas de `cargo r` / `cargo rr`, pas
+de binaire lancé en arrière-plan, pas de `grim` / `import` / `scrot` /
+`hyprshot`, pas de test « je regarde si ça s'affiche ».
+
+La validation visuelle est **réservée au propriétaire du projet**. Un agent ne
+peut pas juger un rendu (couleurs, cadrage, lisibilité, absence de bandes,
+fluidité), et une fenêtre lancée prend le focus, peut survivre à la commande et
+perturbe la session. Ce n'est pas une préférence de style : c'est une règle,
+partagée avec `../texture-shader` et `../merchant-rpg`.
+
+Conséquences sur la façon de travailler :
+
+- On vérifie par la **lecture du code** et par les **tests**, jamais à l'œil.
+- Un critère « vérifiable » se formule en test (`cargo t`) ou en invariant
+  lisible, jamais en « le propriétaire constate que… ».
+- Quand un rendu reste incertain après lecture (taille d'un placeholder,
+  lisibilité d'une couleur, cadrage de la caméra), on l'écrit comme **point
+  ouvert** et on laisse le propriétaire trancher — on ne lance rien.
+- Qu'un lien d'asset ait disparu ne se prouve pas par une capture non plus :
+  cela se prouve en **lisant le code** (`rg` sur les chemins d'asset, les types
+  `Handle<Image>` / `Handle<AudioSource>`, `AssetServer`), pas en lançant le jeu.
