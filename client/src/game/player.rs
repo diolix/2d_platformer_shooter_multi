@@ -6,7 +6,6 @@ use bevy::prelude::*;
 use crate::{
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
-        RespawnPoint,
         gravity::Orbiter,
         visuals::Visuals,
     },
@@ -18,27 +17,24 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PlayerRespawn>()
-            .add_systems(
-                // Avant le pas : ces systèmes écrivent la vitesse du joueur.
-                FixedUpdate,
-                (
-                    update_players_grounded,
-                    handle_player_jump,
-                    handle_player_movement,
-                    handle_player_respawn,
-                )
-                    // Ordre explicite : le sol est détecté avant que le saut et
-                    // le déplacement ne lisent `is_grounded` / `ground_entity`.
-                    .chain(),
+        app.add_systems(
+            // Avant le pas : ces systèmes écrivent la vitesse du joueur.
+            FixedUpdate,
+            (
+                update_players_grounded,
+                handle_player_jump,
+                handle_player_movement,
             )
+                // Ordre explicite : le sol est détecté avant que le saut et
+                // le déplacement ne lisent `is_grounded` / `ground_entity`.
+                .chain(),
+        )
             .add_systems(
                 // Après le pas : `y_flip` lit la `Rotation` fraîche du tick.
                 FixedPostUpdate,
                 y_flip.after(PhysicsSystems::StepSimulation),
             )
-            .add_observer(on_player_spawn)
-            .add_observer(on_player_take_damage);
+            .add_observer(on_player_spawn);
     }
 }
 
@@ -66,7 +62,6 @@ pub(crate) const PLAYER_HEIGHT: f32 = 40.;
 // Impulsion de saut (« unités » de vitesse ajoutées au corps), ×15 : voir le
 // commentaire ci-dessus.
 const PLAYER_JUMP_IMPULSE: f32 = 900000.;
-pub const PLAYER_MAX_HP: f32 = 160.;
 
 /// Décalage du visuel enfant par rapport au centre physique du joueur.
 ///
@@ -76,13 +71,15 @@ const PLAYER_VISUAL_OFFSET: Vec2 = Vec2::new(-1., 2.);
 /// Miroir : quand le visuel est retourné, il faut ajouter toute sa largeur.
 const PLAYER_VISUAL_FLIP_X: f32 = 4.;
 
-/// Délai avant réapparition après une mort, en pas fixes (1.5 s à 60 Hz).
-const RESPAWN_DELAY_TICKS: u32 = 90;
-
+/// État du joueur unique (solo).
+///
+/// Il n'y a **pas** de points de vie : le joueur est immortel. Une explosion le
+/// secoue (`EXPLOSION_EJECTION_INTENSITY`, voir `game::explosion`) mais rien ne
+/// peut le blesser, donc rien ne peut le désinsérer — pas d'observateur de
+/// dégâts, pas de mort, pas de réapparition, pas de HUD.
 #[derive(Debug, Component, Clone)]
 pub struct Player {
     pub is_grounded: bool,
-    pub hp: f32,
     pub jump_step_timer: u8,
     pub is_holding_jump_input: bool,
     pub can_double_jump: bool,
@@ -105,7 +102,6 @@ impl Player {
         Self {
             is_grounded: false,
             jump_step_timer: 0,
-            hp: PLAYER_MAX_HP,
             is_holding_jump_input: false,
             can_double_jump: false,
             face_right: true,
@@ -121,17 +117,10 @@ impl Default for Player {
     }
 }
 
-
 /// Consomme `SpawnPlayer` et crée le joueur (corps physique + visuel).
 #[derive(Debug, Event)]
 pub struct SpawnPlayer {
     pub translation: Vec2,
-}
-
-/// Compteur de réapparition : `timer > 0` = attente avant respawn.
-#[derive(Debug, Default, Resource)]
-pub struct PlayerRespawn {
-    pub timer: u32,
 }
 
 fn on_player_spawn(
@@ -177,55 +166,6 @@ fn on_player_spawn(
         MeshMaterial2d(visuals.player_materials[&profile.color].clone()),
         PlayerVisual { player_entity },
     ));
-}
-
-/// Dégâts infligés au joueur qui porte l'entité `entity`.
-#[derive(Debug, Event)]
-pub struct PlayerTakeDamage {
-    pub entity: Entity,
-    pub amount: f32,
-}
-
-fn on_player_take_damage(
-    event: On<PlayerTakeDamage>,
-    mut q: Query<&mut Player>,
-    mut respawn: ResMut<PlayerRespawn>,
-    mut commands: Commands,
-) {
-    let Ok(mut player) = q.get_mut(event.entity) else {
-        return;
-    };
-
-    player.hp -= event.amount;
-
-    if player.hp <= 0.0 {
-        commands.entity(event.entity).despawn();
-        respawn.timer = RESPAWN_DELAY_TICKS;
-    }
-}
-
-/// Réapparition du joueur après sa mort.
-///
-/// Remplace l'ancien `MatchFinished` envoyé au serveur : en solo, mourir ne
-/// renvoie pas dans un lobby, on réapparaît au point de départ.
-fn handle_player_respawn(
-    mut respawn: ResMut<PlayerRespawn>,
-    respawn_point: Res<RespawnPoint>,
-    q_player: Query<(), With<Player>>,
-    mut commands: Commands,
-) {
-    if respawn.timer == 0 {
-        return;
-    }
-
-    respawn.timer -= 1;
-
-    if respawn.timer == 0 && q_player.is_empty() {
-        info!("respawn player");
-        commands.trigger(SpawnPlayer {
-            translation: respawn_point.0,
-        });
-    }
 }
 
 fn update_players_grounded(
@@ -411,8 +351,7 @@ mod tests {
                 show_debug_gizmo: false,
             })
             .add_plugins(PlayerPlugin)
-            .init_resource::<LocalInput>()
-            .insert_resource(RespawnPoint(Vec2::ZERO));
+            .init_resource::<LocalInput>();
         finish_avian(&mut app);
 
         let speed = 60.;
@@ -444,6 +383,69 @@ mod tests {
         assert!(
             (velocity.x - speed).abs() < 1.,
             "le joueur doit atteindre la vitesse du sol : {velocity:?}"
+        );
+    }
+
+    /// Le joueur est **immortel** : une explosion le secoue, ne le tue pas.
+    ///
+    /// Il n'a ni `hp`, ni observateur de dégâts, ni réapparition — l'explosion
+    /// est la seule chose du jeu qui le blessait. Ce test fige le contrat par un
+    /// comportement observable : l'entité survit, et elle encaisse quand même le
+    /// souffle (immortel ne veut pas dire inerte).
+    #[test]
+    fn explosion_shakes_the_player_without_killing_him() {
+        use crate::game::{
+            explosion::{ExplosionPlugin, SpawnExplosion},
+            projectile::{EXPLOSION_EJECTION_INTENSITY, EXPLOSION_RADIUS},
+        };
+        use crate::physics::{PhysicsPlugin, finish_avian, fixed_step};
+        use bevy::asset::AssetPlugin;
+        use bevy_hanabi::EffectAsset;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_asset::<EffectAsset>()
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(ExplosionPlugin);
+        finish_avian(&mut app);
+
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(),
+                RigidBody::Dynamic,
+                Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
+                Position(Vec2::ZERO),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        // Laisse le pipeline de requêtes spatiales voir le joueur.
+        for _ in 0..3 {
+            fixed_step(&mut app);
+        }
+
+        // Explosion décalée vers le bas : le centre exact donnerait une
+        // direction dégénérée.
+        app.world_mut().trigger(SpawnExplosion {
+            ejection_intensity: EXPLOSION_EJECTION_INTENSITY,
+            radius: EXPLOSION_RADIUS,
+            position: Vec2::new(0., -50.),
+        });
+        app.update();
+
+        assert!(
+            app.world().get_entity(player).is_ok(),
+            "le joueur est immortel : l'explosion ne doit pas le désinsérer"
+        );
+
+        let velocity = app.world().get::<LinearVelocity>(player).unwrap().0;
+        assert!(
+            velocity.y > 0. && velocity.length() > 100.,
+            "l'explosion ne secoue pas le joueur : {velocity:?}"
         );
     }
 

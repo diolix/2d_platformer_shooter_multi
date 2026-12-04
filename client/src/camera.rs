@@ -8,8 +8,7 @@ impl Plugin for GameCameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_camera)
             .add_systems(Update, handle_follow_player)
-            .add_observer(on_player_spawn)
-            .add_observer(on_player_despawn);
+            .add_observer(on_player_spawn);
     }
 }
 
@@ -51,12 +50,8 @@ fn handle_follow_player(
 }
 
 /// En solo, la caméra suit simplement le joueur (il n'y en a qu'un).
+///
+/// Rien ne la détache : le joueur est immortel, il n'est jamais désinséré.
 fn on_player_spawn(event: On<Add<Player>>, mut camera_follow: Single<&mut FollowEntity>) {
     ***camera_follow = Some(event.event_target());
-}
-
-fn on_player_despawn(event: On<Despawn<Player>>, mut camera_follow: Single<&mut FollowEntity>) {
-    if ***camera_follow == Some(event.event_target()) {
-        ***camera_follow = None;
-    }
 }

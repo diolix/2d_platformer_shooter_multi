@@ -1,12 +1,15 @@
 //! Identité du joueur local.
 //!
 //! En solo, « qui je suis » est une constante du jeu, pas une donnée reçue du
-//! serveur : un pseudo et une couleur, déclarés une fois au démarrage.
+//! serveur : une couleur, déclarée une fois au démarrage.
+//!
+//! Il n'y a plus de pseudo : il n'était lu que par la barre de vie du HUD, et
+//! le joueur est immortel.
 
 use bevy::prelude::*;
-use strum_macros::{Display, EnumIter};
+use strum_macros::EnumIter;
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, EnumIter, Hash, Display)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, EnumIter, Hash)]
 pub enum PlayerColor {
     Blue,
     Green,
@@ -26,18 +29,14 @@ impl PlayerColor {
     }
 }
 
-/// Profil du joueur unique : sert à la couleur du placeholder et au HUD.
-#[derive(Debug, Clone, Resource)]
+/// Profil du joueur unique : sert à la couleur de son placeholder.
+#[derive(Debug, Clone, Resource, Default)]
 pub struct LocalPlayerProfile {
-    pub pseudo: String,
     pub color: PlayerColor,
 }
 
-impl Default for LocalPlayerProfile {
+impl Default for PlayerColor {
     fn default() -> Self {
-        Self {
-            pseudo: "Player".to_string(),
-            color: PlayerColor::Blue,
-        }
+        PlayerColor::Blue
     }
 }

@@ -31,7 +31,6 @@ impl Plugin for GamePlugin {
             PlayerPlugin,
             AsteroidPlugin,
         ))
-        .insert_resource(RespawnPoint(PLAYER_SPAWN))
         .init_resource::<Visuals>()
         // `PostStartup` : la caméra est créée dans `Startup` et l'observateur
         // `on_player_spawn` (qui règle la cible qu'elle suit) a besoin qu'elle
@@ -40,10 +39,6 @@ impl Plugin for GamePlugin {
         .add_observer(on_spawn_planet);
     }
 }
-
-/// Point de réapparition du joueur unique (solo).
-#[derive(Debug, Resource)]
-pub struct RespawnPoint(pub Vec2);
 
 // Groupes de collision. Ce sont de simples bitmasks : `CollisionLayers::from_bits`
 /// les traduit directement, exactement comme l'ancien `InteractionGroups::new`.
@@ -83,8 +78,10 @@ pub(crate) const PLANET_RADIUS: f32 = PLANET_BASE_RADIUS * PLANET_SCALE;
 /// Dégagement entre la surface de la planète et le joueur au spawn.
 const PLAYER_SPAWN_MARGIN: f32 = 40.;
 
-/// Point de spawn et de réapparition du joueur unique, posé au-dessus de la
-/// planète.
+/// Point de spawn du joueur unique, posé au-dessus de la planète.
+///
+/// Il n'y a plus de réapparition : le joueur est immortel, donc rien ne le
+/// ramène jamais ici après le démarrage.
 ///
 /// Dérivé du rayon : un point fixe (l'ancien `(-600, 0)`) tomberait dans le
 /// collider d'une planète de rayon `5120`.

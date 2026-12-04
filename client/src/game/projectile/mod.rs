@@ -11,9 +11,9 @@ use crate::{
 };
 
 pub(crate) const PROJECTILE_RADIUS: f32 = 10.;
-const EXPLOSION_RADIUS: f32 = 200.;
+pub(crate) const EXPLOSION_RADIUS: f32 = 200.;
 // Impulsion ×15 : voir le commentaire des constantes dans `game::player`.
-const EXPLOSION_EJECTION_INTENSITY: f32 = 1500000.;
+pub(crate) const EXPLOSION_EJECTION_INTENSITY: f32 = 1500000.;
 
 pub struct ProjectilePlugin;
 

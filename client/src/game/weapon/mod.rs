@@ -29,8 +29,9 @@ impl Plugin for WeaponPlugin {
             (handle_weapon_translation_and_rotation, handle_shoot),
         )
         .add_systems(Update, interpolate_weapon_transform)
-        .add_observer(on_player_spawn)
-        .add_observer(on_player_despawn);
+        // Seulement `Add` : le joueur est immortel, il ne meurt donc jamais, et
+        // le rotor n'a pas de despawn à rattraper.
+        .add_observer(on_player_spawn);
     }
 }
 
@@ -89,27 +90,6 @@ fn on_player_spawn(
         Mesh2d(visuals.gun_mesh.clone()),
         MeshMaterial2d(materials.add(ColorMaterial::from(GRENADE_LAUNCHER_COLOR))),
     ));
-}
-
-fn on_player_despawn(
-    event: On<Despawn<Player>>,
-    q_visual: Query<(Entity, &WeaponVisual)>,
-    q_rotor: Query<(Entity, &WeaponRotor)>,
-    mut commands: Commands,
-) {
-    // Le visuel d'abord : il est enfant du rotor, le supprimer d'abord évite un
-    // double despawn quand le rotor retire à son tour ses enfants.
-    for (entity, weapon_visual) in q_visual {
-        if weapon_visual.player_entity == event.event_target() {
-            commands.entity(entity).despawn();
-        }
-    }
-
-    for (entity, weapon_rotor) in q_rotor {
-        if weapon_rotor.player_entity == event.event_target() {
-            commands.entity(entity).despawn();
-        }
-    }
 }
 
 fn handle_weapon_translation_and_rotation(

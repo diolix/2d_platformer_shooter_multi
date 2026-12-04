@@ -3,10 +3,7 @@ use bevy::prelude::*;
 use bevy_hanabi::EffectAsset;
 use bevy_hanabi::prelude::*;
 
-use crate::game::{
-    asteroid::{ASTEROID_KNOCK_SPEED, Asteroid, AsteroidTakeDamage},
-    player::{Player, PlayerTakeDamage},
-};
+use crate::game::asteroid::{ASTEROID_KNOCK_SPEED, Asteroid, AsteroidTakeDamage};
 
 pub struct ExplosionPlugin;
 
@@ -43,13 +40,7 @@ fn on_spawn_explosion(
     event: On<SpawnExplosion>,
     mut commands: Commands,
     assets: Res<ExplosionAssets>,
-    mut q: Query<(
-        &Position,
-        &mut LinearVelocity,
-        &ComputedMass,
-        Option<&Player>,
-        Option<&Asteroid>,
-    )>,
+    mut q: Query<(&Position, &mut LinearVelocity, &ComputedMass, Option<&Asteroid>)>,
     spatial_query: SpatialQuery,
 ) {
     commands.spawn((
@@ -63,9 +54,7 @@ fn on_spawn_explosion(
     for collider_entity in
         spatial_query.shape_intersections(&shape, event.position, Rotation::default(), &filter)
     {
-        let Ok((position, mut linvel, mass, opt_player, opt_asteroid)) =
-            q.get_mut(collider_entity)
-        else {
+        let Ok((position, mut linvel, mass, opt_asteroid)) = q.get_mut(collider_entity) else {
             continue;
         };
 
@@ -79,18 +68,14 @@ fn on_spawn_explosion(
             // indépendante de la masse.
             linvel.0 += dir * ASTEROID_KNOCK_SPEED;
         } else {
-            // Impulsion -> variation de vitesse : `impulsion * (1/masse)`, comme
-            // rapier le faisait en interne.
+            // Le joueur : impulsion -> variation de vitesse, `impulsion × 1/masse`,
+            // comme rapier le faisait en interne. Il est **immortel**, donc
+            // l'explosion ne fait que le secouer : aucune entité n'est jamais
+            // blessée ici.
             linvel.0 += dir * event.ejection_intensity * mass.inverse();
         }
 
-        if opt_player.is_some() {
-            commands.trigger(PlayerTakeDamage {
-                entity: collider_entity,
-                amount: EXPLOSION_DAMAGE,
-            });
-        }
-
+        // Seuls les rochers encaissent des dégâts : le joueur n'a pas de vie.
         if opt_asteroid.is_some() {
             commands.trigger(AsteroidTakeDamage {
                 entity: collider_entity,

@@ -13,6 +13,10 @@
 - Le joueur **orbite une planète** (champ de gravité géométrique,
   `client/src/game/gravity.rs`), se déplace au sol et en l'air, double saute et
   tire.
+- Le joueur est **immortel** : pas de vie, pas de dégâts, pas de mort ni de
+  réapparition — et donc **aucun HUD** (le module `ui/` a été retiré, et le pseudo
+  avec lui). Une explosion le **secoue** quand même
+  (`EXPLOSION_EJECTION_INTENSITY`) : immortel n'est pas inerte.
 - Une arme permanente, le **lance-grenades** (projectile explosif, particules
   Hanabi) : le joueur en est équipé au spawn et tire avec des **munitions
   illimitées** ; il n'y a plus de pickup d'arme.
@@ -21,7 +25,7 @@
   altitudes variées : il faut **deux** explosions pour les détruire (20 PV, pas de
   respawn) — une seule les projette (`ASTEROID_KNOCK_SPEED`) et les entaille, ce
   qui rend le recul lisible. Ce sont des corps **dynamiques** (`RigidBody::Dynamic`,
-  masse explicite lourde) mais
+  masse explicite lourde), mais
   **soumis à aucune gravité planétaire** : seul un `Orbiter` subit le champ, et ils
   n'en portent pas. Leur orbite est **pilotée** : `handle_asteroid_orbit` écrit une
   `ConstantLinearAcceleration` (centripète + deux ressorts amortis) sur une cible
