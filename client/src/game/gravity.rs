@@ -1,14 +1,16 @@
 use avian2d::prelude::*;
 use bevy::prelude::*;
 
-use crate::{physics::PhysicsStepSet, utils::lerp_angle};
+use crate::utils::lerp_angle;
 
 pub struct GravityPlugin;
 impl Plugin for GravityPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Orbit>().add_systems(
+            // Avant le pas : `handle_gravity` écrit `ConstantForce`, que le
+            // moteur consomme dans `FixedPostUpdate` du même tick.
             FixedUpdate,
-            (handle_gravity, handle_orbiter_orientation).after(PhysicsStepSet),
+            (handle_gravity, handle_orbiter_orientation),
         );
     }
 }
@@ -141,9 +143,8 @@ fn handle_orbiter_orientation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::ecs::system::RunSystemOnce;
 
-    use crate::physics::{PhysicsPlugin, finish_avian, step_physics};
+    use crate::physics::{PhysicsPlugin, finish_avian, fixed_step};
 
     /// `Orbiter` doit insérer `ConstantForce` : c'est le seul canal par lequel
     /// `handle_gravity` applique l'attraction, et Avian ne l'ajoute pas tout
@@ -192,14 +193,10 @@ mod tests {
             Position(Vec2::ZERO),
         ));
 
-        // Le pas physique tourne **avant** les systèmes de gameplay : la force
-        // écrite à un tour n'agit qu'au pas suivant, d'où la boucle.
+        // Un tick fixe fait tourner `handle_gravity` (FixedUpdate) *puis* le
+        // pas physique (FixedPostUpdate) : la force écrite agit dans la foulée.
         for _ in 0..4 {
-            step_physics(app.world_mut());
-            app.world_mut().run_system_once(handle_gravity).unwrap();
-            app.world_mut()
-                .run_system_once(handle_orbiter_orientation)
-                .unwrap();
+            fixed_step(&mut app);
         }
 
         let velocity = app.world().get::<LinearVelocity>(orbiter).unwrap().0;

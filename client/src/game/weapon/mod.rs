@@ -14,7 +14,7 @@ use crate::{
         weapon::{grenade_launcher::register_normal_gun, laser_gun::register_laser_gun},
     },
     input::LocalInput,
-    physics::{PhysicPosition, PhysicsStepSet},
+    physics::PhysicPosition,
 };
 
 mod grenade_launcher;
@@ -33,13 +33,14 @@ impl Plugin for WeaponPlugin {
         app.add_systems(Startup, (register_laser_gun, register_normal_gun))
             .init_resource::<WeaponsManager>()
             .add_systems(
+                // Avant le pas : pose de l'arme, tir (spawn de projectile) et
+                // ramassage lisent l'état du tick et écrivent leurs intentions.
                 FixedUpdate,
                 (
                     handle_weapon_translation_and_rotation,
                     handle_shoot,
                     handle_weapon_pickup_by_player,
-                )
-                    .after(PhysicsStepSet),
+                ),
             )
             .add_systems(Update, interpolate_weapon_transform)
             .add_observer(on_player_spawn)

@@ -6,7 +6,6 @@ use crate::{
         player::Player,
         projectile::{grenade::GrenadePlugin, laser::LaserPlugin},
     },
-    physics::PhysicsStepSet,
 };
 
 pub mod grenade;
@@ -16,8 +15,11 @@ pub struct ProjectilePlugin;
 
 impl Plugin for ProjectilePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((GrenadePlugin, LaserPlugin))
-            .add_systems(FixedUpdate, projectile_contact.after(PhysicsStepSet));
+        app.add_plugins((GrenadePlugin, LaserPlugin)).add_systems(
+            // Après le pas : lit les événements de collision du tick.
+            FixedPostUpdate,
+            projectile_contact.after(PhysicsSystems::StepSimulation),
+        );
     }
 }
 

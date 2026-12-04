@@ -1,31 +1,34 @@
 //! Intégration d'Avian (physique 2D) dans la boucle de jeu.
 //!
-//! ## Un pas physique par `FixedUpdate`
+//! ## Avian avance tout seul dans `FixedPostUpdate`
 //!
-//! Par défaut, Avian avance dans `FixedPostUpdate` : il lit le delta de
-//! l'horloge ambiante et fait son pas à son propre rythme. Ici on préfère
-//! maîtriser le pas : Avian est installé dans un **schedule factice** que Bevy
-//! n'exécute jamais, et `step_physics` déclenche `PhysicsSchedule` à la main
-//! depuis `FixedUpdate`.
+//! `PhysicsPlugins::default()` installe `run_physics_schedule` dans
+//! `FixedPostUpdate` (ensemble `PhysicsSystems::StepSimulation`). À chaque tick
+//! fixe, Avian lit le delta de l'horloge ambiante — `Time<Fixed>`, car `FixedMain`
+//! remplace `Time` par `Time<Fixed>` le temps de son exécution —, l'écrit dans
+//! `Time<Physics>` et fait exactement un pas.
 //!
 //! ```text
-//!   FixedUpdate
-//!     ├── step_physics            (PhysicsStepSet : +FIXED_DT puis PhysicsSchedule)
-//!     ├── update_pos / update_rotation
-//!     └── systèmes de gameplay    (.after(PhysicsStepSet))
+//!   FixedUpdate           <- le gameplay écrit ses intentions (forces, vitesse, spawns)
+//!   FixedPostUpdate
+//!     ├── PhysicsSystems::Prepare
+//!     ├── PhysicsSystems::StepSimulation   (run_physics_schedule : Position / Rotation)
+//!     ├── PhysicsSystems::Writeback        (Position / Rotation -> Transform)
+//!     └── systèmes de lecture              (.after(PhysicsSystems::StepSimulation))
+//!   Update                <- interpolation visuelle, caméra, UI
 //! ```
 //!
-//! ## Le delta vient de `FIXED_DT`, jamais de l'horloge
+//! Les systèmes qui **injectent** dans la simulation (écrire une force, une
+//! vitesse, déclencher un spawn) tournent donc dans `FixedUpdate` ; ceux qui
+//! **lisent** les résultats du pas (collisions, compteurs de durée de vie)
+//! tournent dans `FixedPostUpdate`, après `PhysicsSystems::StepSimulation`.
 //!
-//! `step_physics` avance `Time<Physics>` de `FIXED_DT` puis exécute
-//! `PhysicsSchedule`. `FIXED_DT` est la **seule** source de vérité du pas, et
-//! `Time<Fixed>` est réglé sur la même valeur dans `main` : un pas fixe = un pas
-//! physique.
+//! ## Le pas vient de `Time<Fixed>`, jamais d'un compteur maison
 //!
-//! `FIXED_DT = 1/60` : la simulation tourne à 60 Hz. L'ancienne intégration
-//! réseau utilisait `dt = 1/4` (pas imposé par le lockstep) ; les constantes de
-//! gameplay ont été divisées par 15 pour conserver le même ressenti *par
-//! seconde*, voir `game::player` et `game::weapon`.
+//! [`FIXED_DT`] est la **seule** source de vérité du pas : `main` règle
+//! `Time<Fixed>` dessus, et Avian en déduit `Time<Physics>`. Un tick fixe = un
+//! pas physique, quel que soit le nombre de systèmes de gameplay qui tournent
+//! autour.
 
 use core::time::Duration;
 
@@ -35,47 +38,26 @@ use bevy::prelude::*;
 /// Pas de temps physique fixe, en secondes.
 pub const FIXED_DT: f32 = 1. / 60.;
 
-/// Label du **schedule factice** dans lequel Avian installe ses systèmes.
-///
-/// Personne ne l'exécute : c'est justement le but. `PhysicsPlugins::new`
-/// y enregistre `run_physics_schedule`, et en choisissant un schedule que Bevy
-/// n'exécute jamais, on garantit qu'Avian **ne peut pas** avancer tout seul :
-/// seul `step_physics` le fait.
-///
-/// Le derive est importé par son chemin complet : `avian2d::prelude::*`
-/// ré-exporte un type `ScheduleLabel` (le type, pas le derive) qui masque celui
-/// de `bevy::prelude`.
-#[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
-pub struct AvianUnusedSchedule;
-
-/// Ensemble de systèmes repérant le pas physique dans `FixedUpdate`.
-///
-/// Tous les autres systèmes de jeu s'ordonnent `.after(PhysicsStepSet)` : la
-/// physique avance d'abord, puis le jeu lit son état. Sans cette contrainte
-/// explicite, un système exclusif comme `step_physics` (qui prend `&mut World`)
-/// n'a aucune arête de conflit de données et le scheduler pourrait le placer
-/// n'importe où.
-#[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone)]
-pub struct PhysicsStepSet;
-
 pub struct PhysicsPlugin {
     pub show_debug_gizmo: bool,
 }
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        // Le schedule factice doit exister avant que `PhysicsPlugins` y
-        // configure ses system sets, sinon Avian panique.
-        app.add_schedule(Schedule::new(AvianUnusedSchedule))
-            .add_plugins(PhysicsPlugins::new(AvianUnusedSchedule))
+        app.add_plugins(PhysicsPlugins::default())
+            // `FIXED_DT` est la seule source du pas : le plugin règle lui-même
+            // `Time<Fixed>` (Bevy vaut `1/64` par défaut), pour que la config et
+            // les tests headless partagent exactement la même cadence.
+            .insert_resource(Time::<Fixed>::from_seconds(FIXED_DT as f64))
             // Rapier avait une gravité globale nulle ; on reproduit ce réglage
             // pour que la seule gravité soit celle des planètes (voir
             // `game::gravity`).
             .insert_resource(Gravity(Vec2::ZERO))
-            .add_systems(FixedUpdate, step_physics.in_set(PhysicsStepSet))
+            // Position / Rotation simulées -> `PhysicPosition` / `PhysicRotation`
+            // visuelles, une fois le pas terminé.
             .add_systems(
-                FixedUpdate,
-                (update_pos, update_rotation).after(PhysicsStepSet),
+                FixedPostUpdate,
+                (update_pos, update_rotation).after(PhysicsSystems::StepSimulation),
             )
             // L'interpolation visuelle tourne à la fréquence d'image, pas au pas
             // fixe : c'est elle qui lisse la simulation (60 Hz) à l'écran.
@@ -93,8 +75,8 @@ impl Plugin for PhysicsPlugin {
 /// Certaines ressources Avian sont créées dans `Plugin::finish`, appelé par
 /// `App::finish()`, que la boucle événementielle (winit) invoque une fois tous
 /// les plugins installés. Un jeu fenêtré ne voit donc jamais le problème, mais
-/// tout usage **headless** (les tests) qui pilote le schedule directement et
-/// n'appelle pas `App::finish()` fait exploser le monde physique au premier pas.
+/// tout usage **headless** (les tests) qui n'appelle pas `App::finish()` fait
+/// exploser le monde physique au premier pas.
 ///
 /// `App::finish` est idempotent : l'appeler ici puis à nouveau depuis la boucle
 /// événementielle n'a aucun effet de bord.
@@ -103,20 +85,20 @@ pub fn finish_avian(app: &mut App) {
     app.finish();
 }
 
-/// Avance le monde physique d'**exactement un pas** de [`FIXED_DT`].
+/// Avance la boucle fixe de Bevy d'**exactement un pas** de [`FIXED_DT`].
 ///
-/// Système exclusif (`&mut World`) : `run_schedule` exige un accès complet au
-/// monde. C'est acceptable, la simulation est de toute façon mono-threadée.
+/// Bevy ne « fait » un tick fixe que si `Time<Virtual>` a accumulé un pas : on
+/// lui ajoute [`FIXED_DT`], puis on invoque `run_fixed_main_schedule`, le système
+/// que la vraie boucle appelle en tête de `RunFixedMainLoop`. Avian, installé
+/// dans `FixedPostUpdate`, avance alors d'un seul pas.
 ///
-/// Le pas est [`FIXED_DT`] et **rien d'autre** : ni `Time<Fixed>`, ni `Time`, ni
-/// un delta d'horloge.
-pub fn step_physics(world: &mut World) {
-    world
-        .resource_mut::<Time<Physics>>()
+/// Utilisé par les tests headless, qui ne lancent pas la boucle `App::run`.
+#[allow(dead_code)]
+pub fn fixed_step(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<Time<Virtual>>()
         .advance_by(Duration::from_secs_f32(FIXED_DT));
-
-    // Un pas, une exécution. `PhysicsSchedule` n'est lancé nulle part ailleurs.
-    world.run_schedule(PhysicsSchedule);
+    bevy::time::run_fixed_main_schedule(app.world_mut());
 }
 
 /// Position *visuelle* d'une entité physique, découplée de sa position simulée.
@@ -172,14 +154,14 @@ fn sync_rotation_with_transform(q: Query<(&mut Transform, &PhysicRotation)>, tim
 mod tests {
     use super::*;
 
-    /// Un appel à `step_physics` avance le monde d'**exactement** `FIXED_DT`.
+    /// Un tick fixe avance le monde d'**exactement** `FIXED_DT`.
     ///
     /// On lance un corps à vitesse constante, sans gravité, et on vérifie que sa
-    /// position a avancé de `vitesse * FIXED_DT` après un seul pas. Si Avian
-    /// avançait aussi de son côté (laissé dans `FixedPostUpdate`, par exemple),
-    /// la position serait le double.
+    /// position a avancé de `vitesse * FIXED_DT` après un seul tick fixe. Si
+    /// Avian faisait plus d'un pas par tick (deux exécutions de
+    /// `run_physics_schedule`, par exemple), la position serait le double.
     #[test]
-    fn one_step_is_exactly_one_fixed_dt() {
+    fn one_tick_is_exactly_one_fixed_dt() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(PhysicsPlugin {
             show_debug_gizmo: false,
@@ -198,7 +180,7 @@ mod tests {
             ))
             .id();
 
-        step_physics(app.world_mut());
+        fixed_step(&mut app);
 
         let position = app.world().get::<Position>(entity).unwrap();
         let expected = speed * FIXED_DT;

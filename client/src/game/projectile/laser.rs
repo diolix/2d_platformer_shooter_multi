@@ -8,7 +8,7 @@ use crate::{
         projectile::{Projectile, ProjectileHit},
         visuals::Visuals,
     },
-    physics::{PhysicPosition, PhysicsStepSet},
+    physics::PhysicPosition,
 };
 
 pub struct LaserPlugin;
@@ -19,11 +19,11 @@ const LASER_LIFETIME: u32 = 120;
 
 impl Plugin for LaserPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(spawn_laser)
-            .add_systems(
-                FixedUpdate,
-                handle_laser_lifetime.after(PhysicsStepSet),
-            );
+        app.add_observer(spawn_laser).add_systems(
+            // Après le pas : on lit les contacts du tick qui vient de tourner.
+            FixedPostUpdate,
+            handle_laser_lifetime.after(PhysicsSystems::StepSimulation),
+        );
     }
 }
 

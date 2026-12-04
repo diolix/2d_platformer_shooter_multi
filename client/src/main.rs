@@ -32,10 +32,8 @@ fn main() {
             GameCameraPlugin,
             GamePlugin,
         ))
-        // Pas fixe unique de tout le jeu : la physique Avian avance d'exactement
-        // `FIXED_DT` par exécution de `FixedUpdate`, et les systèmes de gameplay
-        // tournent dans le même schedule.
-        .insert_resource(Time::<Fixed>::from_seconds(crate::physics::FIXED_DT as f64))
+        // `Time<Fixed>` est réglé sur `FIXED_DT` par `PhysicsPlugin` : un tick
+        // fixe = un pas physique.
         .init_resource::<LocalInput>()
         .init_resource::<LocalPlayerProfile>()
         .add_systems(FixedPreUpdate, update_local_input)

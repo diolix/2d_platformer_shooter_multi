@@ -11,7 +11,7 @@ use crate::{
         visuals::Visuals,
     },
     input::LocalInput,
-    physics::{PhysicPosition, PhysicRotation, PhysicsStepSet},
+    physics::{PhysicPosition, PhysicRotation},
     profile::LocalPlayerProfile,
 };
 
@@ -21,15 +21,19 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerRespawn>()
             .add_systems(
+                // Avant le pas : ces systèmes écrivent la vitesse du joueur.
                 FixedUpdate,
                 (
                     update_players_grounded,
                     handle_player_jump,
                     handle_player_movement,
                     handle_player_respawn,
-                    y_flip,
-                )
-                    .after(PhysicsStepSet),
+                ),
+            )
+            .add_systems(
+                // Après le pas : `y_flip` lit la `Rotation` fraîche du tick.
+                FixedPostUpdate,
+                y_flip.after(PhysicsSystems::StepSimulation),
             )
             .add_observer(on_player_spawn)
             .add_observer(on_player_take_damage);
