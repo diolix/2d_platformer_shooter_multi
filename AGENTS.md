@@ -18,8 +18,10 @@
   illimitées** ; il n'y a plus de pickup d'arme.
 - Des **astéroïdes** petits et solides orbitent la planète
   (`client/src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
-  altitudes variées : une explosion les détruit (10 PV, pas de respawn). Ce sont
-  des corps **dynamiques** (`RigidBody::Dynamic`, masse explicite lourde) mais
+  altitudes variées : il faut **deux** explosions pour les détruire (20 PV, pas de
+  respawn) — une seule les projette (`ASTEROID_KNOCK_SPEED`) et les entaille, ce
+  qui rend le recul lisible. Ce sont des corps **dynamiques** (`RigidBody::Dynamic`,
+  masse explicite lourde) mais
   **soumis à aucune gravité planétaire** : seul un `Orbiter` subit le champ, et ils
   n'en portent pas. Leur orbite est **pilotée** : `handle_asteroid_orbit` écrit une
   `ConstantLinearAcceleration` (centripète + deux ressorts amortis) sur une cible

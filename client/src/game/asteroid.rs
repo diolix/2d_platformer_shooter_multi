@@ -65,8 +65,15 @@ use crate::physics::FIXED_DT;
 /// test `grenade_does_not_tunnel_through_asteroid`.
 pub(crate) const ASTEROID_RADIUS: f32 = 18.;
 
-/// Points de vie d'un astéroïde : une seule explosion le détruit.
-pub(crate) const ASTEROID_MAX_HP: f32 = 10.;
+/// Points de vie d'un astéroïde : il en faut **deux** explosions pour le
+/// détruire (`2 × EXPLOSION_DAMAGE`).
+///
+/// Volontairement au-dessus d'`EXPLOSION_DAMAGE` : une explosion le projette
+/// (`ASTEROID_KNOCK_SPEED`) et laisse une entaille, il faut insister pour le
+/// casser. C'est ce qui rend le recul *lisible* — à un point de vie, le rocher
+/// était désinséré dans le tick même de l'explosion, avant que sa nouvelle
+/// vitesse ait pu être intégrée.
+pub(crate) const ASTEROID_MAX_HP: f32 = 20.;
 
 /// Masse d'un astéroïde, en unités de masse Avian.
 ///
@@ -670,14 +677,22 @@ mod tests {
             .collect()
     }
 
-    /// Une explosion suffit à détruire un astéroïde. C'est le réglage « pas
-    /// beaucoup de vie » : si l'un des deux change, ce test le dit.
+    /// Il faut **deux** explosions pour détruire un astéroïde, et pas une de
+    /// plus : le réglage est exactement `2 × EXPLOSION_DAMAGE`. Si l'un des deux
+    /// nombres change, ce test le dit.
     #[test]
-    fn one_explosion_is_enough_to_destroy() {
+    fn two_explosions_are_needed_to_destroy() {
         assert!(
-            ASTEROID_MAX_HP <= EXPLOSION_DAMAGE,
-            "HP astéroïde {} > dégâts d'explosion {EXPLOSION_DAMAGE}",
+            ASTEROID_MAX_HP > EXPLOSION_DAMAGE,
+            "un rocher meurt en une explosion (HP {} <= dégâts {EXPLOSION_DAMAGE}) \
+             : le recul ne serait jamais visible",
             ASTEROID_MAX_HP
+        );
+        assert!(
+            ASTEROID_MAX_HP <= 2. * EXPLOSION_DAMAGE,
+            "il faut plus de deux explosions (HP {} > {}) ",
+            ASTEROID_MAX_HP,
+            2. * EXPLOSION_DAMAGE
         );
     }
 
@@ -968,9 +983,10 @@ mod tests {
         );
     }
 
-    /// L'observateur de dégâts désinsère l'astéroïde quand ses PV tombent à zéro.
+    /// L'observateur de dégâts désinsère l'astéroïde quand ses PV tombent à zéro
+    /// — donc à la **deuxième** explosion, pas à la première.
     #[test]
-    fn asteroid_is_despawned_when_hp_reaches_zero() {
+    fn asteroid_is_despawned_by_the_second_explosion() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(AsteroidPlugin);
 
@@ -984,6 +1000,17 @@ mod tests {
                 angular_speed: 0.,
             })
             .id();
+
+        app.world_mut().trigger(AsteroidTakeDamage {
+            entity: asteroid,
+            amount: EXPLOSION_DAMAGE,
+        });
+        app.update();
+
+        assert!(
+            app.world().get_entity(asteroid).is_ok(),
+            "l'astéroïde a été détruit par une seule explosion"
+        );
 
         app.world_mut().trigger(AsteroidTakeDamage {
             entity: asteroid,
@@ -1500,8 +1527,9 @@ mod tests {
         }
     }
 
-    /// Une explosion projette l'astéroïde — vitesse dédiée, indépendante de la
-    /// masse — et lui retire ses PV.
+    /// Une explosion **projette** l'astéroïde — vitesse dédiée, indépendante de
+    /// la masse — et l'**entaille** sans le détruire : le recul reste donc
+    /// observable, et il faut revenir finir le travail.
     #[test]
     fn explosion_knocks_asteroid_and_damages_it() {
         use crate::game::explosion::{ExplosionPlugin, SpawnExplosion};
@@ -1522,9 +1550,6 @@ mod tests {
         let center = Vec2::ZERO;
         let start = asteroid_positions(center)[0];
         let asteroid = spawn_test_asteroid(&mut app, start, center, TAU / ASTEROID_ORBIT_PERIOD);
-        // Le rocher survit à cette explosion : on veut lire sa vitesse après.
-        app.world_mut().get_mut::<Asteroid>(asteroid).unwrap().hp =
-            ASTEROID_MAX_HP + EXPLOSION_DAMAGE;
 
         // Laisse le pipeline de requêtes spatiales voir le rocher.
         for _ in 0..3 {
@@ -1548,10 +1573,33 @@ mod tests {
             "l'explosion n'a pas projeté le rocher (Δv = {delta} u/s)"
         );
 
-        let hp = app.world().get::<Asteroid>(asteroid).unwrap().hp;
+        // Une explosion l'entaille sans le tuer : c'est ce qui laisse le temps
+        // de *voir* le recul qu'on vient de mesurer.
+        let hp = app
+            .world()
+            .get::<Asteroid>(asteroid)
+            .expect("le rocher doit survivre à une explosion")
+            .hp;
         assert!(
-            (hp - ASTEROID_MAX_HP).abs() < f32::EPSILON,
+            (hp - (ASTEROID_MAX_HP - EXPLOSION_DAMAGE)).abs() < f32::EPSILON,
             "l'explosion n'a pas retiré ses dégâts au rocher (hp {hp})"
+        );
+
+        // Et le recul **tient** : une seconde plus tard le rocher est toujours
+        // vivant et nettement à l'écart de son rayon de naissance — c'est la
+        // cible mobile qui accepte le déplacement, au lieu de le réorbiter en
+        // quelques secondes.
+        for _ in 0..60 {
+            crate::physics::fixed_step(&mut app);
+        }
+        assert!(
+            app.world().get_entity(asteroid).is_ok(),
+            "le rocher ne doit pas mourir d'une seule explosion"
+        );
+        let drift = (position_of(&app, asteroid) - center).length() - start.length();
+        assert!(
+            drift > 10.,
+            "le recul de l'explosion s'est évaporé en une seconde (dérive {drift} u)"
         );
     }
 }
