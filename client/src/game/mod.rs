@@ -4,9 +4,9 @@ use bevy::prelude::*;
 use crate::game::{
     explosion::ExplosionPlugin,
     gravity::{GravityPlugin, Orbit},
-    player::{PlayerPlugin, SpawnPlayer},
+    player::{PLAYER_RADIUS, PlayerPlugin, SpawnPlayer},
     projectile::ProjectilePlugin,
-    visuals::{PLANET_BASE_RADIUS, PLANET_COLORS, Visuals},
+    visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
     weapon::WeaponPlugin,
 };
 
@@ -28,7 +28,7 @@ impl Plugin for GamePlugin {
             ProjectilePlugin,
             PlayerPlugin,
         ))
-        .insert_resource(RespawnPoint(PLAYER_POS))
+        .insert_resource(RespawnPoint(PLAYER_SPAWN))
         .init_resource::<Visuals>()
         // `PostStartup` : la caméra est créée dans `Startup` et l'observateur
         // `on_player_spawn` (qui règle la cible qu'elle suit) a besoin qu'elle
@@ -48,7 +48,32 @@ pub const PLAYER_COLLISION_GROUP: u32 = 1 << 0;
 pub const TERRAIN_COLLISION_GROUP: u32 = 1 << 2;
 pub const PROJECTILE_COLLISION_GROUP: u32 = 1 << 3;
 
-const PLAYER_POS: Vec2 = Vec2::new(-600., 0.);
+/// Centre de la planète unique du niveau.
+const PLANET_CENTER: Vec2 = Vec2::new(0., 0.);
+
+/// Facteur appliqué à `PLANET_BASE_RADIUS` : la planète unique est « grande ».
+const PLANET_SCALE: f32 = 10.;
+
+/// Rayon effectif de la planète (visuel et collider).
+///
+/// `on_spawn_planet` crée `Collider::circle(PLANET_BASE_RADIUS)` et un mesh de
+/// rayon `PLANET_BASE_RADIUS` ; Avian applique le `Transform.scale`
+/// (`PLANET_SCALE`) au collider, comme le mesh, donc les deux valent
+/// `PLANET_BASE_RADIUS * PLANET_SCALE`.
+const PLANET_RADIUS: f32 = PLANET_BASE_RADIUS * PLANET_SCALE;
+
+/// Dégagement entre la surface de la planète et le joueur au spawn.
+const PLAYER_SPAWN_MARGIN: f32 = 40.;
+
+/// Point de spawn et de réapparition du joueur unique, posé au-dessus de la
+/// planète.
+///
+/// Dérivé du rayon : un point fixe (l'ancien `(-600, 0)`) tomberait dans le
+/// collider d'une planète de rayon `5120`.
+const PLAYER_SPAWN: Vec2 = Vec2::new(
+    PLANET_CENTER.x,
+    PLANET_CENTER.y + PLANET_RADIUS + PLAYER_RADIUS + PLAYER_SPAWN_MARGIN,
+);
 
 fn setup_level(mut commands: Commands) {
     info!("setup level");
@@ -58,41 +83,25 @@ fn setup_level(mut commands: Commands) {
 
     // Un seul joueur : il n'y a plus de roster de clients à parcourir.
     commands.trigger(SpawnPlayer {
-        translation: PLAYER_POS,
+        translation: PLAYER_SPAWN,
     });
 
+    // Niveau unique : une seule grande planète. Il n'y a qu'un flux de gravité,
+    // donc `distance_modifier` reste nul (il servait à départager des planètes
+    // proches).
+    //
     // `gravity_intensity` est une force : elle est intégrée `F/m × dt`. Comme
     // `dt` a été divisé par 15 et que le déplacement par tick a été ×15, la force
     // doit être ×15 × 15 = ×225 par rapport aux anciennes valeurs (`9000` ->
     // `2025000`, `10000` -> `2250000`). Voir `game::player` pour le détail.
     commands.trigger(SpawnPlanet {
-        planet_name: "planet1".to_string(),
-        planet_radius: 1.,
+        planet_name: "big planet".to_string(),
+        planet_radius: PLANET_SCALE,
         gravity_field_radius: 10000.,
         gravity_intensity: 2025000.,
-        pos: Vec2::new(0., 0.),
+        pos: PLANET_CENTER,
         distance_modifier: 0.,
-        color: PLANET_COLORS[0],
-    });
-
-    commands.trigger(SpawnPlanet {
-        planet_name: "planet2".to_string(),
-        planet_radius: 0.6,
-        gravity_field_radius: 10000.,
-        gravity_intensity: 2250000.,
-        pos: Vec2::new(-1250., 0.),
-        distance_modifier: 300.,
-        color: PLANET_COLORS[1],
-    });
-
-    commands.trigger(SpawnPlanet {
-        planet_name: "planet3".to_string(),
-        planet_radius: 1.,
-        gravity_field_radius: 10000.,
-        gravity_intensity: 2025000.,
-        pos: Vec2::new(-2500., 500.),
-        distance_modifier: 0.,
-        color: PLANET_COLORS[2],
+        color: PLANET_COLOR,
     });
 }
 
@@ -129,11 +138,96 @@ fn on_spawn_planet(
             field_radius: event.gravity_field_radius,
         },
         RigidBody::Static,
-        Collider::circle(PLANET_BASE_RADIUS * event.planet_radius),
+        // Avian applique le `Transform.scale` (`event.planet_radius`) au collider
+        // via `ColliderTransform.scale` : le collider est en espace local, il ne
+        // faut donc PAS pré-multiplier par `planet_radius`, sinon il est mis à
+        // l'échelle deux fois (rayon `5120` au lieu de `512` pour une planète
+        // ×10) et le joueur est éjecté hors du champ de gravité.
+        Collider::circle(PLANET_BASE_RADIUS),
         CollisionLayers::from_bits(
             TERRAIN_COLLISION_GROUP,
             PLAYER_COLLISION_GROUP | PROJECTILE_COLLISION_GROUP,
         ),
         Position(event.pos),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::gravity::Orbiter;
+    use crate::physics::{PhysicsPlugin, finish_avian, fixed_step};
+
+    /// Le joueur doit naître **hors** du collider de la planète, sinon il
+    /// apparaît dans le sol. C'est ce qui interdit de revenir à un point de
+    /// spawn fixe quand le rayon de la planète change.
+    #[test]
+    fn player_spawn_is_outside_planet() {
+        let distance = (PLAYER_SPAWN - PLANET_CENTER).length();
+        assert!(
+            distance > PLANET_RADIUS,
+            "spawn à {distance} du centre, rayon {PLANET_RADIUS}"
+        );
+    }
+
+    /// Le joueur spawné au-dessus de la planète doit tomber **sur sa surface
+    /// visuelle**.
+    ///
+    /// Reproduit `on_spawn_planet` à l'identique, `Transform.scale` compris :
+    /// Avian applique ce scale au `Collider`. Si `on_spawn_planet`
+    /// pré-multipliait le rayon par `planet_radius`, le collider ferait `51200`
+    /// de rayon (10× le visuel) et le joueur, éjecté hors du champ de gravité
+    /// (`10000`), flotterait.
+    #[test]
+    fn player_spawn_falls_toward_planet() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(bevy::transform::TransformPlugin)
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(GravityPlugin);
+        finish_avian(&mut app);
+
+        let player = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::capsule(PLAYER_RADIUS, crate::game::player::PLAYER_HEIGHT),
+                Position(PLAYER_SPAWN),
+                Rotation::default(),
+                Orbiter::new(0.06),
+                LockedAxes::ROTATION_LOCKED,
+            ))
+            .id();
+
+        app.world_mut().spawn((
+            RigidBody::Static,
+            // Comme `on_spawn_planet` : collider local, mis à l'échelle par le
+            // `Transform` via Avian.
+            Collider::circle(PLANET_BASE_RADIUS),
+            Transform {
+                translation: vec3(PLANET_CENTER.x, PLANET_CENTER.y, 1.),
+                scale: vec3(PLANET_SCALE, PLANET_SCALE, 1.),
+                ..default()
+            },
+            Orbit {
+                force_intensity: 2025000.,
+                distance_modifier: 0.,
+                field_radius: 10000.,
+            },
+            Position(PLANET_CENTER),
+        ));
+
+        for _ in 0..300 {
+            fixed_step(&mut app);
+        }
+
+        let distance = app.world().get::<Position>(player).unwrap().0.length();
+        assert!(
+            distance > PLANET_RADIUS && distance < PLANET_RADIUS + PLAYER_SPAWN_MARGIN + 1.,
+            "le joueur doit se poser sur la surface visuelle (rayon {PLANET_RADIUS}), \
+             distance={distance}"
+        );
+    }
 }

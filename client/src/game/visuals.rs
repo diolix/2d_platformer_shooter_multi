@@ -16,9 +16,10 @@ use crate::{
 /// Rayon du disque d'une planète au facteur `1.`.
 ///
 /// Doit rester égal à la constante du collider : `game::on_spawn_planet` crée
-/// `Collider::circle(PLANET_BASE_RADIUS * planet_radius)` et applique le même
-/// `planet_radius` en échelle sur ce mesh, si bien que le visuel et le collider
-/// coïncident exactement.
+/// `Collider::circle(PLANET_BASE_RADIUS)` et ce mesh tel quel, puis applique
+/// `planet_radius` en échelle sur les deux. Avian reporte ce `Transform.scale`
+/// sur le collider (`ColliderTransform.scale`), donc visuel et collider
+/// coïncident quel que soit le facteur d'échelle.
 pub const PLANET_BASE_RADIUS: f32 = 512.;
 
 /// Largeur et hauteur du rectangle représentant une arme tenue.
@@ -30,12 +31,8 @@ pub const PROJECTILE_COLOR: Color = Color::srgb(0.15, 0.15, 0.18);
 /// Teinte du visuel de l'arme « grenade launcher ».
 pub const GRENADE_LAUNCHER_COLOR: Color = Color::srgb(0.75, 0.55, 0.20);
 
-/// Teintes des trois planètes du niveau, dans l'ordre de `setup_level`.
-pub const PLANET_COLORS: [Color; 3] = [
-    Color::srgb(0.35, 0.45, 0.65),
-    Color::srgb(0.55, 0.40, 0.30),
-    Color::srgb(0.30, 0.50, 0.45),
-];
+/// Teinte de la planète unique du niveau (`game::setup_level`).
+pub const PLANET_COLOR: Color = Color::srgb(0.35, 0.45, 0.65);
 
 /// Meshes et matériaux partagés par les visuels procéduraux.
 #[derive(Debug, Resource)]

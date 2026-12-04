@@ -10,7 +10,7 @@
 
 - Physique **Avian 2D 0.8** : pas fixe `FIXED_DT = 1/60`, un pas physique par
   `FixedUpdate` (`client/src/physics.rs`).
-- Le joueur **orbite des planètes** (champ de gravité géométrique,
+- Le joueur **orbite une planète** (champ de gravité géométrique,
   `client/src/game/gravity.rs`), se déplace au sol et en l'air, double saute et
   tire.
 - Une arme permanente, le **lance-grenades** (projectile explosif, particules
