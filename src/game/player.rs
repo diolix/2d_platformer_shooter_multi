@@ -10,6 +10,7 @@ use crate::{
         visuals::Visuals,
     },
     input::LocalInput,
+    physics::FIXED_DT,
     profile::LocalPlayerProfile,
 };
 
@@ -22,11 +23,15 @@ impl Plugin for PlayerPlugin {
             FixedUpdate,
             (
                 update_players_grounded,
+                recharge_player_fuel,
                 handle_player_jump,
+                handle_player_jetpack,
+                update_jetpack_flame,
                 handle_player_movement,
             )
-                // Ordre explicite : le sol est détecté avant que le saut et
-                // le déplacement ne lisent `is_grounded` / `ground_entity`.
+                // Ordre explicite : le sol est détecté avant que la recharge,
+                // le saut, la poussée et le déplacement ne lisent `is_grounded`
+                // / `ground_entity`.
                 .chain(),
         )
             .add_systems(
@@ -63,6 +68,41 @@ pub(crate) const PLAYER_HEIGHT: f32 = 40.;
 // commentaire ci-dessus.
 const PLAYER_JUMP_IMPULSE: f32 = 900000.;
 
+// --- Jetpack -----------------------------------------------------------------
+//
+// Le jetpack remplace le double saut : en l'air, maintenir Espace pousse le
+// joueur le long de sa verticale locale (son +Y, opposé à la planète) tant
+// qu'il reste du fuel. Le saut au sol, lui, reste une impulsion (voir
+// `handle_player_jump`).
+//
+// La poussée s'écrit directement dans `LinearVelocity` (comme l'accélération du
+// déplacement, pas comme l'impulsion de saut) : `JETPACK_ACCELERATION` est donc
+// une variation de vitesse **par tick**, à l'échelle des `GROUND_ACCELERATION` /
+// `AIR_ACCELERATION` ×15, pas une force.
+
+/// Capacité du réservoir, en unités de fuel.
+const JETPACK_FUEL_CAPACITY: f32 = 100.;
+/// Fuel brûlé par seconde de poussée (≈ 2,2 s de vol continu au plein).
+const JETPACK_FUEL_PER_SECOND: f32 = 45.;
+/// Fuel rechargé par seconde tant que le joueur touche un sol (planète **ou**
+/// astéroïde : les deux sont dans `TERRAIN_COLLISION_GROUP`, donc `is_grounded`
+/// suffit à les couvrir).
+const JETPACK_RECHARGE_PER_SECOND: f32 = 50.;
+/// Vitesse ajoutée par tick de poussée.
+const JETPACK_ACCELERATION: f32 = 60.;
+/// Plafond de la composante **verticale locale** de la vitesse pendant la
+/// poussée : on ne clampe pas la vitesse totale, sinon un élan horizontal serait
+/// rogné par le vol.
+const JETPACK_MAX_SPEED: f32 = 450.;
+/// Orifice de la tuyère, sous le centre physique du joueur. La capsule du visuel
+/// a pour demi-hauteur `radius + length / 2`.
+const JETPACK_NOZZLE_OFFSET: f32 = -(PLAYER_RADIUS + PLAYER_HEIGHT * 0.5);
+
+/// Couleur de la flamme. Son alpha est réécrit d'après le fuel restant.
+fn jetpack_flame_color(alpha: f32) -> Color {
+    Color::srgba(1.0, 0.55, 0.15, alpha)
+}
+
 /// Décalage du visuel enfant par rapport au centre physique du joueur.
 ///
 /// Autrefois `PhysicPosition.offset` appliqué au parent ; désormais porté par
@@ -82,8 +122,12 @@ pub struct Player {
     pub is_grounded: bool,
     pub jump_step_timer: u8,
     pub is_holding_jump_input: bool,
-    pub can_double_jump: bool,
     pub face_right: bool,
+    /// Fuel restant du jetpack, dans `0..=JETPACK_FUEL_CAPACITY`.
+    pub fuel: f32,
+    /// Vrai quand la poussée du jetpack brûle effectivement du fuel : la flamme
+    /// s'allume (`update_jetpack_flame`).
+    pub is_thrusting: bool,
     /// Entité du support sous le joueur (planète, astéroïde), si au sol.
     ground_entity: Option<Entity>,
     /// Vitesse du support actuellement transmise au joueur. Retirée avant le
@@ -97,14 +141,25 @@ pub struct PlayerVisual {
     pub player_entity: Entity,
 }
 
+/// Flamme du jetpack, enfant du joueur.
+///
+/// Elle porte son propre matériau (couleur unique, non partagée) pour que
+/// `update_jetpack_flame` puisse y écrire l'alpha au fil du fuel.
+#[derive(Debug, Component)]
+pub struct PlayerJetpackFlame {
+    player_entity: Entity,
+    material: Handle<ColorMaterial>,
+}
+
 impl Player {
     pub fn new() -> Self {
         Self {
             is_grounded: false,
             jump_step_timer: 0,
             is_holding_jump_input: false,
-            can_double_jump: false,
             face_right: true,
+            fuel: JETPACK_FUEL_CAPACITY,
+            is_thrusting: false,
             ground_entity: None,
             carried_velocity: Vec2::ZERO,
         }
@@ -127,6 +182,7 @@ fn on_player_spawn(
     event: On<SpawnPlayer>,
     profile: Res<LocalPlayerProfile>,
     visuals: Res<Visuals>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
     mut commands: Commands,
 ) {
     let player_entity = commands
@@ -166,6 +222,21 @@ fn on_player_spawn(
         MeshMaterial2d(visuals.player_materials[&profile.color].clone()),
         PlayerVisual { player_entity },
     ));
+
+    // Flamme du jetpack : enfant du joueur, sous lui, son propre matériau pour
+    // que son alpha suive le fuel. `Transform.scale` / couleur sont réécrits
+    // par `update_jetpack_flame`.
+    let flame_material = materials.add(jetpack_flame_color(0.));
+    commands.spawn((
+        Transform::from_xyz(0., JETPACK_NOZZLE_OFFSET, -1.),
+        ChildOf(player_entity),
+        Mesh2d(visuals.jetpack_flame_mesh.clone()),
+        MeshMaterial2d(flame_material.clone()),
+        PlayerJetpackFlame {
+            player_entity,
+            material: flame_material,
+        },
+    ));
 }
 
 fn update_players_grounded(
@@ -202,6 +273,26 @@ fn update_players_grounded(
     }
 }
 
+/// Recharge le fuel tant que le joueur est au sol.
+///
+/// Le sol est la planète **et** les astéroïdes : `update_players_grounded`
+/// shape-caste contre `TERRAIN_COLLISION_GROUP`, qui couvre les deux. Aucune
+/// distinction à faire ici.
+fn recharge_player_fuel(mut q: Query<&mut Player>) {
+    for mut player in &mut q {
+        if player.is_grounded {
+            player.fuel = (player.fuel + JETPACK_RECHARGE_PER_SECOND * FIXED_DT)
+                .min(JETPACK_FUEL_CAPACITY);
+        }
+    }
+}
+
+/// Saut au sol : la seule impulsion de saut qui reste.
+///
+/// Le double saut est remplacé par le jetpack (`handle_player_jetpack`) : en
+/// l'air, maintenir Espace n'applique plus d'impulsion mais une poussée
+/// continue. `is_holding_jump_input` ne sert donc plus qu'à ne pas répéter
+/// l'impulsion tant que la touche est tenue.
 fn handle_player_jump(
     mut q: Query<(&mut Player, &Rotation, &ComputedMass, &mut LinearVelocity)>,
     local_input: Res<LocalInput>,
@@ -218,16 +309,9 @@ fn handle_player_jump(
             continue;
         }
 
-        if !player.is_grounded && !player.can_double_jump {
+        // En l'air, le jetpack prend le relais : pas d'impulsion ici.
+        if !player.is_grounded {
             continue;
-        }
-
-        if player.is_grounded {
-            player.can_double_jump = true;
-        }
-
-        if !player.is_grounded && player.can_double_jump {
-            player.can_double_jump = false;
         }
 
         player.is_holding_jump_input = true;
@@ -236,6 +320,88 @@ fn handle_player_jump(
         // donc directement `LinearVelocity`.
         let jump_direction = *rotation * Vec2::new(0., PLAYER_JUMP_IMPULSE);
         linvel.0 += jump_direction * mass.inverse();
+    }
+}
+
+/// Poussée du jetpack : en l'air, Espace maintenu pousse vers la verticale
+/// locale et brûle du fuel.
+///
+/// La vitesse verticale est plafonnée à `JETPACK_MAX_SPEED` : on clampe la
+/// composante le long de l'axe local, pas la vitesse totale, pour ne pas rogner
+/// un élan horizontal. Le fuel est consommé à chaque tick de poussée, même une
+/// fois le plafond atteint (sinon on flotterait gratuitement).
+fn handle_player_jetpack(
+    mut q: Query<(&mut Player, &Rotation, &mut LinearVelocity)>,
+    local_input: Res<LocalInput>,
+) {
+    let input = &local_input.0;
+
+    for (mut player, rotation, mut linvel) in &mut q {
+        let thrusting = !player.is_grounded && input.jump && player.fuel > 0.;
+        player.is_thrusting = thrusting;
+
+        if !thrusting {
+            continue;
+        }
+
+        let up = *rotation * Vec2::Y;
+        let along = linvel.0.dot(up);
+        if along < JETPACK_MAX_SPEED {
+            linvel.0 += up * JETPACK_ACCELERATION;
+            // Le pas peut dépasser le plafond : on rabote l'excédent.
+            let along = linvel.0.dot(up);
+            if along > JETPACK_MAX_SPEED {
+                linvel.0 -= up * (along - JETPACK_MAX_SPEED);
+            }
+        }
+
+        player.fuel = (player.fuel - JETPACK_FUEL_PER_SECOND * FIXED_DT).max(0.);
+    }
+}
+
+/// Allume la flamme et règle sa taille / son opacité d'après le fuel restant.
+///
+/// Seul retour du jetpack : il n'y a **pas** de jauge (la carte et la minimap
+/// restent les seules surfaces d'UI). La flamme s'éteint d'elle-même une fois
+/// le fuel vide, ce qui laisse voir venir la panne sèche.
+///
+/// `Option<ResMut<...>>` : les tests headless qui n'installent pas `AssetPlugin`
+/// (par exemple `player_is_carried_by_moving_ground`) n'ont pas de
+/// `Assets<ColorMaterial>` ; on sort alors sans rien casser.
+fn update_jetpack_flame(
+    q_player: Query<&Player>,
+    mut q_flame: Query<(&mut Transform, &PlayerJetpackFlame)>,
+    materials: Option<ResMut<Assets<ColorMaterial>>>,
+) {
+    let Some(mut materials) = materials else {
+        return;
+    };
+
+    for (mut transform, flame) in &mut q_flame {
+        let Ok(player) = q_player.get(flame.player_entity) else {
+            continue;
+        };
+
+        let ratio = (player.fuel / JETPACK_FUEL_CAPACITY).clamp(0., 1.);
+        let alpha = if player.is_thrusting {
+            0.25 + 0.75 * ratio
+        } else {
+            0.
+        };
+
+        if player.is_thrusting {
+            // Taille ∝ fuel : la flamme rétrécit à mesure que le réservoir se
+            // vide.
+            transform.scale = vec3(0.5 + 0.5 * ratio, 0.4 + 0.8 * ratio, 1.);
+        } else {
+            transform.scale = Vec3::ZERO;
+        }
+
+        // `Assets::get_mut` rend un `AssetMut`, pas un `&mut` : la liaison doit
+        // être `mut` pour passer par son `DerefMut`.
+        if let Some(mut material) = materials.get_mut(&flame.material) {
+            material.color = jetpack_flame_color(alpha);
+        }
     }
 }
 
@@ -335,6 +501,7 @@ fn y_flip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::physics::{finish_avian, fixed_step};
 
     /// Le joueur posé sur un support mobile atteint la vitesse de ce support.
     ///
@@ -458,5 +625,176 @@ mod tests {
     fn ground_max_speed_is_ten_ticks_of_acceleration() {
         assert_eq!(GROUND_MAX_SPEED / GROUND_ACCELERATION, 10.);
         assert_eq!(AIR_MAX_SPEED / AIR_ACCELERATION, 10.);
+    }
+
+    /// App minimale : physique + joueur, sans rendu ni assets.
+    fn jetpack_app() -> App {
+        use crate::physics::PhysicsPlugin;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(PlayerPlugin)
+            .init_resource::<LocalInput>();
+        finish_avian(&mut app);
+        app
+    }
+
+    /// Le jetpack pousse vers le haut tant qu'Espace est maintenu en l'air.
+    ///
+    /// Il consomme du fuel et la vitesse verticale finit **plafonnée** à
+    /// `JETPACK_MAX_SPEED` : sans plafond, l'accélération s'accumulerait jusqu'à
+    /// des vitesses extrêmes.
+    #[test]
+    fn jetpack_thrusts_upwards_then_holds_at_the_cap() {
+        let mut app = jetpack_app();
+        app.world_mut().resource_mut::<LocalInput>().0.jump = true;
+
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(),
+                RigidBody::Dynamic,
+                Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
+                // Loin de tout terrain : `is_grounded` est faux, le jetpack est
+                // donc seul à agir (le saut au sol, lui, ne fait rien en l'air).
+                Position(Vec2::new(0., 2000.)),
+                Rotation::default(),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        for _ in 0..60 {
+            fixed_step(&mut app);
+        }
+
+        let velocity = app.world().get::<LinearVelocity>(player).unwrap().0;
+        assert!(velocity.y > 0., "le jetpack doit pousser vers le haut : {velocity:?}");
+        assert!(
+            velocity.y <= JETPACK_MAX_SPEED + 1e-3,
+            "le plafond vertical est dépassé : {velocity:?}"
+        );
+
+        let player = app.world().get::<Player>(player).unwrap();
+        assert!(
+            player.fuel < JETPACK_FUEL_CAPACITY,
+            "le jetpack doit consommer du fuel : {}",
+            player.fuel
+        );
+        assert!(player.fuel > 0., "il devait rester du fuel après 1 s : {}", player.fuel);
+    }
+
+    /// Réservoir vide : plus de poussée, et plus de double saut non plus.
+    ///
+    /// En l'air, un appui sur Espace sans fuel ne doit produire **aucun** delta
+    /// de vitesse — c'est ce qui distingue le jetpack de l'ancien double saut.
+    #[test]
+    fn jetpack_and_air_jump_do_nothing_without_fuel() {
+        let mut app = jetpack_app();
+        app.world_mut().resource_mut::<LocalInput>().0.jump = true;
+
+        let mut player_state = Player::new();
+        player_state.fuel = 0.;
+        let player = app
+            .world_mut()
+            .spawn((
+                player_state,
+                RigidBody::Dynamic,
+                Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
+                Position(Vec2::new(0., 2000.)),
+                Rotation::default(),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        for _ in 0..30 {
+            fixed_step(&mut app);
+        }
+
+        let velocity = app.world().get::<LinearVelocity>(player).unwrap().0;
+        assert!(
+            velocity.y.abs() < 1.,
+            "sans fuel, un appui en l'air ne doit rien faire : {velocity:?}"
+        );
+        assert!(!app.world().get::<Player>(player).unwrap().is_thrusting);
+    }
+
+    /// Le fuel se recharge tant que le joueur est posé sur un solide du terrain
+    /// (planète **ou** astéroïde : les deux portent `TERRAIN_COLLISION_GROUP`).
+    #[test]
+    fn fuel_recharges_while_grounded() {
+        let mut app = jetpack_app();
+
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::rectangle(4000., 40.),
+            CollisionLayers::from_bits(TERRAIN_COLLISION_GROUP, PLAYER_COLLISION_GROUP),
+            Position::default(),
+        ));
+
+        let mut player_state = Player::new();
+        player_state.fuel = 0.;
+        let player = app
+            .world_mut()
+            .spawn((
+                player_state,
+                RigidBody::Dynamic,
+                Collider::circle(PLAYER_RADIUS),
+                Position(Vec2::new(0., 40.)),
+                Rotation::default(),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        for _ in 0..30 {
+            fixed_step(&mut app);
+        }
+
+        let fuel = app.world().get::<Player>(player).unwrap().fuel;
+        assert!(fuel > 0., "le fuel doit remonter au sol : {fuel}");
+        assert!(fuel <= JETPACK_FUEL_CAPACITY);
+    }
+
+    /// Le saut au sol reste une impulsion : le jetpack ne l'a pas mangé.
+    #[test]
+    fn ground_jump_still_launches_the_player() {
+        let mut app = jetpack_app();
+
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::rectangle(4000., 40.),
+            CollisionLayers::from_bits(TERRAIN_COLLISION_GROUP, PLAYER_COLLISION_GROUP),
+            Position::default(),
+        ));
+
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(),
+                RigidBody::Dynamic,
+                Collider::circle(PLAYER_RADIUS),
+                Position(Vec2::new(0., 40.)),
+                Rotation::default(),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        // Laisse le pipeline des requêtes spatiales voir le sol.
+        for _ in 0..5 {
+            fixed_step(&mut app);
+        }
+
+        app.world_mut().resource_mut::<LocalInput>().0.jump = true;
+        for _ in 0..2 {
+            fixed_step(&mut app);
+        }
+
+        let velocity = app.world().get::<LinearVelocity>(player).unwrap().0;
+        assert!(
+            velocity.y > 0.,
+            "le saut au sol doit encore propulser vers le haut : {velocity:?}"
+        );
     }
 }

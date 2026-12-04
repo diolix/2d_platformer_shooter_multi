@@ -11,8 +11,18 @@
 - Physique **Avian 2D 0.8** : pas fixe `FIXED_DT = 1/60`, un pas physique par
   `FixedUpdate` (`src/physics.rs`).
 - Le joueur **orbite une planète** (champ de gravité géométrique,
-  `src/game/gravity.rs`), se déplace au sol et en l'air, double saute et
-  tire.
+  `src/game/gravity.rs`), se déplace au sol et en l'air, **saute au sol**,
+  **vole au jetpack** et tire.
+- Le **double saut a été remplacé par un jetpack à fuel** (`src/game/player.rs`).
+  Au sol, Espace reste une **impulsion de saut** ; en l'air, **maintenir** Espace
+  pousse le long de la verticale locale et **brûle du fuel**. La vitesse
+  verticale est **plafonnée** (`JETPACK_MAX_SPEED`) : on clampe la composante
+  locale, pas la vitesse totale. Le fuel se **recharge en continu** tant que le
+  joueur touche un sol — la planète **ou** un astéroïde, car les deux portent
+  `TERRAIN_COLLISION_GROUP`, donc `is_grounded` suffit. Réservoir vide : la
+  poussée s'arrête, le saut au sol reste disponible. Le seul retour du jetpack
+  est une **flamme** enfant du joueur, **taille/opacité ∝ fuel** : **aucune
+  jauge**, la carte et la minimap restent les seules surfaces d'UI.
 - Le joueur est **immortel** : pas de vie, pas de dégâts, pas de mort ni de
   réapparition — et donc **aucun HUD de vie/dégâts** (le module `ui/` a été
   retiré, et le pseudo avec lui ; la carte et la minimap sont les **seules**

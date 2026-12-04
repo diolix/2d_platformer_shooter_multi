@@ -1,0 +1,31 @@
+Jeu incremental dans l'espace ou l'on doit améliorer son vaisseau, en minant des astéroid,
+pour découvrire d'autre planet et finalement sortir du système solaire.
+
+Le jeu est 2d style platformer avec de la physics.
+Les asteroid orbite autour des planetes et le joueur a plusieurs outils pour les détruire :
+- Un laser a courte portée qui fait peu de dégat a un asteroid
+- Un lance grenade qui lance une grenade qui explose au contact du sol ou d'un asteroid
+
+Le joueur se déplace autour de la planète et a des propulseur pour se déplacer sur les coté
+et un jetpack. Il peut aussi utiliser le lance grenade pour se propulser.
+
+Le joueur peut progresser lorsqu'il va sur son vaisseau, il a plusieurs améliorations :
+- Dégat laser
+- Dégat lance grenade
+- Jetpack
+- Inventory
+- ...
+
+La boucle est que le joueur commence par miner les asteroid qui ont une faible altitude
+vers la planète. Améliore ses deplacements et les dégats qu'il fait au astéroid.
+Puis va miner ceux qui sont plus haut en altitude et plus resistant.
+
+Apres assez d'amélioration, il peut sortir de la planète et aller vers une autre planet pour
+recommencer le processus.
+
+Les astéroid sont des rigidbody qui ne sont pas affecté par la gravité
+de la planete (pas comme le joueur). Ils sont flotant et tourne autour de la planète
+mais peuvent entrer en collisison avec le joueur et eux-meme.
+
+Le joueur peux recharcher le fuel de son jetpack s'il est soit sur le sol de la lune ou sur
+un asteroid.

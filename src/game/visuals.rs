@@ -66,11 +66,22 @@ pub struct Visuals {
     /// taille à l'écran est réglée par le `Transform.scale` (voir
     /// `game::map::sync_map_dots`).
     pub map_dot_mesh: Handle<Mesh>,
+    /// Triangle de la flamme du jetpack, pointe vers le bas local. Taille et
+    /// alpha sont réécrits d'après le fuel (voir `game::player`).
+    pub jetpack_flame_mesh: Handle<Mesh>,
 }
 
 impl FromWorld for Visuals {
     fn from_world(world: &mut World) -> Self {
-        let (player_mesh, planet_mesh, projectile_mesh, asteroid_mesh, laser_mesh, map_dot_mesh) = {
+        let (
+            player_mesh,
+            planet_mesh,
+            projectile_mesh,
+            asteroid_mesh,
+            laser_mesh,
+            map_dot_mesh,
+            jetpack_flame_mesh,
+        ) = {
             let mut meshes = world.resource_mut::<Assets<Mesh>>();
             (
                 meshes.add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT)),
@@ -79,6 +90,13 @@ impl FromWorld for Visuals {
                 meshes.add(RegularPolygon::new(ASTEROID_RADIUS, ASTEROID_SIDES)),
                 meshes.add(Rectangle::new(1., 1.)),
                 meshes.add(Circle::new(1.)),
+                // Triangle pointe en bas (local -Y), base en haut : la flamme
+                // sort de la tuyère opposée à la poussée.
+                meshes.add(Triangle2d::new(
+                    Vec2::new(-12., 0.),
+                    Vec2::new(12., 0.),
+                    Vec2::new(0., -50.),
+                )),
             )
         };
 
@@ -108,6 +126,7 @@ impl FromWorld for Visuals {
             laser_mesh,
             laser_material,
             map_dot_mesh,
+            jetpack_flame_mesh,
         }
     }
 }

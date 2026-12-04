@@ -7,7 +7,7 @@ A single-player 2D physics‑based platformer shooter written in Rust with Bevy.
 ### Gameplay
 - Physics‑based player movement:
   - Move on the ground and in the air
-  - Double jump
+  - Ground jump, then a **fuel jetpack** while airborne: hold Space to thrust upwards along the local vertical, capped at `JETPACK_MAX_SPEED`. Fuel is burnt while thrusting and **recharges continuously while standing on any terrain** — the planet **or** an asteroid (both are in `TERRAIN_COLLISION_GROUP`, so `is_grounded` covers both). Empty tank: no thrust, but the ground jump stays. The jetpack's only feedback is a **flame under the player whose size/opacity tracks the remaining fuel** — no gauge (the map and minimap remain the only UI surfaces)
   - Affected by external forces
   - Aim and shoot with a weapon
 - The player is **immortal**: no health, no damage, no death and no respawn — and therefore **no health/damage HUD** (the `ui/` module is gone; the map and the minimap are the only UI surfaces). An explosion still shakes them (`EXPLOSION_EJECTION_INTENSITY`): immortal is not inert
