@@ -193,7 +193,7 @@ pub(crate) const ASTEROID_CEILING_ALTITUDE: f32 = 1200.;
 pub(crate) const ASTEROID_RESTITUTION: f32 = 0.5;
 
 /// Amas : nombre d'amas, et rochers par amas.
-pub(crate) const ASTEROID_CLUSTER_COUNT: usize = 24;
+pub(crate) const ASTEROID_CLUSTER_COUNT: usize = 96;
 pub(crate) const ASTEROID_CLUSTER_SIZE: usize = 10;
 
 /// Grille implicite d'un amas : ses membres se posent sur une grille
@@ -211,16 +211,16 @@ const ASTEROID_CLUSTER_ROWS: usize = 3;
 const ASTEROID_CLUSTER_JITTER: f32 = 0.35;
 
 /// Rochers solitaires, répartis sur tout l'anneau.
-pub(crate) const ASTEROID_LONE_COUNT: usize = 80;
+pub(crate) const ASTEROID_LONE_COUNT: usize = 320;
 
-/// Nombre total d'astéroïdes : `24 × 10 + 80 = 320`.
+/// Nombre total d'astéroïdes : `96 × 10 + 320 = 1280`.
 pub(crate) const ASTEROID_COUNT: usize =
     ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE + ASTEROID_LONE_COUNT;
 
 /// Plan de spawn des astéroïdes du niveau.
 ///
-/// Le niveau livré utilise son [`Default`] (`24` amas de `10` + `80` solitaires =
-/// `320`). La feature `bench` le remplace par un total arbitraire tiré de
+/// Le niveau livré utilise son [`Default`] (`96` amas de `10` + `320` solitaires =
+/// `1280`). La feature `bench` le remplace par un total arbitraire tiré de
 /// `--asteroids` (voir [`AsteroidSpawnPlan::from_total`]) : la distribution est
 /// alors **la même recette, répétée plus densément**, pas un autre niveau.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,7 +251,7 @@ impl AsteroidSpawnPlan {
 
     /// Dérive un plan d'un **total** de rochers.
     ///
-    /// Le ratio livré (`240/320 = 75 %` d'amas) est conservé et la taille d'amas
+    /// Le ratio livré (`960/1280 = 75 %` d'amas) est conservé et la taille d'amas
     /// reste `ASTEROID_CLUSTER_SIZE` : seul le **nombre d'amas** grandit. Sous
     /// `n = ASTEROID_COUNT`, la sortie est identique à [`Default`].
     ///
@@ -285,8 +285,10 @@ pub(crate) const ASTEROID_MAX_ALTITUDE: f32 = 900.;
 /// pas une traînée : avec `4 × 3` cellules, `0.05 rad` ≈ `281 u` de large et
 /// `200 u` de haut donnent des cellules d'environ `70 u`, soit ~`45 u` entre les
 /// deux rochers les plus proches — distincts (diamètre `36 u`) sans être
-/// dispersés. Doit rester très petit devant l'écart entre deux amas
-/// (`TAU / ASTEROID_CLUSTER_COUNT` ≈ `0.52`).
+/// dispersés. Doit rester sous l'écart entre deux amas
+/// (`TAU / ASTEROID_CLUSTER_COUNT` ≈ `0.065` à `96` amas) : les grappes se
+/// touchent par endroits — le jitter de centre vaut `±20 %` du pas — mais ne se
+/// confondent pas.
 pub(crate) const ASTEROID_CLUSTER_ANGLE_SPREAD: f32 = 0.05;
 pub(crate) const ASTEROID_CLUSTER_ALTITUDE_SPREAD: f32 = 200.;
 
@@ -884,7 +886,7 @@ mod tests {
         }
     }
 
-    /// Le plan par défaut est exactement le niveau livré : `24 × 10 + 80 = 320`.
+    /// Le plan par défaut est exactement le niveau livré : `96 × 10 + 320 = 1280`.
     #[test]
     fn default_plan_is_the_shipped_level() {
         let plan = AsteroidSpawnPlan::default();
@@ -931,16 +933,19 @@ mod tests {
         }
     }
 
-    /// La répartition contient à la fois des amas denses et des solitaires.
+    /// La ceinture est **continue et uniforme** : chaque écart angulaire entre
+    /// deux voisins tient sous la dispersion d'un amas, donc aucune zone vide.
     ///
-    /// Triés par angle, un amas produit des écarts serrés et les zones vides des
-    /// écarts larges.
+    /// C'est l'inverse du niveau d'avant, où les amas étaient séparés par de
+    /// larges trous. Densifier la **même** recette bouche ces trous : à `96`
+    /// amas, le pas entre amas (`TAU/96 ≈ 0.065`) est du même ordre que la
+    /// largeur d'un amas (`0.05`).
     #[test]
-    fn distribution_has_clusters_and_lone_asteroids() {
+    fn distribution_is_a_dense_belt() {
         let mut angles: Vec<f32> = asteroid_slots().iter().map(|slot| slot.angle).collect();
         angles.sort_by(|a, b| a.partial_cmp(b).unwrap());
 
-        let mut gaps: Vec<f32> = (0..angles.len())
+        let gaps: Vec<f32> = (0..angles.len())
             .map(|i| {
                 let next = if i + 1 < angles.len() {
                     angles[i + 1]
@@ -951,24 +956,15 @@ mod tests {
             })
             .collect();
 
-        // Amas : les écarts internes restent sous la dispersion angulaire d'un
-        // amas. On tolère la coupure à `2π` (un amas à cheval sur l'origine) et
-        // un solitaire égaré dans un amas.
-        let tight = gaps
-            .iter()
-            .filter(|gap| **gap < ASTEROID_CLUSTER_ANGLE_SPREAD * 1.1)
-            .count();
-        assert!(
-            tight >= ASTEROID_CLUSTER_COUNT * (ASTEROID_CLUSTER_SIZE - 2),
-            "trop peu d'écarts serrés ({tight}) : les amas ne ressortent pas"
-        );
+        assert_eq!(gaps.len(), ASTEROID_COUNT);
 
-        // Solitaires : il reste de larges zones vides entre les amas.
-        gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let widest = gaps.last().copied().unwrap();
+        // Aucun trou : partout, l'écart entre deux voisins reste sous la
+        // dispersion angulaire d'un amas. C'est ce qui fait la différence avec le
+        // niveau à `320`, où l'écart max valait `0.137`.
+        let widest = gaps.iter().fold(0.0_f32, |acc, gap| acc.max(*gap));
         assert!(
-            widest > 0.1,
-            "aucune zone vide (écart max {widest}) : tout serait en amas"
+            widest < ASTEROID_CLUSTER_ANGLE_SPREAD * 1.1,
+            "la ceinture a un trou : écart max {widest} rad"
         );
     }
 
@@ -1053,7 +1049,7 @@ mod tests {
         }
     }
 
-    /// Le niveau réel — ses 320 rochers, avec leurs vitesses tirées du hash —
+    /// Le niveau réel — ses 1280 rochers, avec leurs vitesses tirées du hash —
     /// tient son orbite : aucun ne spirale.
     #[test]
     fn every_varied_orbit_holds() {
@@ -1081,8 +1077,8 @@ mod tests {
             .collect();
         assert_eq!(spawned.len(), ASTEROID_COUNT);
 
-        // 1800 ticks = 30 s simulées : une spirale lente se voit, et le coût
-        // reste acceptable même avec 320 corps dynamiques.
+        // 1800 ticks = 30 s simulées : une spirale lente se voit. Avec 1280
+        // corps dynamiques, c'est le test le plus lourd du lot.
         for _ in 0..1800 {
             crate::physics::fixed_step(&mut app);
         }
@@ -1751,7 +1747,7 @@ mod tests {
         );
     }
 
-    /// Le niveau réel — ses 320 rochers qui se percutent — ne part pas en vrille.
+    /// Le niveau réel — ses 1280 rochers qui se percutent — ne part pas en vrille.
     ///
     /// Les contacts entre rochers sont nouveaux et peuvent s'enchaîner : ce test
     /// est le garde-fou de stabilité (positions finies, pas d'éjection).
@@ -1904,3 +1900,4 @@ mod tests {
         );
     }
 }
+

@@ -60,8 +60,12 @@
   son disque opaque dessine le cercle dans le coin et les coins du viewport
   laissent voir le jeu. `M` **masque** la minimap tant que la carte est ouverte.
 - Des **astéroïdes** petits et solides orbitent la planète
-  (`src/game/asteroid.rs`), répartis en **amas** et en **solitaires** à des
-  altitudes variées : il faut **deux** explosions pour les détruire (`2 PV` et
+  (`src/game/asteroid.rs`), nés de la recette **amas** (`96 × 10`) et
+  **solitaires** (`320`) à des altitudes variées, soit **1280** en tout. À cette
+  densité la ceinture est **continue** : le pas entre amas (`TAU/96 ≈ 0.065`) est
+  du même ordre que la largeur d'un amas (`0.05`), donc les trous du niveau à
+  `320` ont disparu et les grappes se confondent — c'est assumé, `--asteroids N`
+  ne fait que densifier la même recette. il faut **deux** explosions pour les détruire (`2 PV` et
   `1` dégât par explosion *à la base*, pas de respawn ; la piste « dégât
   grenade » peut les rendre one-shot) — une seule les projette
   (`ASTEROID_KNOCK_SPEED`) et les entaille, ce qui rend le recul lisible. Le

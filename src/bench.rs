@@ -17,9 +17,11 @@
 //!   (voir [`crate::game::AsteroidSpawnPlan::from_total`]).
 //! - le **vsync est coupé** : sinon le frame time est plafonné au rafraîchissement
 //!   de l'écran et la courbe « coût vs N » se lit en marches.
-//! - une ligne de métriques par seconde : fps, frame time, nombre d'entités, et
-//!   le temps CPU du **pas fixe** (orbite + Avian + butée de plafond). C'est ce
-//!   dernier chiffre qui dit si la limite est le rendu ou la physique.
+//! - une ligne de métriques par seconde : fps, frame time (lissé), **`max`** (le
+//!   plus long frame time de la seconde, donc le pic), nombre d'entités, et le
+//!   temps CPU du **pas fixe** (orbite + Avian + butée de plafond). C'est le pic
+//!   qui décide si 60 fps tiennent ; le pas fixe dit si la limite est le rendu ou
+//!   la physique.
 //!
 //! ## Pièges de lecture
 //!
@@ -60,7 +62,7 @@ impl BenchConfig {
     /// le nom du programme.
     ///
     /// Toute autre entrée est ignorée. Une valeur illisible ou nulle laisse le
-    /// total **par défaut** (le niveau livré, `320`), un total trop grand est
+    /// total **par défaut** (le niveau livré, `1280`), un total trop grand est
     /// ramené au plafond. Dans les deux cas un `warn!` le dit : jamais de
     /// panique, jamais de silence.
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Self {
@@ -183,12 +185,15 @@ fn stop_fixed_step_stopwatch(mut stopwatch: ResMut<FixedStepStopwatch>) {
 #[derive(Resource)]
 struct BenchReporter {
     timer: Timer,
+    /// Plus long frame time (ms) de la fenêtre courante.
+    worst_frame_ms: f32,
 }
 
 impl Default for BenchReporter {
     fn default() -> Self {
         Self {
             timer: Timer::new(REPORT_PERIOD, TimerMode::Repeating),
+            worst_frame_ms: 0.,
         }
     }
 }
@@ -199,6 +204,15 @@ fn report_bench_metrics(
     diagnostics: Res<DiagnosticsStore>,
     stopwatch: Res<FixedStepStopwatch>,
 ) {
+    // Le **pic**, pas la moyenne : un fps lissé à 70 avec une frame à 25 ms cache
+    // précisément ce qui casse les 60 fps. On suit donc le plus long frame time
+    // de la fenêtre, à chaque frame.
+    let current_frame_ms = diagnostics
+        .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+        .and_then(|d| d.value())
+        .unwrap_or(0.) as f32;
+    reporter.worst_frame_ms = reporter.worst_frame_ms.max(current_frame_ms);
+
     reporter.timer.tick(time.delta());
     if !reporter.timer.just_finished() {
         return;
@@ -218,9 +232,11 @@ fn report_bench_metrics(
         .get(&EntityCountDiagnosticsPlugin::ENTITY_COUNT)
         .and_then(|d| d.value())
         .unwrap_or(0.);
+    // Remis à zéro pour la fenêtre suivante.
+    let worst_frame_ms = std::mem::take(&mut reporter.worst_frame_ms);
 
     info!(
-        "fps {fps:.1} | frame {frame_time_ms:.1}ms | entities {entities:.0} | fixed-step {:.2}ms",
+        "fps {fps:.1} | frame {frame_time_ms:.1}ms | max {worst_frame_ms:.1}ms | entities {entities:.0} | fixed-step {:.2}ms",
         stopwatch.last.as_secs_f64() * 1000.
     );
 }

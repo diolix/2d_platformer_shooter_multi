@@ -75,7 +75,8 @@ const MINIMAP_MARGIN_PX: f32 = 16.;
 /// Rayon à l'écran d'un point d'astéroïde sur la minimap.
 ///
 /// Plus petit que sur la carte plein écran : à 200 px, l'anneau n'est large que
-/// d'une vingtaine de pixels et 320 rochers s'y pressent. Point de réglage
+/// d'une vingtaine de pixels et 1280 rochers s'y pressent : les points se
+/// chevauchent. Point de réglage
 /// visuel.
 const MINIMAP_ASTEROID_DOT_PX: f32 = 1.;
 
