@@ -30,6 +30,12 @@ pub struct Orbit {
 }
 
 #[derive(Debug, Component)]
+// `ConstantForce` est le canal par lequel `handle_gravity` applique l'attraction.
+// Avian ne l'ajoute **pas** tout seul (contrairement à `ExternalForce` de
+// bevy_rapier, qui était requis par son `RigidBody`) : sans cette ligne,
+// l'entité n'est jamais attirée et le jeu paraît figé. Le `require` garantit
+// que tout `Orbiter` porte le composant.
+#[require(ConstantForce)]
 pub struct Orbiter {
     in_orbit_around: Option<Entity>,
     has_changed_orbit: bool,
@@ -129,5 +135,77 @@ fn handle_orbiter_orientation(
         } else {
             *rotation = Rotation::radians(target_angle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    use crate::physics::{PhysicsPlugin, finish_avian, step_physics};
+
+    /// `Orbiter` doit insérer `ConstantForce` : c'est le seul canal par lequel
+    /// `handle_gravity` applique l'attraction, et Avian ne l'ajoute pas tout
+    /// seul. Sans ce composant, le `Query<..., &mut ConstantForce>` ne matche
+    /// rien et le corps reste immobile.
+    #[test]
+    fn orbiter_requires_constant_force() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+
+        let entity = app.world_mut().spawn(Orbiter::new(0.)).id();
+
+        assert!(
+            app.world().get::<ConstantForce>(entity).is_some(),
+            "un `Orbiter` doit porter `ConstantForce`"
+        );
+    }
+
+    /// Avec une planète dans le champ, l'orbiteur gagne de la vitesse vers elle.
+    #[test]
+    fn orbiter_is_pulled_toward_planet() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(GravityPlugin);
+        finish_avian(&mut app);
+
+        let orbiter = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::circle(1.),
+                Position(Vec2::new(100., 0.)),
+                Rotation::default(),
+                Orbiter::new(0.),
+            ))
+            .id();
+        app.world_mut().spawn((
+            Orbit {
+                force_intensity: 1000.,
+                distance_modifier: 0.,
+                field_radius: 1000.,
+            },
+            Position(Vec2::ZERO),
+        ));
+
+        // Le pas physique tourne **avant** les systèmes de gameplay : la force
+        // écrite à un tour n'agit qu'au pas suivant, d'où la boucle.
+        for _ in 0..4 {
+            step_physics(app.world_mut());
+            app.world_mut().run_system_once(handle_gravity).unwrap();
+            app.world_mut()
+                .run_system_once(handle_orbiter_orientation)
+                .unwrap();
+        }
+
+        let velocity = app.world().get::<LinearVelocity>(orbiter).unwrap().0;
+        assert!(
+            velocity.x < 0.,
+            "l'orbiteur doit être tiré vers la planète, vitesse = {velocity:?}"
+        );
     }
 }
