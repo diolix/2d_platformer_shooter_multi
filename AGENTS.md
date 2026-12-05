@@ -45,8 +45,21 @@
   brisage** ; à chaque tranche de `ASTEROID_BREAK_GAUGE` (`100`), le rocher prend
   `1` dégât (soit **1 dégât toutes les 2 s** *à la base* — la piste « dégât
   laser » accélère le brisage, voir plus bas). La jauge **appartient au rocher et
-  persiste** quand le faisceau le quitte, et elle est **invisible** : le seul
-  retour du laser est le faisceau lui-même et la destruction du rocher.
+  persiste** quand le faisceau le quitte, et elle est **invisible** : le retour
+  du laser est le faisceau lui-même, un **crépitement d'étincelles** tant qu'il
+  mord un rocher et un **éclat accentué** à chaque tranche franchie
+  (`src/game/mining_vfx.rs`) — **aucune jauge à l'écran**.
+- Le **minage a ses effets de particules** (`src/game/mining_vfx.rs`), portés de
+  `docs/RAPPORT-minage.md` mais **approximés** : le projet n'a qu'un seul asset
+  (la police), donc pas de sprite 9 frames ni de texture de bulle — ce sont des
+  quads Hanabi **non texturés en blending additif** (`bevy_hanabi::AlphaMode::Add`,
+  pas celui de Bevy). Deux moments : l'**impact** (crépitement continu + burst par
+  tranche, émis par `weapon/laser.rs` au point de touche) et la **destruction**
+  (jet positionné, émis par `asteroid.rs` sur la transition PV→0, pour *toutes*
+  les armes). L'explosion du lance-grenades garde son propre effet et se
+  superpose sur un kill à la grenade. Le lot est **purement visuel** : pas de
+  secousse caméra, pas de son de minage, pas de nombre de dégâts flottant, pas de
+  butin physique.
 - Deux **vues de radar** (`src/game/map.rs`) : une **carte plein écran** ouverte
   et fermée par `M`, et une **minimap circulaire** permanente en haut à droite.
   Les deux montrent la planète entière, les astéroïdes en points et le joueur en

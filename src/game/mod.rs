@@ -6,6 +6,7 @@ use crate::game::{
     explosion::ExplosionPlugin,
     gravity::{GravityPlugin, Orbit},
     map::MapPlugin,
+    mining_vfx::MiningVfxPlugin,
     player::{PLAYER_RADIUS, PlayerPlugin, SpawnPlayer},
     projectile::ProjectilePlugin,
     ui::UpgradeUiPlugin,
@@ -19,6 +20,7 @@ mod asteroid;
 mod explosion;
 mod gravity;
 pub mod map;
+mod mining_vfx;
 pub mod player;
 mod projectile;
 pub mod ui;
@@ -38,6 +40,7 @@ impl Plugin for GamePlugin {
             GravityPlugin,
             WeaponPlugin,
             ExplosionPlugin,
+            MiningVfxPlugin,
             ProjectilePlugin,
             PlayerPlugin,
             AsteroidPlugin,

@@ -51,7 +51,9 @@ use std::f32::consts::TAU;
 use avian2d::prelude::*;
 use bevy::prelude::*;
 
-use crate::game::{PLANET_RADIUS, terrain_layers, upgrade::Inventory, visuals::Visuals};
+use crate::game::{
+    PLANET_RADIUS, mining_vfx::AsteroidShatter, terrain_layers, upgrade::Inventory, visuals::Visuals,
+};
 use crate::physics::FIXED_DT;
 
 /// Rayon de l'astéroïde (visuel et collider).
@@ -764,14 +766,14 @@ fn clamp_asteroids_under_the_ceiling(
 
 fn on_asteroid_take_damage(
     event: On<AsteroidTakeDamage>,
-    mut q: Query<&mut Asteroid>,
+    mut q: Query<(&mut Asteroid, Option<&Position>)>,
     // `Option` : les tests headless qui montent `AsteroidPlugin` sans
     // `UpgradePlugin` (orbite, contacts) n'ont pas d'inventaire, et n'ont pas
     // besoin d'en avoir un.
     inventory: Option<ResMut<Inventory>>,
     mut commands: Commands,
 ) {
-    let Ok(mut asteroid) = q.get_mut(event.entity) else {
+    let Ok((mut asteroid, position)) = q.get_mut(event.entity) else {
         return;
     };
 
@@ -783,6 +785,15 @@ fn on_asteroid_take_damage(
     asteroid.hp -= event.amount;
 
     if was_alive && asteroid.hp <= 0. {
+        // Le cadavre va disparaître : on fige sa position maintenant pour que le
+        // jet de débris (`game::mining_vfx`) naisse sur le rocher, pas dans le
+        // vide après le `despawn` différé. `Position` est optionnelle pour les
+        // tests qui ne montent qu'un `Asteroid` nu (sans corps physique).
+        if let Some(position) = position {
+            commands.trigger(AsteroidShatter {
+                position: position.0,
+            });
+        }
         if let Some(mut inventory) = inventory {
             inventory.add_minerals(1);
         }
@@ -1897,6 +1908,67 @@ mod tests {
         assert!(
             app.world().get_entity(asteroid).is_err(),
             "une grenade de niveau 1 doit détruire un rocher en un tir"
+        );
+    }
+
+    /// La mort du rocher émet un **jet de destruction** positionné sur le cadavre,
+    /// pour *toutes* les causes — ici une grenade. Le visuel est porté par
+    /// `game::mining_vfx` ; l'astéroïde, lui, ne fait que signaler sa position au
+    /// moment de la transition des PV vers zéro.
+    #[test]
+    fn a_lethal_hit_emits_a_shatter_at_the_rock() {
+        use crate::game::{
+            explosion::{ExplosionPlugin, SpawnExplosion},
+            mining_vfx::{MiningVfxAssets, MiningVfxPlugin},
+            upgrade::GRENADE_DAMAGE_PER_LEVEL,
+        };
+        use bevy::asset::AssetPlugin;
+        use bevy_hanabi::{EffectAsset, ParticleEffect};
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_asset::<EffectAsset>()
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(AsteroidPlugin)
+            .add_plugins(ExplosionPlugin)
+            .add_plugins(MiningVfxPlugin);
+        crate::physics::finish_avian(&mut app);
+
+        let center = Vec2::ZERO;
+        let start = asteroid_positions(center)[0];
+        let asteroid = spawn_test_asteroid(&mut app, start, center, TAU / ASTEROID_ORBIT_PERIOD);
+
+        for _ in 0..3 {
+            crate::physics::fixed_step(&mut app);
+        }
+
+        // Position **courante** du rocher : il a déjà avancé de quelques unités sur
+        // son orbite depuis `start`, et c'est cette position que le jet doit figer.
+        let rock_position = app.world().get::<Position>(asteroid).unwrap().0;
+
+        app.world_mut().trigger(SpawnExplosion {
+            ejection_intensity: 1_500_000.,
+            radius: 200.,
+            position: rock_position - rock_position.normalize() * 50.,
+            damage: EXPLOSION_DAMAGE + GRENADE_DAMAGE_PER_LEVEL,
+        });
+        app.update();
+
+        let shatter = app.world().resource::<MiningVfxAssets>().shatter.clone();
+        let translation = app
+            .world_mut()
+            .query::<(&ParticleEffect, &Transform)>()
+            .iter(app.world())
+            .find(|(effect, _)| effect.handle == shatter)
+            .map(|(_, transform)| transform.translation)
+            .expect("le jet de destruction n'est pas né sur le cadavre");
+        assert!(
+            translation.truncate().distance(rock_position) < 1.,
+            "le jet de destruction n'est pas sur le rocher : {:?}",
+            translation.truncate()
         );
     }
 }

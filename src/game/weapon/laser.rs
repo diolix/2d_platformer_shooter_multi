@@ -14,6 +14,7 @@ use crate::{
     game::{
         TERRAIN_COLLISION_GROUP,
         asteroid::{Asteroid, AsteroidTakeDamage},
+        mining_vfx::{HIT_STREAM_INTERVAL, MiningHit},
         player::Player,
         upgrade::Inventory,
         visuals::Visuals,
@@ -79,6 +80,9 @@ pub(super) fn handle_laser(
     mut q_beam: Query<(&mut Transform, &mut Visibility), With<LaserBeam>>,
     mut q_asteroids: Query<&mut Asteroid>,
     spatial_query: SpatialQuery,
+    // Accumulateur du crépitement continu : un éclat d'impact n'est pas semé à
+    // chaque pas (`60/s`), mais à `HIT_STREAM_INTERVAL`.
+    mut hit_stream_timer: Local<f32>,
     mut commands: Commands,
 ) {
     let input = &local_input.0;
@@ -87,6 +91,7 @@ pub(super) fn handle_laser(
         // Faisceau éteint : pas le laser, ou gâchette relâchée. On masque et on
         // ne touche à aucune jauge du monde.
         if weapon.kind != WeaponKind::Laser || !input.shoot {
+            *hit_stream_timer = 0.;
             for (_, mut visibility) in &mut q_beam {
                 *visibility = Visibility::Hidden;
             }
@@ -108,7 +113,21 @@ pub(super) fn handle_laser(
         let length = hit.map_or(LASER_RANGE, |hit| hit.distance);
 
         if let Some(hit) = hit {
+            let hit_point = origin + direction * hit.distance;
             if let Ok(mut asteroid) = q_asteroids.get_mut(hit.entity) {
+                // Crépitement continu : tant que le faisceau mord **ce rocher**
+                // (un mur ou la planète ne fait pas d'étincelles), on sème un
+                // petit éclat à intervalle régulier. Le point de touche est la
+                // position du rayon à sa distance d'arrêt.
+                *hit_stream_timer += FIXED_DT;
+                while *hit_stream_timer >= HIT_STREAM_INTERVAL {
+                    *hit_stream_timer -= HIT_STREAM_INTERVAL;
+                    commands.trigger(MiningHit {
+                        position: hit_point,
+                        burst: false,
+                    });
+                }
+
                 // L'amélioration accélère le **brisage** (la jauge se remplit
                 // plus vite) plutôt que le dégât par tranche : un dégât
                 // fractionnaire ne réduirait pas le nombre de tranches avant
@@ -116,12 +135,23 @@ pub(super) fn handle_laser(
                 let gauge = LASER_BREAK_PER_SECOND * inventory.laser_break_multiplier() * FIXED_DT;
                 let damage = asteroid.add_laser_break(gauge);
                 if damage > 0 {
+                    // Chaque tranche franchie est un temps fort : éclat accentué.
+                    commands.trigger(MiningHit {
+                        position: hit_point,
+                        burst: true,
+                    });
                     commands.trigger(AsteroidTakeDamage {
                         entity: hit.entity,
                         amount: LASER_DAMAGE * damage as f32,
                     });
                 }
+            } else {
+                // Le faisceau mord le décor : pas d'étincelles de minage, et le
+                // crépitement repart de zéro au prochain rocher touché.
+                *hit_stream_timer = 0.;
             }
+        } else {
+            *hit_stream_timer = 0.;
         }
 
         let midpoint = origin + direction * (length * 0.5);
@@ -143,22 +173,29 @@ mod tests {
     use crate::{
         game::{
             asteroid::{ASTEROID_RADIUS, AsteroidPlugin},
+            mining_vfx::{MiningVfxAssets, MiningVfxPlugin},
             terrain_layers,
         },
         physics::{PhysicsPlugin, finish_avian, fixed_step},
     };
+    use bevy::asset::AssetPlugin;
+    use bevy_hanabi::{EffectAsset, ParticleEffect};
 
     /// App headless réduit au seul système laser : pas de visée, pas de carte.
     fn laser_app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_asset::<EffectAsset>()
             .add_plugins(PhysicsPlugin {
                 show_debug_gizmo: false,
             })
             // Pour l'observateur de dégâts (`on_asteroid_take_damage`) : les
             // rochers de test n'ont ni accélération ni vitesse, donc les systèmes
             // d'orbite ne les touchent pas.
-            .add_plugins(AsteroidPlugin);
+            .add_plugins(AsteroidPlugin)
+            // Les effets de minage : `handle_laser` émet `MiningHit`, observé ici.
+            .add_plugins(MiningVfxPlugin);
         finish_avian(&mut app);
         app.init_resource::<LocalInput>()
             .init_resource::<Inventory>()
@@ -295,6 +332,95 @@ mod tests {
             (ratio - 1.2).abs() < 0.05,
             "le brisage amélioré vaut ×{ratio} au lieu de ×1,2"
         );
+    }
+
+    /// Nombre d'effets de particules vivants, toutes origines confondues.
+    fn particle_effect_count(app: &mut App) -> usize {
+        let world = app.world_mut();
+        world.query::<&ParticleEffect>().iter(world).count()
+    }
+
+    /// Tant que le faisceau mord un rocher, il sème un crépitement d'étincelles à
+    /// `HIT_STREAM_INTERVAL` (`0.08 s`) : au-delà de quelques pas, des effets sont
+    /// nés.
+    #[test]
+    fn laser_streams_impact_sparks_while_burning() {
+        let mut app = laser_app();
+        spawn_player(&mut app, 0.);
+        spawn_rock(&mut app, Vec2::new(100., 0.));
+        hold_trigger(&mut app);
+
+        for _ in 0..12 {
+            fixed_step(&mut app);
+        }
+
+        assert!(
+            particle_effect_count(&mut app) > 0,
+            "le faisceau n'a semé aucune étincelle"
+        );
+    }
+
+    /// Gâchette relâchée : pas de faisceau, donc pas d'étincelle. Si le rocher
+    /// existe mais qu'on ne tire pas, la jauge reste à zéro et aucun effet ne naît.
+    #[test]
+    fn laser_is_silent_without_trigger() {
+        let mut app = laser_app();
+        spawn_player(&mut app, 0.);
+        spawn_rock(&mut app, Vec2::new(100., 0.));
+
+        for _ in 0..12 {
+            fixed_step(&mut app);
+        }
+
+        assert_eq!(
+            particle_effect_count(&mut app),
+            0,
+            "le laser a semé sans tirer"
+        );
+    }
+
+    /// Le décor bloque le faisceau : un mur sur la couche terrain n'est pas un
+    /// astéroïde, donc il ne produit **aucune** étincelle de minage.
+    #[test]
+    fn laser_spawns_no_particles_on_the_planet() {
+        let mut app = laser_app();
+        spawn_player(&mut app, 0.);
+        spawn_wall(&mut app, Vec2::new(200., 0.), 50.);
+        hold_trigger(&mut app);
+
+        for _ in 0..12 {
+            fixed_step(&mut app);
+        }
+
+        assert_eq!(
+            particle_effect_count(&mut app),
+            0,
+            "le faisceau a fait des étincelles sur le décor"
+        );
+    }
+
+    /// Chaque tranche de jauge franchie (≈ 2 s de contact) ajoute un **éclat
+    /// accentué** distinct du crépitement continu.
+    #[test]
+    fn laser_emphasizes_the_hit_when_a_gauge_tranche_falls() {
+        let mut app = laser_app();
+        spawn_player(&mut app, 0.);
+        spawn_rock(&mut app, Vec2::new(100., 0.));
+        hold_trigger(&mut app);
+        let burst = app.world().resource::<MiningVfxAssets>().hit_burst.clone();
+
+        // ≈ 2,1 s : la première tranche (100 points à 50/s) est tombée vers 2 s.
+        for _ in 0..126 {
+            fixed_step(&mut app);
+        }
+
+        let emphasised = app
+            .world_mut()
+            .query::<&ParticleEffect>()
+            .iter(app.world())
+            .filter(|effect| effect.handle == burst)
+            .count();
+        assert!(emphasised > 0, "aucun burst de dégât après ≈ 2 s de contact");
     }
 
     /// Un rocher à `ASTEROID_MAX_HP` PV meurt après `ASTEROID_MAX_HP` dégâts de
