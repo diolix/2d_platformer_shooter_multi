@@ -18,12 +18,19 @@
 //!   propre effet (`game::explosion`) : les deux se superposent sur un kill à la
 //!   grenade, c'est voulu.
 //!
+//! S'y ajoute un **flash blanc du rocher** à chaque coup non létal : un calque
+//! enfant, au mesh du rocher, adossé à un unique matériau blanc partagé dont
+//! l'alpha fond avec le temps. Aucun shader (le rapport ne décrit qu'un shader
+//! `sh_plasma` qui *rougit* le plasma, il ne blanchit pas le bloc).
+//!
 //! Aucun retour de gameplay n'est produit ici : ces effets sont **purement
 //! visuels**, l'économie de minerai reste dans `game::asteroid`.
 
 use bevy::prelude::*;
 use bevy_hanabi::prelude::*;
 use bevy_hanabi::{AlphaMode, EffectAsset};
+
+use crate::game::visuals::Visuals;
 
 /// Profondeur `z` des effets de minage.
 ///
@@ -37,6 +44,18 @@ const MINING_VFX_Z: f32 = 4.;
 /// crépitement continu, assez léger pour ne pas noyer le faisceau.
 pub(crate) const HIT_STREAM_INTERVAL: f32 = 0.08;
 
+/// Durée du flash blanc d'un astéroïde qui encaisse un coup **non létal**.
+///
+/// Assez court pour ne pas masquer la couleur du rocher : c'est un tic visuel
+/// d'impact, pas un état.
+const DAMAGE_FLASH_SECONDS: f32 = 0.12;
+
+/// Décalage `z` du calque de flash, **relatif** au rocher (`z = 1`).
+///
+/// Le flash est un enfant du rocher, donc sa translation est locale : `+0.5` le
+/// pose devant le mesh, tout en restant sous le faisceau (`z = 3`).
+const DAMAGE_FLASH_Z: f32 = 0.5;
+
 pub struct MiningVfxPlugin;
 
 impl Plugin for MiningVfxPlugin {
@@ -44,7 +63,8 @@ impl Plugin for MiningVfxPlugin {
         app.init_resource::<MiningVfxAssets>()
             .add_observer(on_mining_hit)
             .add_observer(on_asteroid_shatter)
-            .add_systems(Update, despawn_finished_vfx);
+            .add_observer(on_asteroid_damaged)
+            .add_systems(Update, (despawn_finished_vfx, fade_damage_flashes));
     }
 }
 
@@ -58,6 +78,15 @@ impl Plugin for MiningVfxPlugin {
 /// temps de finir leur fondu.
 #[derive(Debug, Component)]
 struct MiningVfxLifetime(Timer);
+
+/// Calque blanc posé sur un astéroïde qui vient d'encaisser un coup non létal.
+///
+/// Monté en **enfant** du rocher (il le suit dans ses déplacements) ; sa
+/// géométrie est celle du mesh du rocher, son matériau est le blanc partagé
+/// `MiningVfxAssets::flash_material`, dont l'alpha est le **maximum** des flashs
+/// en cours. Désinséré quand le timer est fini.
+#[derive(Debug, Component)]
+struct DamageFlash(Timer);
 
 fn despawn_finished_vfx(
     time: Res<Time>,
@@ -90,7 +119,17 @@ pub(crate) struct AsteroidShatter {
     pub position: Vec2,
 }
 
-/// Poignées des trois effets de minage.
+/// Un astéroïde vient d'encaisser un coup qui ne l'a **pas** tué.
+///
+/// Émis par `game::asteroid` sur toute baisse de PV qui laisse le rocher en vie
+/// (tranche de jauge du laser comme explosion) : c'est le déclencheur du flash
+/// blanc. Un coup létal émet `AsteroidShatter`, pas ceci.
+#[derive(Debug, Event)]
+pub(crate) struct AsteroidDamaged {
+    pub entity: Entity,
+}
+
+/// Poignées des effets de minage et du blanc partagé du flash.
 #[derive(Debug, Resource)]
 pub(crate) struct MiningVfxAssets {
     /// Crépitement continu du faisceau : petit burst régulier.
@@ -99,15 +138,43 @@ pub(crate) struct MiningVfxAssets {
     pub(crate) hit_burst: Handle<EffectAsset>,
     /// Jet de destruction de l'astéroïde.
     pub(crate) shatter: Handle<EffectAsset>,
+    /// Blanc partagé du flash de dégât, s'il y a un stock de `ColorMaterial`.
+    ///
+    /// Un **seul** matériau pour tous les flashes : pas d'allocation par impact,
+    /// et donc aucun asset à nettoyer quand un rocher meurt avec un flash en
+    /// cours. L'alpha est piloté par `fade_damage_flashes`.
+    flash_material: Option<Handle<ColorMaterial>>,
 }
 
 impl FromWorld for MiningVfxAssets {
     fn from_world(world: &mut World) -> Self {
-        let mut effects = world.resource_mut::<Assets<EffectAsset>>();
+        let (hit_stream, hit_burst, shatter) = {
+            let mut effects = world.resource_mut::<Assets<EffectAsset>>();
+            (
+                hit_effect(&mut effects, "mining_hit_stream", 5., 90., 2.5, 0.18),
+                hit_effect(&mut effects, "mining_hit_burst", 16., 150., 3.5, 0.3),
+                shatter_effect(&mut effects),
+            )
+        };
+        // Le flash n'existe que si un stock de `ColorMaterial` est monté
+        // (`ColorMaterialPlugin` le fournit). Les tests headless de physique qui
+        // montent `MiningVfxPlugin` sans lui retombent sur `None` : pas de flash,
+        // pas de panique.
+        let flash_material = world
+            .get_resource_mut::<Assets<ColorMaterial>>()
+            .map(|mut materials| {
+                // `Default` pose `AlphaMode2d::Blend` (là où `From` poserait
+                // `Opaque` sur un blanc opaque) : le fondu est possible.
+                materials.add(ColorMaterial {
+                    color: Color::srgba(1., 1., 1., 0.),
+                    ..default()
+                })
+            });
         Self {
-            hit_stream: hit_effect(&mut effects, "mining_hit_stream", 5., 90., 2.5, 0.18),
-            hit_burst: hit_effect(&mut effects, "mining_hit_burst", 16., 150., 3.5, 0.3),
-            shatter: shatter_effect(&mut effects),
+            hit_stream,
+            hit_burst,
+            shatter,
+            flash_material,
         }
     }
 }
@@ -135,6 +202,70 @@ fn on_asteroid_shatter(
         Transform::from_translation(vec3(event.position.x, event.position.y, MINING_VFX_Z)),
         MiningVfxLifetime(Timer::from_seconds(1.5, TimerMode::Once)),
     ));
+}
+
+/// Pose le calque blanc sur le rocher touché, en enfant pour qu'il le suive.
+///
+/// `Visuals` est optionnel : les tests headless du laser montent
+/// `MiningVfxPlugin` sans lui et déclenchent pourtant des dégâts ; le flash est
+/// alors simplement absent. En jeu, `GamePlugin` fournit toujours `Visuals`.
+fn on_asteroid_damaged(
+    event: On<AsteroidDamaged>,
+    visuals: Option<Res<Visuals>>,
+    assets: Res<MiningVfxAssets>,
+    mut commands: Commands,
+) {
+    let (Some(visuals), Some(material)) = (visuals, assets.flash_material.clone()) else {
+        return;
+    };
+    commands.entity(event.entity).with_children(|parent| {
+        parent.spawn((
+            Mesh2d(visuals.asteroid_mesh.clone()),
+            MeshMaterial2d(material),
+            Transform::from_xyz(0., 0., DAMAGE_FLASH_Z),
+            DamageFlash(Timer::from_seconds(DAMAGE_FLASH_SECONDS, TimerMode::Once)),
+        ));
+    });
+}
+
+/// Fait fondre le blanc de tous les flashes en cours et les désinsère une fois
+/// leurs timers finis.
+///
+/// L'alpha du matériau partagé vaut le **maximum** des flashs en cours : deux
+/// impacts simultanés (une explosion) clignotent donc ensemble, ce qui est le
+/// rendu voulu ; avec une vie de `DAMAGE_FLASH_SECONDS`, décaler les flashes
+/// n'aurait aucun intérêt visuel.
+fn fade_damage_flashes(
+    time: Res<Time>,
+    assets: Res<MiningVfxAssets>,
+    mut materials: Option<ResMut<Assets<ColorMaterial>>>,
+    mut q: Query<(Entity, &mut DamageFlash)>,
+    mut commands: Commands,
+) {
+    let Some(handle) = assets.flash_material.clone() else {
+        // Pas de stock de `ColorMaterial` (test headless) : rien à fondre.
+        return;
+    };
+
+    let mut alpha = 0.0_f32;
+    let mut finished = Vec::new();
+    for (entity, mut flash) in &mut q {
+        flash.0.tick(time.delta());
+        if flash.0.is_finished() {
+            finished.push(entity);
+        } else {
+            alpha = alpha.max(flash.0.fraction_remaining());
+        }
+    }
+
+    if let Some(materials) = materials.as_mut() {
+        if let Some(mut material) = materials.get_mut(&handle) {
+            material.color = Color::srgba(1., 1., 1., alpha);
+        }
+    }
+    for entity in finished {
+        commands.entity(entity).despawn();
+    }
 }
 
 /// Éclat d'impact : `count` particules projetées d'un point, courte vie, dégradé
@@ -235,6 +366,7 @@ fn shatter_effect(effects: &mut Assets<EffectAsset>) -> Handle<EffectAsset> {
 mod tests {
     use super::*;
     use bevy::asset::AssetPlugin;
+    use bevy::color::Alpha;
 
     fn vfx_app() -> App {
         let mut app = App::new();
@@ -243,6 +375,28 @@ mod tests {
             .init_asset::<EffectAsset>()
             .add_plugins(MiningVfxPlugin);
         app
+    }
+
+    /// Même montage que `vfx_app`, plus le nécessaire au flash : le stock de
+    /// `ColorMaterial` et les meshes/matériaux de `Visuals`.
+    fn flash_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_asset::<Mesh>()
+            .init_asset::<EffectAsset>()
+            .init_asset::<ColorMaterial>()
+            .init_resource::<Visuals>()
+            .add_plugins(MiningVfxPlugin);
+        app
+    }
+
+    fn flash_handle(app: &App) -> Handle<ColorMaterial> {
+        app.world()
+            .resource::<MiningVfxAssets>()
+            .flash_material
+            .clone()
+            .expect("le stock de ColorMaterial doit fournir un blanc partagé")
     }
 
     fn count_effect(app: &mut App, handle: &Handle<EffectAsset>) -> usize {
@@ -390,6 +544,85 @@ mod tests {
             .map(|(_, transform)| transform.translation)
             .expect("la destruction doit avoir un Transform");
         assert_eq!(translation.truncate(), Vec2::new(100., -200.));
+    }
+
+    /// Un coup non létal pose un calque blanc **enfant** du rocher (il le suit
+    /// dans ses déplacements), branché sur le blanc partagé.
+    #[test]
+    fn a_damaged_rock_gets_a_white_flash_child() {
+        let mut app = flash_app();
+        app.update();
+        let rock = app.world_mut().spawn(()).id();
+
+        app.world_mut().trigger(AsteroidDamaged { entity: rock });
+        app.update();
+
+        let handle = flash_handle(&app);
+        let (parent, material) = {
+            let world = app.world_mut();
+            world
+                .query::<(&ChildOf, &MeshMaterial2d<ColorMaterial>)>()
+                .iter(world)
+                .next()
+                .map(|(child_of, material)| (child_of.parent(), material.0.clone()))
+                .expect("le calque de flash n'est pas né")
+        };
+        assert_eq!(parent, rock, "le flash n'est pas accroché au rocher touché");
+        assert_eq!(material, handle, "le flash n'utilise pas le blanc partagé");
+
+        let alpha = app
+            .world()
+            .resource::<Assets<ColorMaterial>>()
+            .get(&handle)
+            .expect("le blanc partagé doit exister")
+            .color
+            .alpha();
+        assert!(
+            alpha > 0.9,
+            "un impact frais doit être quasi opaque (alpha = {alpha})"
+        );
+    }
+
+    /// Le flash se fond avec le temps, puis est désinséré et le blanc partagé
+    /// redevient transparent.
+    #[test]
+    fn the_flash_fades_and_is_despawned() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = flash_app();
+        app.update();
+        let rock = app.world_mut().spawn(()).id();
+        app.world_mut().trigger(AsteroidDamaged { entity: rock });
+        app.update();
+
+        let handle = flash_handle(&app);
+
+        // Fait vieillir le temps au-delà de la durée, puis rejoue le fondu seul
+        // (un `app.update()` réinitialiserait le delta).
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(core::time::Duration::from_secs_f32(
+                DAMAGE_FLASH_SECONDS + 0.1,
+            ));
+        app.world_mut()
+            .run_system_once(fade_damage_flashes)
+            .expect("le fondu doit tourner");
+        app.world_mut().flush();
+
+        let remaining = {
+            let world = app.world_mut();
+            world.query::<&DamageFlash>().iter(world).count()
+        };
+        assert_eq!(remaining, 0, "le calque de flash n'a pas été nettoyé");
+
+        let alpha = app
+            .world()
+            .resource::<Assets<ColorMaterial>>()
+            .get(&handle)
+            .expect("le blanc partagé doit exister")
+            .color
+            .alpha();
+        assert_eq!(alpha, 0.0, "le blanc doit finir transparent");
     }
 
     /// Le plugin n'a besoin d'aucune entité pour tourner : son unique dépendance

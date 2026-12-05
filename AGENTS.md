@@ -57,7 +57,12 @@
   tranche, émis par `weapon/laser.rs` au point de touche) et la **destruction**
   (jet positionné, émis par `asteroid.rs` sur la transition PV→0, pour *toutes*
   les armes). L'explosion du lance-grenades garde son propre effet et se
-  superpose sur un kill à la grenade. Le lot est **purement visuel** : pas de
+  superpose sur un kill à la grenade. En plus des particules, un rocher touché
+  **blanchit brièvement** (`DAMAGE_FLASH_SECONDS = 0.12 s`) pour tout coup **non
+  létal** : un calque enfant au mesh du rocher, adossé à un **seul** matériau
+  blanc partagé dont l'alpha est le maximum des flashs en cours (pas de shader,
+  pas d'allocation par impact). Un coup létal émet le jet, pas le flash. Le lot
+  est **purement visuel** : pas de
   secousse caméra, pas de son de minage, pas de nombre de dégâts flottant, pas de
   butin physique.
 - Deux **vues de radar** (`src/game/map.rs`) : une **carte plein écran** ouverte

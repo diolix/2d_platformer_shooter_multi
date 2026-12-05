@@ -52,7 +52,11 @@ use avian2d::prelude::*;
 use bevy::prelude::*;
 
 use crate::game::{
-    PLANET_RADIUS, mining_vfx::AsteroidShatter, terrain_layers, upgrade::Inventory, visuals::Visuals,
+    PLANET_RADIUS,
+    mining_vfx::{AsteroidDamaged, AsteroidShatter},
+    terrain_layers,
+    upgrade::Inventory,
+    visuals::Visuals,
 };
 use crate::physics::FIXED_DT;
 
@@ -784,7 +788,13 @@ fn on_asteroid_take_damage(
     let was_alive = asteroid.hp > 0.;
     asteroid.hp -= event.amount;
 
-    if was_alive && asteroid.hp <= 0. {
+    // Un rocher déjà mort n'encaisse plus rien : pas de double crédit, pas de
+    // flash sur un cadavre en attente de désinsértion.
+    if !was_alive {
+        return;
+    }
+
+    if asteroid.hp <= 0. {
         // Le cadavre va disparaître : on fige sa position maintenant pour que le
         // jet de débris (`game::mining_vfx`) naisse sur le rocher, pas dans le
         // vide après le `despawn` différé. `Position` est optionnelle pour les
@@ -798,6 +808,11 @@ fn on_asteroid_take_damage(
             inventory.add_minerals(1);
         }
         commands.entity(event.entity).try_despawn();
+    } else {
+        // Coup non létal : le rocher survit, on le signale pour son flash blanc.
+        commands.trigger(AsteroidDamaged {
+            entity: event.entity,
+        });
     }
 }
 
@@ -1285,6 +1300,61 @@ mod tests {
             app.world().resource::<crate::game::upgrade::Inventory>().minerals(),
             1,
             "un rocher détruit doit créditer un seul minerai"
+        );
+    }
+
+    /// Un coup qui laisse le rocher en vie émet `AsteroidDamaged` — le signal du
+    /// flash blanc de `game::mining_vfx` ; le coup létal, lui, émet
+    /// `AsteroidShatter` et **pas** de flash.
+    #[test]
+    fn surviving_a_hit_emits_a_damage_flash_signal() {
+        #[derive(Resource, Default)]
+        struct Flashes(usize);
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AsteroidPlugin)
+            .init_resource::<Flashes>()
+            .add_observer(|_: On<AsteroidDamaged>, mut flashes: ResMut<Flashes>| {
+                flashes.0 += 1;
+            });
+
+        let asteroid = app
+            .world_mut()
+            .spawn(Asteroid {
+                hp: 2.,
+                break_gauge: 0.,
+                orbit_center: Vec2::ZERO,
+                spawn_radius: 0.,
+                target_radius: 0.,
+                angular_speed: 0.,
+            })
+            .id();
+
+        app.world_mut().trigger(AsteroidTakeDamage {
+            entity: asteroid,
+            amount: 1.,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<Flashes>().0,
+            1,
+            "un coup qui laisse 1 PV doit signaler un flash"
+        );
+
+        app.world_mut().trigger(AsteroidTakeDamage {
+            entity: asteroid,
+            amount: 1.,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<Flashes>().0,
+            1,
+            "le coup létal ne doit pas émettre un flash"
+        );
+        assert!(
+            app.world().get_entity(asteroid).is_err(),
+            "le rocher doit mourir"
         );
     }
 
