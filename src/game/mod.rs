@@ -13,6 +13,7 @@ use crate::game::{
     visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
     weapon::WeaponPlugin,
 };
+use crate::ui::UiPlugin;
 
 mod asteroid;
 mod explosion;
@@ -43,6 +44,9 @@ impl Plugin for GamePlugin {
             MapPlugin,
             UpgradePlugin,
             UpgradeUiPlugin,
+            // Le widget bouton de la librairie UI, utilisé par le menu
+            // d'améliorations (voir `docs/plan-boutons.md`).
+            UiPlugin,
         ))
         .init_resource::<Visuals>()
         // Plan de spawn par défaut (`24 × 10 + 80`) : la feature `bench`

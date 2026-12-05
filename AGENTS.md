@@ -101,12 +101,18 @@
   `+25` par niveau) et **dégât grenade** (`EXPLOSION_DAMAGE`, `+1` par niveau).
   Le `n`-ième niveau coûte `n` minerais. La progression vit **en mémoire** : pas
   de sauvegarde, un lancement neuf repart à zéro.
-- L'**UI** (`src/game/ui.rs`) est la première surface `bevy_ui` du projet : un
-  compteur « `Minerai : N` » en haut à gauche et un menu plein écran, sans
-  **aucun fichier d'asset** : la police est celle par défaut embarquée dans
-  Bevy, un **sous-ensemble ASCII** (`U+0020..=U+007E`) — les textes affichés
-  sont donc **sans accent** (`Degat laser`, `Ameliorations`), sous peine de
-  glyphes manquants. Le menu est
+- L'**UI** (`src/game/ui.rs`) est la surface `bevy_ui` du projet : un
+  compteur « `Minerai : N` » en haut à gauche et un menu plein écran. Les trois
+  pistes du menu sont des **boutons** de la librairie maison `src/ui/` (portée
+  de `../texture-shader`, voir `docs/plan-boutons.md`) : survol lissé, squash à
+  l'appui, pop à ressort, flash d'activation et **secousse de refus** quand la
+  piste n'est pas abordable (`InteractionDisabled`) ; l'achat part sur
+  `Activate`, pas sur un relâchement annulé. La librairie joue des **bips
+  synthétisés en mémoire** (aucun fichier audio). La seule ressource du projet
+  est la **police** `assets/fonts/NotoSansMono-Regular.ttf` (monospace lissée,
+  pas une police pixel) ; si elle manque, `UiFont` retombe sur la police par
+  défaut embarquée dans Bevy. Les textes restent **ASCII** (`U+0020..=U+007E`,
+  `Degat laser`, `Ameliorations`), sous peine de glyphes manquants. Le menu est
   **mutuellement exclusif** avec la carte (l'un ferme l'autre) et, comme elle,
   **verrouille les commandes** tant qu'il est ouvert (le monde continue de
   tourner). Il **n'existe que ouvert** (créé à `Tab`, désinséré à la fermeture),
@@ -116,9 +122,11 @@
   HUD s'afficherait dans son viewport.
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
-- **Aucun fichier d'asset.** Tous les visuels sont des placeholders procéduraux
-  (`Mesh2d` + `MeshMaterial2d<ColorMaterial>`, `src/game/visuals.rs`) et
-  il n'y a **pas d'audio**.
+- **Un seul fichier d'asset** : la police
+  `assets/fonts/NotoSansMono-Regular.ttf` de l'UI. Tous les autres visuels sont
+  des placeholders procéduraux (`Mesh2d` + `MeshMaterial2d<ColorMaterial>`,
+  `src/game/visuals.rs`) ; il n'y a **aucun fichier audio** (les SFX de bouton
+  sont synthétisés en mémoire par `src/ui/sfx.rs`).
 
 Le projet a d'abord été un prototype **lockstep multijoueur** (`client` /
 `server` / `shared`) : les deux crates serveur et tout le code réseau ont été

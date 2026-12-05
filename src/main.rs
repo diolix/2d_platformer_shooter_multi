@@ -16,6 +16,7 @@ pub mod game;
 mod input;
 mod physics;
 mod profile;
+pub mod ui;
 pub mod utils;
 
 fn main() {
@@ -83,11 +84,20 @@ mod tests {
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
             .init_asset::<bevy_hanabi::EffectAsset>()
+            // `UiPlugin::load_font` charge un `Font` : le type doit être
+            // initialisé même si aucun `TextPlugin` (donc aucun loader `.ttf`)
+            // n'est présent en headless.
+            .init_asset::<bevy::text::Font>()
             .add_plugins(PhysicsPlugin {
                 show_debug_gizmo: false,
             })
             .add_plugins(GameCameraPlugin)
             .add_plugins(GamePlugin)
+            // `UiPlugin` installe `SfxPlugin`, qui ajoute
+            // `play_queued_audio_system` : ce système exige les ressources
+            // d'`AudioPlugin` (`AudioOutput`, `GlobalVolume`...). Sans lui, ce
+            // test headless paniquerait sur ressource manquante.
+            .add_plugins(bevy::audio::AudioPlugin::default())
             .init_resource::<LocalInput>()
             .init_resource::<LocalPlayerProfile>()
             // `InputPlugin` n'est pas dans `MinimalPlugins` : on pose les

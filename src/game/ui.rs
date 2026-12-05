@@ -1,10 +1,6 @@
 //! Les deux surfaces d'UI ajoutées par l'économie : le **compteur de minerai**
 //! et le **menu d'améliorations**.
 //!
-//! C'est la première UI `bevy_ui` du projet (l'agrégat `ui` était déjà compilé
-//! mais inutilisé). Elle ne charge **aucun fichier d'asset** : la police est
-//! celle par défaut, embarquée dans Bevy (`default_font`).
-//!
 //! - Le compteur est un nœud de texte en haut à gauche, permanent.
 //! - Le menu s'ouvre et se ferme avec `Tab` (lu dans `Update`, pas dans le pas
 //!   fixe). Il est **mutuellement exclusif** avec la carte : ouvrir le menu
@@ -17,12 +13,25 @@
 //! **désinséré** à la fermeture, donc ses lignes ne captent jamais un clic de
 //! tir quand le jeu tourne. Le compteur, lui, est marqué [`Pickable::IGNORE`] :
 //! il est dans le coin où l'on vise au clic gauche.
+//!
+//! Depuis l'intégration du widget bouton (`crate::ui`, voir
+//! `docs/plan-boutons.md`), chaque piste est un **bouton** animé et sonore :
+//! survol, enfoncement, pop à l'activation, et **secousse de refus** quand la
+//! piste n'est pas abordable (`InteractionDisabled`). L'achat part sur
+//! l'activation réelle (`Activate`), pas sur un simple relâchement.
 
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    ui::InteractionDisabled,
+    ui_widgets::{Activate, observe},
+};
 
-use crate::game::{
-    map::MapState,
-    upgrade::{Inventory, UpgradeKind},
+use crate::{
+    game::{
+        map::MapState,
+        upgrade::{Inventory, UpgradeKind},
+    },
+    ui::{self, UiFont, UiTheme},
 };
 
 pub struct UpgradeUiPlugin;
@@ -53,22 +62,20 @@ struct MineralsHud;
 #[derive(Debug, Component)]
 pub(crate) struct UpgradeMenuRoot;
 
-/// Ligne cliquable d'une piste : porte le texte et reçoit le clic.
+/// Racine d'une piste cliquable : porte le bouton, reçoit l'activation et
+/// l'état désactivé.
 #[derive(Debug, Component)]
 struct UpgradeRow(UpgradeKind);
 
 const HUD_FONT_SIZE: f32 = 18.;
 const TITLE_FONT_SIZE: f32 = 28.;
-const ROW_FONT_SIZE: f32 = 20.;
 
-/// Titre du menu. **ASCII pur** : la police par défaut embarquée dans Bevy
-/// (`FiraMono-subset.ttf`) ne couvre que `U+0020..=U+007E`, donc « Améliorations »
-/// s'afficherait sans les `é`. Même règle pour tous les textes ci-dessous
-/// (voir le test `rendered_strings_are_ascii`).
+/// Titre du menu. **ASCII pur** : la police chargée (`NotoSansMono`) et le repli
+/// embarqué restent volontairement limités aux textes ASCII, comme tous les
+/// libellés du projet.
 const MENU_TITLE: &str = "Ameliorations";
 
 const TEXT_COLOR: Color = Color::WHITE;
-const ROW_BACKGROUND: Color = Color::srgba(0.15, 0.17, 0.22, 0.9);
 const MENU_BACKGROUND: Color = Color::srgba(0.03, 0.04, 0.06, 0.85);
 
 fn minerals_label(minerals: u32) -> String {
@@ -111,6 +118,8 @@ pub(crate) fn toggle_upgrade_menu(
     mut state: ResMut<UpgradeMenuState>,
     mut map: ResMut<MapState>,
     inventory: Res<Inventory>,
+    theme: Res<UiTheme>,
+    font: Res<UiFont>,
     q_menu: Query<Entity, With<UpgradeMenuRoot>>,
     mut commands: Commands,
 ) {
@@ -122,7 +131,7 @@ pub(crate) fn toggle_upgrade_menu(
 
     if state.open {
         map.open = false;
-        spawn_menu(&mut commands, &inventory);
+        spawn_menu(&mut commands, &inventory, &theme, &font);
     } else {
         for entity in &q_menu {
             commands.entity(entity).despawn();
@@ -130,7 +139,7 @@ pub(crate) fn toggle_upgrade_menu(
     }
 }
 
-fn spawn_menu(commands: &mut Commands, inventory: &Inventory) {
+fn spawn_menu(commands: &mut Commands, inventory: &Inventory, theme: &UiTheme, font: &UiFont) {
     commands
         .spawn((
             UpgradeMenuRoot,
@@ -158,30 +167,23 @@ fn spawn_menu(commands: &mut Commands, inventory: &Inventory) {
             ));
 
             for kind in UpgradeKind::ALL {
-                parent
-                    .spawn((
-                        UpgradeRow(kind),
-                        Text::new(row_label(inventory, kind)),
-                        TextFont {
-                            font_size: FontSize::Px(ROW_FONT_SIZE),
-                            ..default()
-                        },
-                        TextColor(TEXT_COLOR),
-                        Node {
-                            padding: UiRect::all(Val::Px(8.)),
-                            ..default()
-                        },
-                        BackgroundColor(ROW_BACKGROUND),
-                    ))
-                    .observe(on_upgrade_row_click);
+                let mut row = parent.spawn((
+                    UpgradeRow(kind),
+                    ui::button(theme, font, &row_label(inventory, kind)),
+                    observe(on_upgrade_row_click),
+                ));
+                // Piste non abordable : bouton inerte qui secoue au clic.
+                if !inventory.can_afford(kind) {
+                    row.insert(InteractionDisabled);
+                }
             }
         });
 }
 
-/// Achète la piste de la ligne cliquée. Un clic sans solde suffisant ne fait
-/// rien (`Inventory::buy` renvoie `false`).
+/// Achète la piste du bouton activé. Un clic sans solde suffisant ne fait rien
+/// (`Inventory::buy` renvoie `false`) ; le bouton est alors désactivé et secoue.
 fn on_upgrade_row_click(
-    event: On<PointerClick>,
+    event: On<Activate>,
     q_row: Query<&UpgradeRow>,
     mut inventory: ResMut<Inventory>,
 ) {
@@ -192,12 +194,19 @@ fn on_upgrade_row_click(
     inventory.buy(row.0);
 }
 
-/// Rafraîchit le compteur et les lignes quand l'inventaire change (gain de
-/// minerai, achat d'un niveau).
+/// Rafraîchit le compteur, le libellé des lignes et leur état désactivé quand
+/// l'inventaire change (gain de minerai, achat d'un niveau).
+///
+/// Le libellé vit sur un **petit-enfant** de la racine (`root -> Label -> Text`,
+/// bâti par [`crate::ui::button`]) : on descend l'arbre pour le retrouver.
+#[allow(clippy::type_complexity)]
 fn sync_inventory_ui(
     inventory: Res<Inventory>,
-    mut q_hud: Query<&mut Text, (With<MineralsHud>, Without<UpgradeRow>)>,
-    mut q_row: Query<(&UpgradeRow, &mut Text), Without<MineralsHud>>,
+    mut commands: Commands,
+    mut q_hud: Query<&mut Text, With<MineralsHud>>,
+    q_rows: Query<(Entity, &UpgradeRow, &Children, Has<InteractionDisabled>)>,
+    q_children: Query<&Children>,
+    mut q_text: Query<&mut Text, Without<MineralsHud>>,
 ) {
     if !inventory.is_changed() {
         return;
@@ -207,9 +216,45 @@ fn sync_inventory_ui(
         text.0 = minerals_label(inventory.minerals());
     }
 
-    for (row, mut text) in &mut q_row {
-        text.0 = row_label(&inventory, row.0);
+    for (entity, row, children, disabled) in &q_rows {
+        let label = row_label(&inventory, row.0);
+        for child in children.iter() {
+            let Ok(grandchildren) = q_children.get(child) else {
+                continue;
+            };
+            for grandchild in grandchildren.iter() {
+                if let Ok(mut text) = q_text.get_mut(grandchild) {
+                    text.0 = label.clone();
+                }
+            }
+        }
+
+        // Bascule l'état désactivé : les minerais montent, donc un bouton peut
+        // redevenir abordable.
+        match (inventory.can_afford(row.0), disabled) {
+            (true, true) => {
+                commands.entity(entity).remove::<InteractionDisabled>();
+            }
+            (false, false) => {
+                commands.entity(entity).insert(InteractionDisabled);
+            }
+            _ => {}
+        }
     }
+}
+
+/// Vrai si `entity` est le `Text` du label d'une racine de bouton. Exposé pour
+/// le test de forme de l'arbre.
+#[cfg(test)]
+fn label_text_is_descendant(root: Entity, world: &World) -> bool {
+    let Some(children) = world.get::<Children>(root) else {
+        return false;
+    };
+    children.iter().any(|child| {
+        world
+            .get::<Children>(child)
+            .is_some_and(|gc| gc.iter().any(|g| world.get::<Text>(g).is_some()))
+    })
 }
 
 #[cfg(test)]
@@ -217,7 +262,7 @@ mod tests {
     use super::*;
 
     /// Tous les textes affichés doivent tenir dans le sous-ensemble ASCII de la
-    /// police embarquée, sans quoi ils s'afficheraient avec des trous.
+    /// police, sans quoi ils s'afficheraient avec des trous.
     #[test]
     fn rendered_strings_are_ascii() {
         let inventory = Inventory::default();
@@ -236,6 +281,23 @@ mod tests {
         }
     }
 
+    /// Le widget bouton bâtit `root -> Label -> Text` : `sync_inventory_ui` en
+    /// dépend pour retrouver le libellé à rafraîchir.
+    #[test]
+    fn button_tree_exposes_the_label_text() {
+        let mut world = World::new();
+        let theme = UiTheme::default();
+        let font = UiFont::default();
+        let root = world
+            .spawn(ui::button(&theme, &font, "Test"))
+            .id();
+
+        assert!(
+            label_text_is_descendant(root, &world),
+            "le Text du label doit être un descendant de la racine"
+        );
+    }
+
     /// Ouvrir le menu ferme la carte, et le fermer laisse la carte fermée : une
     /// seule surcouche à la fois.
     #[test]
@@ -245,6 +307,8 @@ mod tests {
             .init_resource::<UpgradeMenuState>()
             .init_resource::<MapState>()
             .init_resource::<Inventory>()
+            .init_resource::<UiTheme>()
+            .init_resource::<UiFont>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_systems(Update, toggle_upgrade_menu);
 
