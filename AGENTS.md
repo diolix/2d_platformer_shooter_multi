@@ -31,13 +31,16 @@
   **secoue** quand même
   (`EXPLOSION_EJECTION_INTENSITY`) : immortel n'est pas inerte.
 - Le joueur a **deux armes**, à munitions illimitées, changées à la **molette**
-  (`src/game/weapon/`) : le **lance-grenades** (projectile explosif, particules
-  Hanabi), actif au spawn, et le **laser**. Aucun pickup d'arme, et **aucun
-  repère d'arme à l'écran** : on reconnaît l'arme active à ce qu'elle tire. Le
-  tir n'a **pas de visuel d'arme** : seule la grenade part ou le faisceau
-  s'allume, sans canon dessiné. Un cran de molette est lu dans `Update` (et non
-  dans le pas fixe) : `AccumulatedMouseScroll` est remis à zéro à chaque frame de
-  rendu, un cran lu depuis `FixedUpdate` pourrait tomber dans le vide.
+  (`src/game/weapon/`) : le **laser**, **seule arme au spawn**, et le
+  **lance-grenades** (projectile explosif, particules Hanabi), **verrouillé** au
+  départ : il faut acheter le nœud « lance-grenades » du graphe d'améliorations
+  pour l'obtenir (voir plus bas). Tant qu'il est verrouillé, un cran de molette
+  ne change rien. Aucun pickup d'arme, et **aucun repère d'arme à l'écran** : on
+  reconnaît l'arme active à ce qu'elle tire. Le tir n'a **pas de visuel
+  d'arme** : seule la grenade part ou le faisceau s'allume, sans canon dessiné.
+  Un cran de molette est lu dans `Update` (et non dans le pas fixe) :
+  `AccumulatedMouseScroll` est remis à zéro à chaque frame de rendu, un cran lu
+  depuis `FixedUpdate` pourrait tomber dans le vide.
 - Le **laser** (`src/game/weapon/laser.rs`) est un faisceau **continu à courte
   portée** (`LASER_RANGE`), qui s'arrête au **premier obstacle** — la planète
   comme un rocher le bloquent, on ne mine pas à travers. Tant qu'il touche un
@@ -114,30 +117,41 @@
   minerai** par astéroïde détruit (laser comme grenade), crédité une seule fois
   sur la **transition** des PV vers zéro (deux explosions dans la même frame ne
   comptent pas double). Le menu d'améliorations (`Tab`) dépense ce minerai sur
-  **trois pistes indépendantes** — **dégât laser** (multiplie
+  un **graphe de nœuds** (`SkillNode`) : la racine `Vaisseau` est possédée
+  d'office et trois branches en partent — **dégât laser** (multiplie
   `LASER_BREAK_PER_SECOND`, `+20 %` par niveau), **fuel jetpack** (capacité
-  `+25` par niveau) et **dégât grenade** (`EXPLOSION_DAMAGE`, `+1` par niveau).
-  Le `n`-ième niveau coûte `n` minerais. La progression vit **en mémoire** : pas
-  de sauvegarde, un lancement neuf repart à zéro.
+  `+25` par niveau) et **lance-grenades** (déblocage de l'arme, `1` niveau, coût
+  fixe `GRENADE_UNLOCK_COST = 3`). Le nœud **dégât grenade**
+  (`EXPLOSION_DAMAGE`, `+1` par niveau) est **verrouillé** tant que le
+  lance-grenades n'est pas débloqué : **tous** les prérequis d'un nœud doivent
+  avoir au moins `1` niveau (`prereqs_met`), et un achat refusé ne touche à
+  rien. Le `n`-ième niveau d'une piste illimitée coûte `n` minerais. La
+  progression vit **en mémoire** : pas de sauvegarde, un lancement neuf repart à
+  zéro.
 - L'**UI** (`src/game/ui.rs`) est la surface `bevy_ui` du projet : un
-  compteur « `Minerai : N` » en haut à gauche et un menu plein écran. Les trois
-  pistes du menu sont des **boutons** de la librairie maison `src/ui/` (portée
-  de `../texture-shader`, voir `docs/plan-boutons.md`) : survol lissé, squash à
-  l'appui, pop à ressort, flash d'activation et **secousse de refus** quand la
-  piste n'est pas abordable (`InteractionDisabled`) ; l'achat part sur
-  `Activate`, pas sur un relâchement annulé. La librairie joue des **bips
-  synthétisés en mémoire** (aucun fichier audio). La seule ressource du projet
+  compteur « `Minerai : N` » en haut à gauche et un **graphe de nœuds** plein
+  écran. Les nœuds achetablent sont des **boutons** de la librairie maison
+  `src/ui/` (portée de `../texture-shader`, voir `docs/plan-boutons.md`) :
+  survol lissé, squash à l'appui, pop à ressort, flash d'activation et
+  **secousse de refus** quand le nœud est verrouillé, maxé ou trop cher
+  (`InteractionDisabled`) ; l'achat part sur `Activate`, pas sur un relâchement
+  annulé. Les nœuds sont reliés par des **arêtes** — de fins rectangles
+  `bevy_ui` positionnés en absolu autour du centre de l'écran et tournés par
+  `UiTransform.rotation`, `GlobalZIndex(-1)` pour passer sous les nœuds,
+  `Pickable::IGNORE` pour laisser le clic atteindre les nœuds — dont la couleur
+  dit si le prérequis est acquis. La librairie joue des **bips synthétisés en
+  mémoire** (aucun fichier audio). La seule ressource du projet
   est la **police** `assets/fonts/NotoSansMono-Regular.ttf` (monospace lissée,
   pas une police pixel) ; si elle manque, `UiFont` retombe sur la police par
   défaut embarquée dans Bevy. Les textes restent **ASCII** (`U+0020..=U+007E`,
-  `Degat laser`, `Ameliorations`), sous peine de glyphes manquants. Le menu est
-  **mutuellement exclusif** avec la carte (l'un ferme l'autre) et, comme elle,
-  **verrouille les commandes** tant qu'il est ouvert (le monde continue de
-  tourner). Il **n'existe que ouvert** (créé à `Tab`, désinséré à la fermeture),
-  donc ses lignes ne captent jamais un clic de tir ; le compteur, lui, est
-  `Pickable::IGNORE`. La caméra de jeu porte `IsDefaultUiCamera` : sans ce
-  marqueur, `bevy_ui` cible la caméra d'ordre le plus haut — la minimap — et le
-  HUD s'afficherait dans son viewport.
+  `Degat laser`, `Ameliorations`, `verrouille`), sous peine de glyphes
+  manquants. Le menu est **mutuellement exclusif** avec la carte (l'un ferme
+  l'autre) et, comme elle, **verrouille les commandes** tant qu'il est ouvert
+  (le monde continue de tourner). Il **n'existe que ouvert** (créé à `Tab`,
+  désinséré à la fermeture), donc ses nœuds ne captent jamais un clic de tir ;
+  le compteur, lui, est `Pickable::IGNORE`. La caméra de jeu porte
+  `IsDefaultUiCamera` : sans ce marqueur, `bevy_ui` cible la caméra d'ordre le
+  plus haut — la minimap — et le HUD s'afficherait dans son viewport.
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
 - **Un seul fichier d'asset** : la police

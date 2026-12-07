@@ -1,35 +1,48 @@
-//! Les deux surfaces d'UI ajoutées par l'économie : le **compteur de minerai**
-//! et le **menu d'améliorations**.
+//! Les deux surfaces d'UI de l'économie : le **compteur de minerai** et le
+//! **graphe d'améliorations**.
 //!
 //! - Le compteur est un nœud de texte en haut à gauche, permanent.
-//! - Le menu s'ouvre et se ferme avec `Tab` (lu dans `Update`, pas dans le pas
+//! - Le graphe s'ouvre et se ferme avec `Tab` (lu dans `Update`, pas dans le pas
 //!   fixe). Il est **mutuellement exclusif** avec la carte : ouvrir le menu
 //!   ferme la carte (`map::sync_overlay_cameras` règle alors les caméras).
 //! - Tant qu'une surcouche est ouverte, le joueur ne peut plus agir : la même
 //!   règle que la carte est appliquée à `input::update_local_input` et à la
 //!   molette (`weapon::handle_weapon_switch`).
 //!
-//! Le menu n'existe que lorsqu'il est ouvert : il est **créé** à l'ouverture et
-//! **désinséré** à la fermeture, donc ses lignes ne captent jamais un clic de
-//! tir quand le jeu tourne. Le compteur, lui, est marqué [`Pickable::IGNORE`] :
-//! il est dans le coin où l'on vise au clic gauche.
+//! # Le graphe, en `bevy_ui`
 //!
-//! Depuis l'intégration du widget bouton (`crate::ui`, voir
-//! `docs/plan-boutons.md`), chaque piste est un **bouton** animé et sonore :
-//! survol, enfoncement, pop à l'activation, et **secousse de refus** quand la
-//! piste n'est pas abordable (`InteractionDisabled`). L'achat part sur
-//! l'activation réelle (`Activate`), pas sur un simple relâchement.
+//! Le menu n'existe que lorsqu'il est ouvert : il est **créé** à l'ouverture et
+//! **désinséré** à la fermeture, donc ses nœuds ne captent jamais un clic de tir
+//! quand le jeu tourne. Le compteur, lui, est marqué [`Pickable::IGNORE`] : il
+//! est dans le coin où l'on vise au clic gauche.
+//!
+//! Chaque nœud du graphe est un **bouton** de la librairie maison
+//! (`crate::ui::button`, voir `docs/plan-boutons.md`) : survol lissé, squash à
+//! l'appui, pop à ressort, flash d'activation, **secousse de refus**
+//! (`InteractionDisabled`) et bips synthétisés. Il porte un marqueur
+//! [`SkillNodeButton`] et se positionne en absolu autour du centre de l'écran
+//! (voir [`node_offset`]) ; l'achat part sur `Activate`.
+//!
+//! Une **arête** est un rectangle fin (`Node` de `EDGE_THICKNESS` de haut)
+//! centré sur le milieu des deux nœuds et tourné par
+//! [`UiTransform::rotation`] : il est `Pickable::IGNORE` et passe sous les nœuds
+//! (`GlobalZIndex(-1)`). Sa couleur dit si le prérequis est acquis.
+//!
+//! Le graphe et la règle de déblocage vivent dans `game::upgrade` : ce module ne
+//! fait que les dessiner et acheter.
 
 use bevy::{
+    picking::Pickable,
     prelude::*,
-    ui::InteractionDisabled,
-    ui_widgets::{Activate, observe},
+    text::{FontSize, Justify, TextLayout},
+    ui::{GlobalZIndex, InteractionDisabled},
+    ui_widgets::Activate,
 };
 
 use crate::{
     game::{
         map::MapState,
-        upgrade::{Inventory, UpgradeKind},
+        upgrade::{Inventory, SkillNode},
     },
     ui::{self, UiFont, UiTheme},
 };
@@ -55,20 +68,40 @@ pub struct UpgradeMenuState {
 #[derive(Debug, Component)]
 struct MineralsHud;
 
-/// Marqueur de la racine du menu (le nœud plein écran désinséré à la fermeture).
+/// Marqueur de la racine du graphe (le nœud plein écran désinséré à la
+/// fermeture).
 ///
 /// `pub(crate)` : le type apparaît dans la signature de `toggle_upgrade_menu`,
 /// que la carte référence pour ordonner `sync_overlay_cameras`.
 #[derive(Debug, Component)]
 pub(crate) struct UpgradeMenuRoot;
 
-/// Racine d'une piste cliquable : porte le bouton, reçoit l'activation et
-/// l'état désactivé.
+/// Un nœud achetable du graphe : porte le bouton et reçoit l'activation.
 #[derive(Debug, Component)]
-struct UpgradeRow(UpgradeKind);
+struct SkillNodeButton(SkillNode);
+
+/// Une arête du graphe, ancrée sur son **prérequis** (l'extrémité « source »).
+/// Sa couleur suit la satisfaction de ce prérequis.
+#[derive(Debug, Component)]
+struct SkillEdge(SkillNode);
 
 const HUD_FONT_SIZE: f32 = 18.;
 const TITLE_FONT_SIZE: f32 = 28.;
+
+/// Largeur d'un nœud, en pixels logiques. Assez large pour le libellé et le
+/// statut sur deux lignes (voir [`node_label`]).
+const NODE_WIDTH: f32 = 230.;
+/// Hauteur d'un nœud, en pixels logiques.
+const NODE_HEIGHT: f32 = 66.;
+/// Épaisseur d'une arête, en pixels logiques.
+const EDGE_THICKNESS: f32 = 3.;
+
+/// Arête dont le prérequis est acquis.
+const EDGE_ACTIVE: Color = Color::srgb(0.55, 0.75, 0.95);
+/// Arête dont le prérequis n'est pas encore acheté.
+const EDGE_LOCKED: Color = Color::srgb(0.20, 0.22, 0.28);
+/// Fond du nœud racine (toujours possédé).
+const ROOT_BACKGROUND: Color = Color::srgb(0.22, 0.30, 0.45);
 
 /// Titre du menu. **ASCII pur** : la police chargée (`NotoSansMono`) et le repli
 /// embarqué restent volontairement limités aux textes ASCII, comme tous les
@@ -82,13 +115,53 @@ fn minerals_label(minerals: u32) -> String {
     format!("Minerai : {minerals}")
 }
 
-fn row_label(inventory: &Inventory, kind: UpgradeKind) -> String {
-    format!(
-        "{} - niveau {} (prochain : {} minerai)",
-        kind.label(),
-        inventory.level(kind),
-        inventory.cost(kind),
-    )
+/// Position du **centre** d'un nœud, en pixels logiques, relative au centre de
+/// l'écran (l'axe Y descend).
+///
+/// Le graphe est un petit arbre : la racine en haut, trois branches sous elle,
+/// et `Degat grenade` sous `Lance-grenades`. Layout fixe — la seule raison d'être
+/// de ces nombres est de laisser les arêtes lisibles ; ils sont un point de
+/// réglage visuel.
+fn node_offset(node: SkillNode) -> Vec2 {
+    match node {
+        SkillNode::Vaisseau => Vec2::new(0., -190.),
+        SkillNode::LaserDamage => Vec2::new(-260., -40.),
+        SkillNode::JetpackFuel => Vec2::new(0., -40.),
+        SkillNode::GrenadeUnlock => Vec2::new(260., -40.),
+        SkillNode::GrenadeDamage => Vec2::new(260., 100.),
+    }
+}
+
+/// Milieu, longueur et angle (radians, écran Y vers le bas) de l'arête
+/// `from -> to`. Pure, testable.
+fn edge_geometry(from: SkillNode, to: SkillNode) -> (Vec2, f32, f32) {
+    let a = node_offset(from);
+    let b = node_offset(to);
+    let delta = b - a;
+    (a + delta * 0.5, delta.length(), delta.y.atan2(delta.x))
+}
+
+/// Libellé d'un nœud : nom sur la première ligne, statut sur la seconde.
+///
+/// **ASCII pur** (voir [`SkillNode::label`]).
+fn node_label(inventory: &Inventory, node: SkillNode) -> String {
+    if node == SkillNode::Vaisseau {
+        return format!("{}\nracine", node.label());
+    }
+
+    let status = if !inventory.prereqs_met(node) {
+        "verrouille".to_string()
+    } else if inventory.is_maxed(node) {
+        format!("niv {} MAX", inventory.level(node))
+    } else {
+        format!(
+            "niv {} cout {}",
+            inventory.level(node),
+            inventory.cost(node)
+        )
+    };
+
+    format!("{}\n{status}", node.label())
 }
 
 /// Compteur permanent, en haut à gauche (la minimap occupe le haut à droite).
@@ -139,6 +212,8 @@ pub(crate) fn toggle_upgrade_menu(
     }
 }
 
+/// Bâtit le graphe complet : un titre, une arête par prérequis, un nœud par
+/// entrée de [`SkillNode::ALL`].
 fn spawn_menu(commands: &mut Commands, inventory: &Inventory, theme: &UiTheme, font: &UiFont) {
     commands
         .spawn((
@@ -147,55 +222,167 @@ fn spawn_menu(commands: &mut Commands, inventory: &Inventory, theme: &UiTheme, f
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.),
                 height: Val::Percent(100.),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: Val::Px(8.),
                 ..default()
             },
             BackgroundColor(MENU_BACKGROUND),
         ))
         .with_children(|parent| {
+            // Titre, plaqué en haut et centré horizontalement.
             parent.spawn((
                 Text::new(MENU_TITLE),
                 TextFont {
+                    font: font.source.clone(),
                     font_size: FontSize::Px(TITLE_FONT_SIZE),
+                    font_smoothing: font.smoothing,
                     ..default()
                 },
                 TextColor(TEXT_COLOR),
+                TextLayout::justify(Justify::Center),
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(20.),
+                    width: Val::Percent(100.),
+                    ..default()
+                },
                 Pickable::IGNORE,
             ));
 
-            for kind in UpgradeKind::ALL {
-                let mut row = parent.spawn((
-                    UpgradeRow(kind),
-                    ui::button(theme, font, &row_label(inventory, kind)),
-                    observe(on_upgrade_row_click),
-                ));
-                // Piste non abordable : bouton inerte qui secoue au clic.
-                if !inventory.can_afford(kind) {
-                    row.insert(InteractionDisabled);
+            // Arêtes d'abord : elles passent sous les nœuds (`GlobalZIndex(-1)`).
+            for node in SkillNode::ALL {
+                for &prereq in node.prereqs() {
+                    spawn_edge(parent, inventory, prereq, node);
                 }
+            }
+
+            // Puis les nœuds.
+            for node in SkillNode::ALL {
+                spawn_node(parent, inventory, theme, font, node);
             }
         });
 }
 
-/// Achète la piste du bouton activé. Un clic sans solde suffisant ne fait rien
+/// Une arête : un rectangle fin tourné vers l'enfant, coloré selon que le
+/// prérequis est acquis.
+fn spawn_edge(
+    parent: &mut ChildSpawnerCommands,
+    inventory: &Inventory,
+    from: SkillNode,
+    to: SkillNode,
+) {
+    let (mid, length, angle) = edge_geometry(from, to);
+    let mut transform = UiTransform::from_rotation(Rot2::radians(angle));
+    transform.translation = Val2::px(mid.x - length * 0.5, mid.y - EDGE_THICKNESS * 0.5);
+
+    let color = if inventory.level(from) >= 1 {
+        EDGE_ACTIVE
+    } else {
+        EDGE_LOCKED
+    };
+
+    parent.spawn((
+        SkillEdge(from),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(50.),
+            top: Val::Percent(50.),
+            width: Val::Px(length),
+            height: Val::Px(EDGE_THICKNESS),
+            ..default()
+        },
+        transform,
+        BackgroundColor(color),
+        GlobalZIndex(-1),
+        // Le pointeur doit atteindre les nœuds, pas l'arête qui les traverse.
+        Pickable::IGNORE,
+    ));
+}
+
+/// Un nœud du graphe : bouton achetable, sauf la racine qui est un simple
+/// panneau possédé.
+fn spawn_node(
+    parent: &mut ChildSpawnerCommands,
+    inventory: &Inventory,
+    theme: &UiTheme,
+    font: &UiFont,
+    node: SkillNode,
+) {
+    let offset = node_offset(node);
+    let transform =
+        UiTransform::from_translation(Val2::px(offset.x - NODE_WIDTH * 0.5, offset.y - NODE_HEIGHT * 0.5));
+
+    let label = node_label(inventory, node);
+
+    let node_style = Node {
+        position_type: PositionType::Absolute,
+        left: Val::Percent(50.),
+        top: Val::Percent(50.),
+        width: Val::Px(NODE_WIDTH),
+        height: Val::Px(NODE_HEIGHT),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        padding: UiRect::axes(Val::Px(8.), Val::Px(4.)),
+        border: UiRect::all(Val::Px(theme.button_border)),
+        ..default()
+    };
+
+    if node == SkillNode::Vaisseau {
+        parent.spawn((
+            node_style,
+            transform,
+            BackgroundColor(ROOT_BACKGROUND),
+            BorderColor::all(theme.border),
+            GlobalZIndex(0),
+            Pickable::IGNORE,
+            children![(
+                Text::new(label),
+                TextFont {
+                    font: font.source.clone(),
+                    font_size: FontSize::Px(theme.font_size),
+                    font_smoothing: font.smoothing,
+                    ..default()
+                },
+                TextColor(theme.text),
+                TextLayout::justify(Justify::Center),
+                Pickable::IGNORE,
+            )],
+        ));
+        return;
+    }
+
+    let mut entity = parent.spawn((
+        ui::button(theme, font, &label),
+        SkillNodeButton(node),
+        transform,
+        GlobalZIndex(0),
+    ));
+    // Remplace le `Node` du widget (tailles minimales en flux) par un nœud
+    // absolu du graphe.
+    entity.insert(node_style);
+    entity.observe(on_skill_node_click);
+
+    // Nœud non abordable (verrouillé, maxé ou trop cher) : bouton inerte qui
+    // secoue au clic.
+    if !inventory.can_afford(node) {
+        entity.insert(InteractionDisabled);
+    }
+}
+
+/// Achète le nœud du bouton activé. Un clic sans condition remplie ne fait rien
 /// (`Inventory::buy` renvoie `false`) ; le bouton est alors désactivé et secoue.
-fn on_upgrade_row_click(
+fn on_skill_node_click(
     event: On<Activate>,
-    q_row: Query<&UpgradeRow>,
+    q_node: Query<&SkillNodeButton>,
     mut inventory: ResMut<Inventory>,
 ) {
-    let Ok(row) = q_row.get(event.entity) else {
+    let Ok(button) = q_node.get(event.entity) else {
         return;
     };
 
-    inventory.buy(row.0);
+    inventory.buy(button.0);
 }
 
-/// Rafraîchit le compteur, le libellé des lignes et leur état désactivé quand
-/// l'inventaire change (gain de minerai, achat d'un niveau).
+/// Rafraîchit le compteur, le libellé des nœuds, leur état désactivé et la
+/// couleur des arêtes quand l'inventaire change (gain de minerai, achat).
 ///
 /// Le libellé vit sur un **petit-enfant** de la racine (`root -> Label -> Text`,
 /// bâti par [`crate::ui::button`]) : on descend l'arbre pour le retrouver.
@@ -204,9 +391,10 @@ fn sync_inventory_ui(
     inventory: Res<Inventory>,
     mut commands: Commands,
     mut q_hud: Query<&mut Text, With<MineralsHud>>,
-    q_rows: Query<(Entity, &UpgradeRow, &Children, Has<InteractionDisabled>)>,
+    q_nodes: Query<(Entity, &SkillNodeButton, &Children, Has<InteractionDisabled>)>,
     q_children: Query<&Children>,
     mut q_text: Query<&mut Text, Without<MineralsHud>>,
+    mut q_edges: Query<(&SkillEdge, &mut BackgroundColor)>,
 ) {
     if !inventory.is_changed() {
         return;
@@ -216,8 +404,8 @@ fn sync_inventory_ui(
         text.0 = minerals_label(inventory.minerals());
     }
 
-    for (entity, row, children, disabled) in &q_rows {
-        let label = row_label(&inventory, row.0);
+    for (entity, node, children, disabled) in &q_nodes {
+        let label = node_label(&inventory, node.0);
         for child in children.iter() {
             let Ok(grandchildren) = q_children.get(child) else {
                 continue;
@@ -229,9 +417,9 @@ fn sync_inventory_ui(
             }
         }
 
-        // Bascule l'état désactivé : les minerais montent, donc un bouton peut
-        // redevenir abordable.
-        match (inventory.can_afford(row.0), disabled) {
+        // Bascule l'état désactivé : les minerais montent (et un prérequis se
+        // paie), donc un nœud peut redevenir abordable.
+        match (inventory.can_afford(node.0), disabled) {
             (true, true) => {
                 commands.entity(entity).remove::<InteractionDisabled>();
             }
@@ -240,6 +428,14 @@ fn sync_inventory_ui(
             }
             _ => {}
         }
+    }
+
+    for (edge, mut color) in &mut q_edges {
+        color.0 = if inventory.level(edge.0) >= 1 {
+            EDGE_ACTIVE
+        } else {
+            EDGE_LOCKED
+        };
     }
 }
 
@@ -272,13 +468,30 @@ mod tests {
             minerals_label(0).is_ascii(),
             "le compteur doit rester ASCII"
         );
-        for kind in UpgradeKind::ALL {
+        for node in SkillNode::ALL {
             assert!(
-                row_label(&inventory, kind).is_ascii(),
-                "la ligne {:?} doit rester ASCII",
-                kind
+                node_label(&inventory, node).is_ascii(),
+                "le libellé {node:?} doit rester ASCII"
             );
         }
+    }
+
+    /// Un nœud verrouillé annonce `verrouille` ; une fois son prérequis payé, il
+    /// annonce son coût.
+    #[test]
+    fn locked_nodes_say_so_and_unlock_shows_the_price() {
+        let mut inventory = Inventory::default();
+        assert!(
+            node_label(&inventory, SkillNode::GrenadeDamage).contains("verrouille"),
+            "Degat grenade doit être annoncé verrouillé tant que l'arme n'est pas débloquée"
+        );
+
+        inventory.add_minerals(100);
+        inventory.buy(SkillNode::GrenadeUnlock);
+        assert!(
+            node_label(&inventory, SkillNode::GrenadeDamage).contains("cout"),
+            "après déblocage, Degat grenade doit annoncer son coût"
+        );
     }
 
     /// Le widget bouton bâtit `root -> Label -> Text` : `sync_inventory_ui` en
@@ -296,6 +509,45 @@ mod tests {
             label_text_is_descendant(root, &world),
             "le Text du label doit être un descendant de la racine"
         );
+    }
+
+    /// Le graphe contient un bouton par nœud achetable (la racine n'en a pas) et
+    /// une arête par prérequis.
+    #[test]
+    fn the_menu_spawns_a_button_per_node_and_an_edge_per_prereq() {
+        let mut world = World::new();
+        let theme = UiTheme::default();
+        let font = UiFont::default();
+        let inventory = Inventory::default();
+
+        let mut commands = world.commands();
+        spawn_menu(&mut commands, &inventory, &theme, &font);
+        world.flush();
+
+        let buttons = world.query::<&SkillNodeButton>().iter(&world).count();
+        assert_eq!(
+            buttons,
+            SkillNode::ALL.len() - 1,
+            "un bouton par nœud, sauf la racine"
+        );
+
+        let edges = world.query::<&SkillEdge>().iter(&world).count();
+        let expected: usize = SkillNode::ALL.iter().map(|node| node.prereqs().len()).sum();
+        assert_eq!(edges, expected, "une arête par prérequis");
+    }
+
+    /// L'arête `Lance-grenades -> Degat grenade` est verticale : les deux nœuds
+    /// partagent la même abscisse.
+    #[test]
+    fn the_grenade_damage_edge_is_vertical() {
+        let (mid, length, angle) =
+            edge_geometry(SkillNode::GrenadeUnlock, SkillNode::GrenadeDamage);
+        assert!(length > 0.);
+        assert!(
+            (angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
+            "l'arête doit pointer vers le bas (angle {angle})"
+        );
+        assert!((mid.x - node_offset(SkillNode::GrenadeUnlock).x).abs() < 1e-3);
     }
 
     /// Ouvrir le menu ferme la carte, et le fermer laisse la carte fermée : une

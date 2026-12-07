@@ -775,13 +775,13 @@ mod tests {
     /// sol, le joueur recharge au-delà de la capacité de base.
     #[test]
     fn fuel_upgrade_raises_the_tank_capacity() {
-        use crate::game::upgrade::{Inventory, UpgradeKind};
+        use crate::game::upgrade::{Inventory, SkillNode};
 
         let mut app = jetpack_app();
         {
             let mut inventory = app.world_mut().resource_mut::<Inventory>();
             inventory.add_minerals(1);
-            assert!(inventory.buy(UpgradeKind::Fuel));
+            assert!(inventory.buy(SkillNode::JetpackFuel));
         }
 
         app.world_mut().spawn((

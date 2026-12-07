@@ -6,7 +6,9 @@ use bevy::{input::mouse::AccumulatedMouseScroll, prelude::*};
 use crate::{
     game::{
         explosion::EXPLOSION_DAMAGE, map::MapState, player::Player, projectile::spawn_grenade,
-        ui::UpgradeMenuState, upgrade::Inventory, visuals::Visuals,
+        ui::UpgradeMenuState,
+        upgrade::Inventory,
+        visuals::Visuals,
     },
     input::LocalInput,
 };
@@ -51,16 +53,19 @@ impl Plugin for WeaponPlugin {
 
 /// Arme active du joueur.
 ///
-/// Le changement se fait à la molette (`handle_weapon_switch`) ; il n'y a
-/// volontairement **aucun repère à l'écran** : on reconnaît l'arme à ce qu'elle
-/// tire (grenade ou faisceau).
+/// Le joueur démarre avec le **laser** seul : le lance-grenades est un nœud à
+/// acheter dans le graphe (`SkillNode::GrenadeUnlock`), ce qui explique le
+/// `#[default]` sur [`WeaponKind::Laser`]. Le changement se fait ensuite à la
+/// molette (`handle_weapon_switch`) ; il n'y a volontairement **aucun repère à
+/// l'écran** : on reconnaît l'arme à ce qu'elle tire (grenade ou faisceau).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum WeaponKind {
-    /// Lance-grenades : projectile explosif, à cadence `SHOOT_TIMER`.
+    /// Laser : faisceau continu à courte portée (voir `laser`). Départ du jeu,
+    /// et seule arme tant que le lance-grenades n'est pas débloqué.
     #[default]
-    Grenade,
-    /// Laser : faisceau continu à courte portée (voir `laser`).
     Laser,
+    /// Lance-grenades : projectile explosif, à cadence `SHOOT_TIMER`.
+    Grenade,
 }
 
 impl WeaponKind {
@@ -97,12 +102,19 @@ fn on_player_spawn(event: On<Add<Player>>, visuals: Res<Visuals>, mut commands: 
 fn handle_weapon_switch(
     map: Res<MapState>,
     menu: Res<UpgradeMenuState>,
+    inventory: Res<Inventory>,
     scroll: Res<AccumulatedMouseScroll>,
     mut q_player: Query<&mut Weapon, With<Player>>,
 ) {
     // Carte ou menu ouvert : le joueur ne peut plus agir (même règle que
     // `input`), un cran de molette ne doit donc pas changer l'arme en douce.
     if map.open || menu.open || scroll.delta.y == 0. {
+        return;
+    }
+
+    // Lance-grenades verrouillé (`SkillNode::GrenadeUnlock` non acheté) : le
+    // laser est la seule arme, un cran de molette ne fait rien.
+    if !inventory.grenade_unlocked() {
         return;
     }
 
@@ -174,12 +186,14 @@ fn handle_shoot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::upgrade::SkillNode;
 
     fn switch_app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<MapState>()
             .init_resource::<UpgradeMenuState>()
+            .init_resource::<Inventory>()
             .init_resource::<AccumulatedMouseScroll>()
             .add_systems(Update, handle_weapon_switch);
         app
@@ -197,25 +211,57 @@ mod tests {
             .delta = Vec2::new(0., y);
     }
 
-    /// Un cran de molette dans un sens change d'arme, dans l'autre revient.
+    fn weapon_kind(app: &App, player: Entity) -> WeaponKind {
+        app.world().get::<Weapon>(player).unwrap().kind
+    }
+
+    /// Débloque le lance-grenades via le graphe (nœud `Lance-grenades`).
+    fn unlock_grenade(app: &mut App) {
+        let mut inventory = app.world_mut().resource_mut::<Inventory>();
+        inventory.add_minerals(100);
+        assert!(inventory.buy(SkillNode::GrenadeUnlock));
+    }
+
+    /// Le joueur démarre au laser : c'est la seule arme tant que le
+    /// lance-grenades n'est pas débloqué.
     #[test]
-    fn mouse_wheel_switches_the_weapon() {
+    fn a_new_player_holds_only_the_laser() {
+        let mut app = switch_app();
+        let player = spawn_player(&mut app);
+        assert_eq!(weapon_kind(&app, player), WeaponKind::Laser);
+    }
+
+    /// Molette inerte tant que le lance-grenades n'est pas débloqué : le laser
+    /// reste l'arme active quel que soit le sens du cran.
+    #[test]
+    fn the_locked_grenade_freezes_the_switch() {
         let mut app = switch_app();
         let player = spawn_player(&mut app);
 
         scroll(&mut app, 1.);
         app.update();
         assert_eq!(
-            app.world().get::<Weapon>(player).unwrap().kind,
-            WeaponKind::Laser
+            weapon_kind(&app, player),
+            WeaponKind::Laser,
+            "la molette a changé d'arme alors que la grenade est verrouillée"
         );
+    }
+
+    /// Une fois le lance-grenades débloqué, un cran de molette dans un sens
+    /// change d'arme, dans l'autre revient.
+    #[test]
+    fn mouse_wheel_switches_the_weapon_once_unlocked() {
+        let mut app = switch_app();
+        let player = spawn_player(&mut app);
+        unlock_grenade(&mut app);
+
+        scroll(&mut app, 1.);
+        app.update();
+        assert_eq!(weapon_kind(&app, player), WeaponKind::Grenade);
 
         scroll(&mut app, -1.);
         app.update();
-        assert_eq!(
-            app.world().get::<Weapon>(player).unwrap().kind,
-            WeaponKind::Grenade
-        );
+        assert_eq!(weapon_kind(&app, player), WeaponKind::Laser);
     }
 
     /// Carte ouverte : le joueur ne peut plus agir, la molette est neutralisée
@@ -224,14 +270,15 @@ mod tests {
     fn map_open_freezes_the_weapon_switch() {
         let mut app = switch_app();
         let player = spawn_player(&mut app);
+        unlock_grenade(&mut app);
 
         app.world_mut().resource_mut::<MapState>().open = true;
         scroll(&mut app, 1.);
         app.update();
 
         assert_eq!(
-            app.world().get::<Weapon>(player).unwrap().kind,
-            WeaponKind::Grenade,
+            weapon_kind(&app, player),
+            WeaponKind::Laser,
             "la molette a changé d'arme alors que la carte est ouverte"
         );
     }

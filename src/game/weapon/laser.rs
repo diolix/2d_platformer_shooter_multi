@@ -300,7 +300,7 @@ mod tests {
     /// par tranche (`LASER_DAMAGE` reste `1`).
     #[test]
     fn laser_upgrade_fills_the_gauge_faster() {
-        use crate::game::upgrade::{Inventory, UpgradeKind};
+        use crate::game::upgrade::{Inventory, SkillNode};
 
         let mut base = laser_app();
         spawn_player(&mut base, 0.);
@@ -312,7 +312,7 @@ mod tests {
         {
             let mut inventory = upgraded.world_mut().resource_mut::<Inventory>();
             inventory.add_minerals(10);
-            assert!(inventory.buy(UpgradeKind::Laser));
+            assert!(inventory.buy(SkillNode::LaserDamage));
         }
         spawn_player(&mut upgraded, 0.);
         let upgraded_rock = spawn_rock(&mut upgraded, Vec2::new(100., 0.));
