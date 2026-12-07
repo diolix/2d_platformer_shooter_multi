@@ -59,17 +59,21 @@ pub enum SkillNode {
     /// Dégât des explosions de grenade ; verrouillé tant que l'arme n'est pas
     /// débloquée.
     GrenadeDamage,
+    /// Capacité du réservoir d'oxygène (`game::oxygen`), allonge un séjour sur la
+    /// planète.
+    OxygenCapacity,
 }
 
 impl SkillNode {
     /// Les nœuds, dans l'ordre d'affichage du graphe et celui de
     /// [`Inventory::levels`].
-    pub const ALL: [SkillNode; 5] = [
+    pub const ALL: [SkillNode; 6] = [
         SkillNode::Vaisseau,
         SkillNode::LaserDamage,
         SkillNode::JetpackFuel,
         SkillNode::GrenadeUnlock,
         SkillNode::GrenadeDamage,
+        SkillNode::OxygenCapacity,
     ];
 
     /// Nombre d'entrées de [`Inventory::levels`].
@@ -88,6 +92,7 @@ impl SkillNode {
             SkillNode::JetpackFuel => "Fuel jetpack",
             SkillNode::GrenadeUnlock => "Lance-grenades",
             SkillNode::GrenadeDamage => "Degat grenade",
+            SkillNode::OxygenCapacity => "Oxygene",
         }
     }
 
@@ -100,9 +105,8 @@ impl SkillNode {
     pub fn prereqs(self) -> &'static [SkillNode] {
         match self {
             SkillNode::Vaisseau => &[],
-            SkillNode::LaserDamage | SkillNode::JetpackFuel | SkillNode::GrenadeUnlock => {
-                &[SkillNode::Vaisseau]
-            }
+            SkillNode::LaserDamage | SkillNode::JetpackFuel | SkillNode::GrenadeUnlock
+            | SkillNode::OxygenCapacity => &[SkillNode::Vaisseau],
             SkillNode::GrenadeDamage => &[SkillNode::GrenadeUnlock],
         }
     }
@@ -111,7 +115,10 @@ impl SkillNode {
     pub fn max_level(self) -> Option<u32> {
         match self {
             SkillNode::Vaisseau | SkillNode::GrenadeUnlock => Some(1),
-            SkillNode::LaserDamage | SkillNode::JetpackFuel | SkillNode::GrenadeDamage => None,
+            SkillNode::LaserDamage
+            | SkillNode::JetpackFuel
+            | SkillNode::GrenadeDamage
+            | SkillNode::OxygenCapacity => None,
         }
     }
 
@@ -128,6 +135,7 @@ impl SkillNode {
             SkillNode::JetpackFuel => 2,
             SkillNode::GrenadeUnlock => 3,
             SkillNode::GrenadeDamage => 4,
+            SkillNode::OxygenCapacity => 5,
         }
     }
 }
@@ -138,6 +146,8 @@ pub const LASER_BREAK_PER_LEVEL: f32 = 0.20;
 pub const JETPACK_FUEL_PER_LEVEL: f32 = 25.;
 /// Dégâts ajoutés à la grenade par niveau.
 pub const GRENADE_DAMAGE_PER_LEVEL: f32 = 1.;
+/// Oxygène (secondes) ajouté à la capacité du réservoir par niveau.
+pub const OXYGEN_PER_LEVEL: f32 = 15.;
 /// Coût fixe du nœud qui **débloque** le lance-grenades (`1` niveau, donc payé
 /// une seule fois).
 pub const GRENADE_UNLOCK_COST: u32 = 3;
@@ -206,9 +216,8 @@ impl Inventory {
         match node {
             SkillNode::Vaisseau => 0,
             SkillNode::GrenadeUnlock => GRENADE_UNLOCK_COST,
-            SkillNode::LaserDamage | SkillNode::JetpackFuel | SkillNode::GrenadeDamage => {
-                self.level(node) + 1
-            }
+            SkillNode::LaserDamage | SkillNode::JetpackFuel | SkillNode::GrenadeDamage
+            | SkillNode::OxygenCapacity => self.level(node) + 1,
         }
     }
 
@@ -249,6 +258,11 @@ impl Inventory {
     pub fn bonus_grenade_damage(&self) -> f32 {
         GRENADE_DAMAGE_PER_LEVEL * self.level(SkillNode::GrenadeDamage) as f32
     }
+
+    /// Oxygène ajouté à la capacité du réservoir (nul à niveau 0).
+    pub fn extra_oxygen(&self) -> f32 {
+        OXYGEN_PER_LEVEL * self.level(SkillNode::OxygenCapacity) as f32
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +286,7 @@ mod tests {
         assert_eq!(inventory.laser_break_multiplier(), 1.);
         assert_eq!(inventory.extra_fuel(), 0.);
         assert_eq!(inventory.bonus_grenade_damage(), 0.);
+        assert_eq!(inventory.extra_oxygen(), 0.);
     }
 
     /// Le coût du prochain niveau vaut `niveau + 1` : 1, 2, 3… sur une même
@@ -374,9 +389,27 @@ mod tests {
         inventory.buy(SkillNode::JetpackFuel);
         inventory.buy(SkillNode::GrenadeUnlock);
         inventory.buy(SkillNode::GrenadeDamage);
+        inventory.buy(SkillNode::OxygenCapacity);
 
         assert!((inventory.laser_break_multiplier() - (1. + LASER_BREAK_PER_LEVEL)).abs() < 1e-6);
         assert!((inventory.extra_fuel() - JETPACK_FUEL_PER_LEVEL).abs() < 1e-6);
         assert!((inventory.bonus_grenade_damage() - GRENADE_DAMAGE_PER_LEVEL).abs() < 1e-6);
+        assert!((inventory.extra_oxygen() - OXYGEN_PER_LEVEL).abs() < 1e-6);
+    }
+
+    /// La piste « Oxygene » suit la même courbe de coût que les autres pistes
+    /// illimitées (`niveau + 1`) et allonge le réservoir de `OXYGEN_PER_LEVEL`.
+    #[test]
+    fn oxygen_upgrade_raises_the_capacity() {
+        let mut inventory = Inventory::default();
+        inventory.add_minerals(3);
+
+        assert_eq!(inventory.cost(SkillNode::OxygenCapacity), 1);
+        assert!(inventory.buy(SkillNode::OxygenCapacity));
+        assert_eq!(inventory.cost(SkillNode::OxygenCapacity), 2);
+        assert!(inventory.buy(SkillNode::OxygenCapacity));
+
+        assert_eq!(inventory.level(SkillNode::OxygenCapacity), 2);
+        assert!((inventory.extra_oxygen() - 2. * OXYGEN_PER_LEVEL).abs() < 1e-6);
     }
 }

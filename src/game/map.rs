@@ -18,15 +18,17 @@
 //! avec le joueur. Le monde, lui, continue de tourner — aucune vue ne met en
 //! pause.
 //!
-//! Un point est une entité dédiée : un astéroïde a un rayon de `18 u`, soit
-//! moins d'un pixel à l'échelle d'une vue, donc le rendu direct serait
-//! invisible. La taille écran d'un point vaut `rayon_monde / échelle_caméra`, et
-//! `Transform.scale = dot_px × échelle` : comme la minimap a une échelle bien
-//! plus grande que la carte plein écran, **chaque vue a son propre jeu de
-//! points** (un point partagé ferait moins d'un pixel sur la minimap). Chaque
-//! point recopie la `Position` de sa cible (voir [`sync_map_dots`]), et se
-//! désinsère tout seul quand la cible disparaît (un astéroïde détruit par deux
-//! explosions).
+//! La **ceinture d'astéroïdes** n'est pas dessinée rocher par rocher : à
+//! `25 600` rochers, un point par rocher coûterait `25 600` entités et se
+//! chevaucherait en un pavé illisible. Elle est rendue comme un **anneau plein**
+//! (`Annulus`), à la bande d'altitude où vivent les rochers.
+//!
+//! Le **joueur**, lui, garde un point par vue : sa taille à l'écran vaut
+//! `rayon_monde / échelle_caméra`, et `Transform.scale = dot_px × échelle` ;
+//! comme la minimap a une échelle bien plus grande que la carte plein écran,
+//! **chaque vue a son propre point** (un point partagé ferait moins d'un pixel
+//! sur la minimap). Chaque point recopie la `Position` de sa cible (voir
+//! [`sync_map_dots`]) et se désinsère avec elle.
 
 use avian2d::prelude::Position;
 use bevy::{
@@ -38,7 +40,7 @@ use bevy::{
 use crate::{
     game::{
         PLANET_RADIUS,
-        asteroid::{ASTEROID_CEILING_ALTITUDE, Asteroid},
+        asteroid::{ASTEROID_CEILING_ALTITUDE, ASTEROID_MAX_ALTITUDE, ASTEROID_MIN_ALTITUDE},
         player::Player,
         visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
     },
@@ -58,27 +60,18 @@ const MINIMAP_LAYER: usize = 2;
 /// (`1200 u`) est la hauteur maximale qu'un rocher peut atteindre.
 pub(crate) const MAP_RADIUS: f32 = PLANET_RADIUS + ASTEROID_CEILING_ALTITUDE + 300.;
 
-/// Rayon à l'écran d'un point d'astéroïde sur la carte plein écran, en pixels
-/// logiques.
-const ASTEROID_DOT_PX: f32 = 3.;
-
 /// Rayon à l'écran du point du joueur sur la carte plein écran, en pixels
 /// logiques.
 const PLAYER_DOT_PX: f32 = 6.;
+
+/// Couleur de l'anneau de la ceinture d'astéroïdes, dans les deux vues.
+const BELT_RING_COLOR: Color = Color::srgb(0.62, 0.58, 0.52);
 
 /// Côté du viewport **logique** de la minimap, en pixels.
 const MINIMAP_SIZE_PX: f32 = 200.;
 
 /// Marge entre la minimap et les bords de la fenêtre, en pixels logiques.
 const MINIMAP_MARGIN_PX: f32 = 16.;
-
-/// Rayon à l'écran d'un point d'astéroïde sur la minimap.
-///
-/// Plus petit que sur la carte plein écran : à 200 px, l'anneau n'est large que
-/// d'une vingtaine de pixels et 1280 rochers s'y pressent : les points se
-/// chevauchent. Point de réglage
-/// visuel.
-const MINIMAP_ASTEROID_DOT_PX: f32 = 1.;
 
 /// Rayon à l'écran du point du joueur sur la minimap.
 const MINIMAP_PLAYER_DOT_PX: f32 = 3.;
@@ -111,6 +104,7 @@ impl Plugin for MapPlugin {
                 (
                     spawn_map_camera,
                     spawn_map_planet,
+                    spawn_belt_rings,
                     spawn_minimap_camera,
                     spawn_minimap_disc,
                 ),
@@ -129,10 +123,9 @@ impl Plugin for MapPlugin {
                         .after(crate::game::ui::toggle_upgrade_menu),
                 ),
             )
-            // Les points sont créés en observant leurs cibles : aucun système de
-            // spawn à ordonner, et un astéroïde ne peut pas exister sans ses
-            // points.
-            .add_observer(on_spawn_asteroid_map_dot)
+            // Le point du joueur est créé en observant sa cible : aucun système
+            // de spawn à ordonner, et un joueur ne peut pas exister sans son
+            // point. La ceinture, elle, est un anneau statique (`spawn_belt_rings`).
             .add_observer(on_spawn_player_map_dot);
     }
 }
@@ -176,9 +169,6 @@ impl RadarView {
 #[derive(Debug, Component)]
 struct MapDot {
     target: Entity,
-    /// Point du joueur : il est plaqué sur le bord s'il sort du cadre, et il est
-    /// plus gros que les astéroïdes.
-    clamp: bool,
     view: RadarView,
 }
 
@@ -303,18 +293,38 @@ fn spawn_minimap_disc(
     ));
 }
 
-fn on_spawn_asteroid_map_dot(
-    event: On<Add<Asteroid>>,
-    visuals: Res<Visuals>,
+/// Rayons interne et externe de l'anneau de la ceinture, en unités monde : la
+/// bande d'altitude où naissent les rochers.
+fn belt_radii() -> (f32, f32) {
+    (
+        PLANET_RADIUS + ASTEROID_MIN_ALTITUDE,
+        PLANET_RADIUS + ASTEROID_MAX_ALTITUDE,
+    )
+}
+
+/// Anneau plein de la ceinture d'astéroïdes, dans les deux vues.
+///
+/// Un seul mesh et un seul matériau, partagés par les deux anneaux : la
+/// géométrie vit en unités monde, donc l'échelle de chaque caméra la place
+/// correctement (la carte plein écran suit la fenêtre, la minimap a son échelle
+/// constante).
+fn spawn_belt_rings(
     mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    spawn_map_dot(
-        &mut commands,
-        &visuals.map_dot_mesh,
-        &visuals.asteroid_material,
-        event.event_target(),
-        false,
-    );
+    let (inner, outer) = belt_radii();
+    let mesh = meshes.add(Annulus::new(inner, outer));
+    let material = materials.add(ColorMaterial::from(BELT_RING_COLOR));
+
+    for (layer, z) in [(MAP_LAYER, 0.5), (MINIMAP_LAYER, 0.0)] {
+        commands.spawn((
+            Mesh2d(mesh.clone()),
+            MeshMaterial2d(material.clone()),
+            RenderLayers::layer(layer),
+            Transform::from_xyz(0., 0., z),
+        ));
+    }
 }
 
 fn on_spawn_player_map_dot(
@@ -324,32 +334,15 @@ fn on_spawn_player_map_dot(
     mut commands: Commands,
 ) {
     let material = visuals.player_materials[&profile.color].clone();
-    spawn_map_dot(
-        &mut commands,
-        &visuals.map_dot_mesh,
-        &material,
-        event.event_target(),
-        true,
-    );
-}
 
-/// Crée les deux points (carte plein écran et minimap) d'une cible.
-fn spawn_map_dot(
-    commands: &mut Commands,
-    mesh: &Handle<Mesh>,
-    material: &Handle<ColorMaterial>,
-    target: Entity,
-    clamp: bool,
-) {
     for view in [RadarView::Full, RadarView::Mini] {
         commands.spawn((
-            Mesh2d(mesh.clone()),
+            Mesh2d(visuals.map_dot_mesh.clone()),
             MeshMaterial2d(material.clone()),
             RenderLayers::layer(view.layer()),
             Transform::default(),
             MapDot {
-                target,
-                clamp,
+                target: event.event_target(),
                 view,
             },
         ));
@@ -438,7 +431,7 @@ fn update_minimap_viewport(
 }
 
 /// Recopie la position de chaque cible dans son point, et désinsère un point
-/// dont la cible a disparu (astéroïde détruit).
+/// dont la cible a disparu.
 ///
 /// L'échelle et la taille de point dépendent de la vue : la carte plein écran
 /// suit la fenêtre, la minimap a une échelle constante.
@@ -463,28 +456,12 @@ fn sync_map_dots(
                 let Some(scale) = full_scale else {
                     continue;
                 };
-                let dot_px = if dot.clamp {
-                    PLAYER_DOT_PX
-                } else {
-                    ASTEROID_DOT_PX
-                };
-                (scale, dot_px, if dot.clamp { 2. } else { 1. })
+                (scale, PLAYER_DOT_PX, 2.)
             }
-            RadarView::Mini => {
-                let dot_px = if dot.clamp {
-                    MINIMAP_PLAYER_DOT_PX
-                } else {
-                    MINIMAP_ASTEROID_DOT_PX
-                };
-                (MINIMAP_SCALE, dot_px, if dot.clamp { 0.5 } else { 0. })
-            }
+            RadarView::Mini => (MINIMAP_SCALE, MINIMAP_PLAYER_DOT_PX, 0.5),
         };
 
-        let position = if dot.clamp {
-            clamp_to_edge(position.0, MAP_RADIUS)
-        } else {
-            position.0
-        };
+        let position = clamp_to_edge(position.0, MAP_RADIUS);
 
         transform.translation = vec3(position.x, position.y, z);
         // Le mesh fait un rayon de `1.` : le scale est directement la taille à
@@ -614,12 +591,14 @@ mod tests {
         assert!(clamped.normalize().dot(outside.normalize()) > 0.9999);
     }
 
-    /// Le point du joueur est plus gros que celui d'un astéroïde, dans les deux
-    /// vues.
+    /// L'anneau de la ceinture tient dans le cadre des deux vues et couvre la
+    /// bande d'altitude des rochers.
     #[test]
-    fn the_player_dot_is_the_bigger_one() {
-        assert!(PLAYER_DOT_PX > ASTEROID_DOT_PX);
-        assert!(MINIMAP_PLAYER_DOT_PX > MINIMAP_ASTEROID_DOT_PX);
+    fn belt_ring_covers_the_rock_band() {
+        let (inner, outer) = belt_radii();
+        assert!(inner >= PLANET_RADIUS, "l'anneau mord la surface");
+        assert!(outer <= MAP_RADIUS, "l'anneau déborde du cadre");
+        assert!(inner < outer, "anneau dégénéré : {inner}..{outer}");
     }
 
     /// Un point suit sa cible, et se désinsère quand la cible disparaît.
@@ -641,7 +620,6 @@ mod tests {
                 Transform::default(),
                 MapDot {
                     target,
-                    clamp: false,
                     view: RadarView::Full,
                 },
             ))
@@ -661,8 +639,8 @@ mod tests {
         );
     }
 
-    /// Les points de la minimap prennent l'échelle constante de la minimap, pas
-    /// celle de la carte plein écran.
+    /// Un point de la minimap prend l'échelle constante de la minimap, pas celle
+    /// de la carte plein écran.
     #[test]
     fn minimap_dots_use_the_minimap_scale() {
         let mut app = App::new();
@@ -672,22 +650,21 @@ mod tests {
         app.world_mut().spawn((Window::default(), PrimaryWindow));
 
         let target = app.world_mut().spawn(Position(Vec2::new(100., 0.))).id();
-        let dot = |clamp| MapDot {
-            target,
-            clamp,
-            view: RadarView::Mini,
-        };
-        let asteroid = app
+        let dot = app
             .world_mut()
-            .spawn((Transform::default(), dot(false)))
+            .spawn((
+                Transform::default(),
+                MapDot {
+                    target,
+                    view: RadarView::Mini,
+                },
+            ))
             .id();
-        let player = app.world_mut().spawn((Transform::default(), dot(true))).id();
 
         app.update();
 
-        let scale = |entity| app.world().get::<Transform>(entity).unwrap().scale.x;
-        assert!((scale(asteroid) - MINIMAP_ASTEROID_DOT_PX * MINIMAP_SCALE).abs() < 1e-3);
-        assert!((scale(player) - MINIMAP_PLAYER_DOT_PX * MINIMAP_SCALE).abs() < 1e-3);
+        let scale = app.world().get::<Transform>(dot).unwrap().scale.x;
+        assert!((scale - MINIMAP_PLAYER_DOT_PX * MINIMAP_SCALE).abs() < 1e-3);
     }
 
     /// `M` bascule l'état et l'activité des caméras : la carte plein écran

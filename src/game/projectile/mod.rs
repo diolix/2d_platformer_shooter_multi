@@ -12,6 +12,10 @@ use crate::{
 
 pub(crate) const PROJECTILE_RADIUS: f32 = 10.;
 pub(crate) const EXPLOSION_RADIUS: f32 = 200.;
+/// Part de la gravité planétaire que subit la grenade. `1.` la ferait tomber à
+/// la vitesse d'un corps libre ; on la veut plus légère pour allonger sa portée
+/// sans la rendre insensible au champ.
+pub(crate) const GRENADE_GRAVITY_SCALE: f32 = 0.35;
 // Impulsion ×15 : voir le commentaire des constantes dans `game::player`.
 pub(crate) const EXPLOSION_EJECTION_INTENSITY: f32 = 1500000.;
 
@@ -62,7 +66,7 @@ pub(crate) fn spawn_grenade(
         .spawn((
             Mesh2d(visuals.projectile_mesh.clone()),
             MeshMaterial2d(visuals.projectile_material.clone()),
-            Orbiter::new(0.),
+            Orbiter::new(0.).with_gravity_scale(GRENADE_GRAVITY_SCALE),
             Transform {
                 translation: vec3(translation.x, translation.y, 2.),
                 ..default()

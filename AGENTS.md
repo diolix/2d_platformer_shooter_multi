@@ -13,6 +13,28 @@
 - Le joueur **orbite une planète** (champ de gravité géométrique,
   `src/game/gravity.rs`), se déplace au sol et en l'air, **saute au sol**,
   **vole au jetpack** et tire.
+- Le joueur vit dans **deux lieux d'un même monde** (`src/game/ship.rs`) : la
+  planète et son **vaisseau**, une salle fermée posée à `SHIP_CENTER = (0, 13000)`
+  — **hors** du champ de gravité de la planète (`10000`) et **hors** de la carte
+  (`MAP_RADIUS ≈ 6620`, donc le vaisseau n'apparaît sur aucun radar). Le projet
+  n'a **aucune** machine à états de scènes : la ceinture d'astéroïdes continue de
+  tourner, un téléport ne fait que déplacer la `Position` du joueur. `T` (lu dans
+  `Update`, comme la molette) bascule vaisseau ⇄ planète, sur une recharge de
+  `2 s` et ignoré sur une surcouche ouverte ; le jeu **démarre amarré au
+  vaisseau**, l'atterrissage sur la planète est le point fixe `PLAYER_SPAWN`. La
+  salle a sa **gravité locale** (`LocalGravity`, `src/game/gravity.rs`) : un
+  rectangle où la chute est **uniforme**, dans une direction du monde —
+  contrairement au `1/r²` centré de `Orbit`. Au téléport, l'orbiteur quitte son
+  orbite (`Orbiter::leave_orbit`) pour ne plus pivoter vers la planète lointaine,
+  et la vitesse héritée du support est remise à zéro (`Player::reset_carried`).
+- Un **oxygène** (`src/game/oxygen.rs`) borne le séjour sur la planète : capacité
+  de base `60 s`, `1/s` consommé **sur la planète seulement**, recharge (rapide)
+  au vaisseau ; à `0`, le joueur est **ramené d'office** au vaisseau (le joueur
+  étant immortel, la sanction est un **retour forcé**, jamais une mort). La jauge
+  **gèle tant que la carte `M` est ouverte** (les commandes sont déjà
+  verrouillées, on ne punit pas la lecture). Le seul retour est un compteur texte
+  `Oxygene : NN.N s`, sous le compteur de minerai ; la piste « Oxygene »
+  (`+15 s` par niveau) l'allonge.
 - Le **double saut a été remplacé par un jetpack à fuel** (`src/game/player.rs`).
   Au sol, Espace reste une **impulsion de saut** ; en l'air, **maintenir** Espace
   pousse le long de la verticale locale et **brûle du fuel**. La vitesse
@@ -70,23 +92,32 @@
   butin physique.
 - Deux **vues de radar** (`src/game/map.rs`) : une **carte plein écran** ouverte
   et fermée par `M`, et une **minimap circulaire** permanente en haut à droite.
-  Les deux montrent la planète entière, les astéroïdes en points et le joueur en
-  point (plus gros, plaqué sur le bord s'il sort du cadre) ; orientation **fixe**
+  Les deux montrent la planète entière, la **ceinture d'astéroïdes comme un
+  anneau plein** (`Annulus`, pas un point par rocher : à `25 600` rochers, un
+  point par rocher coûterait `25 600` entités et se chevaucherait en un pavé
+  illisible) et le joueur en point (plaqué sur le bord s'il sort du cadre) ;
+  orientation **fixe**
   (planète immobile), monde qui continue de tourner, commandes **verrouillées**
-  sur `M` (carte) comme sur `Tab` (menu). Chaque vue a sa **seconde caméra**
+  sur `M` (carte) comme sur `Tab` (menu, qui ne s'ouvre que dans le vaisseau).
+  Chaque vue a sa **seconde caméra**
   (`RenderLayers`) et son
-  propre jeu de points — la taille écran d'un point dépend de l'échelle de sa
+  propre point de joueur — la taille écran d'un point dépend de l'échelle de sa
   caméra, et la minimap a une échelle bien plus grande. La carte plein écran
   s'affiche sur un fond opaque (décor masqué) ; la minimap, elle, ne clear pas :
   son disque opaque dessine le cercle dans le coin et les coins du viewport
   laissent voir le jeu. `M` **masque** la minimap tant que la carte est ouverte.
-- Des **astéroïdes** petits et solides orbitent la planète
-  (`src/game/asteroid.rs`), nés de la recette **amas** (`96 × 10`) et
-  **solitaires** (`320`) à des altitudes variées, soit **1280** en tout. À cette
-  densité la ceinture est **continue** : le pas entre amas (`TAU/96 ≈ 0.065`) est
-  du même ordre que la largeur d'un amas (`0.05`), donc les trous du niveau à
-  `320` ont disparu et les grappes se confondent — c'est assumé, `--asteroids N`
-  ne fait que densifier la même recette. il faut **deux** explosions pour les détruire (`2 PV` et
+- Des **astéroïdes** solides orbitent la planète
+  (`src/game/asteroid.rs`) : un **champ uniforme** de **25 600** rochers (`×20`
+  le niveau d'avant), posés sur une **grille stratifiée jitterée** (secteurs
+  d'angle × tranches d'altitude) — pas d'amas. La recette d'amas (`96 × 10` +
+  `320` solitaires) ne survit pas au ×20 : il faudrait `1920` amas de ~`281 u`
+  sur un anneau de `≈ 35 000 u`, soit `15 ×` le tour complet. Le compte est
+  **resté** à `25 600` quand la ceinture a été **épaissie** (`120 → 3120 u`,
+  `3000 u` d'épaisseur) et les rochers **agrandis** (rayon `8 → 16 u`) : à
+  compte constant et surface plus grande, *densité = compte ÷ aire* — la
+  ceinture est un **volume** aéré, pas un disque dense. La grille garantit des
+  rochers **distincts** (cellule `≈ 70 u`, distance mini entre voisins `≈ 45 u`,
+  pour un diamètre de `32 u`) et le jeu casse la régularité. Il faut **deux** explosions pour les détruire (`2 PV` et
   `1` dégât par explosion *à la base*, pas de respawn ; la piste « dégât
   grenade » peut les rendre one-shot) — une seule les projette
   (`ASTEROID_KNOCK_SPEED`) et les entaille, ce qui rend le recul lisible. Le
@@ -104,23 +135,32 @@
   **plafond** dur (`ASTEROID_CEILING_ALTITUDE`) l'empêche de fuir vers le haut, et
   les rochers se percutent **entre eux et avec la planète** (`terrain_layers`,
   restitution `0.5`). Le **sens** de rotation est unique pour tout le niveau
-  (**anti-horaire**) ; seule la **vitesse** varie (chaque amas et chaque solitaire
-  tire sa période dans `±40 %` de la période nominale — c'est cet écart, et lui
-  seul, qui fait qu'un rocher en rattrape un autre ; les membres d'un amas
-  partagent la vitesse de leur amas à `±2 %` près, donc l'amas vit sans se
-  dissoudre). Le joueur posé dessus est **transporté** (sa
+  (**anti-horaire**) ; seule la **vitesse** varie (chaque rocher tire sa période
+  dans `±40 %` de la période nominale — c'est cet écart, et lui seul, qui fait
+  qu'un rocher en rattrape un autre). Le joueur posé dessus est **transporté** (sa
   vitesse propre + celle du support, voir `src/game/player.rs`) ; son poids
   est une force *persistante*, qui fait lentement osciller le rocher dans les
   limites du bornage de dérive au lieu de l'enfoncer sans fin. Le « hasard » de la
   répartition est un **hash** déterministe, pas un RNG (`bevy_rand` est retiré).
+  Les rochers **n'existent pas tous physiquement** : un **streaming** (`AsteroidField`)
+  ne matérialise que ceux à moins de `ASTEROID_STREAM_RADIUS` (`1500 u`) du joueur
+  et retire ceux au-delà de `ASTEROID_STREAM_DESPAWN_RADIUS` (`1800 u`), toutes
+  les `ASTEROID_STREAM_PERIOD` (`0.25 s`). La position d'un rocher absent est une
+  **fonction pure du temps** (`OrbitalSlot::position_at`), donc rien à mémoriser ;
+  le joueur étant la référence, un rocher sous ses pieds ne disparaît jamais (le
+  support est sûr), mais une poussée hors du rayon est perdue — assumé. Motif :
+  à `25 600` rochers, le pas fixe coûtait `≈ 11,5 ms` en moyenne et `≈ 17,1 ms`
+  au pic (mesuré en release, banc headless), au-delà du budget d'une frame ; avec
+  le streaming il tombe à `≈ 0,16 ms` en moyenne (`≈ 0,44 ms` au pic).
 - Une **économie de minerai** (`src/game/upgrade.rs`) : le joueur gagne **1
   minerai** par astéroïde détruit (laser comme grenade), crédité une seule fois
   sur la **transition** des PV vers zéro (deux explosions dans la même frame ne
   comptent pas double). Le menu d'améliorations (`Tab`) dépense ce minerai sur
   un **graphe de nœuds** (`SkillNode`) : la racine `Vaisseau` est possédée
-  d'office et trois branches en partent — **dégât laser** (multiplie
+  d'office et **quatre** branches en partent — **dégât laser** (multiplie
   `LASER_BREAK_PER_SECOND`, `+20 %` par niveau), **fuel jetpack** (capacité
-  `+25` par niveau) et **lance-grenades** (déblocage de l'arme, `1` niveau, coût
+  `+25` par niveau), **oxygène** (capacité `+15 s` par niveau) et
+  **lance-grenades** (déblocage de l'arme, `1` niveau, coût
   fixe `GRENADE_UNLOCK_COST = 3`). Le nœud **dégât grenade**
   (`EXPLOSION_DAMAGE`, `+1` par niveau) est **verrouillé** tant que le
   lance-grenades n'est pas débloqué : **tous** les prérequis d'un nœud doivent
@@ -128,9 +168,9 @@
   rien. Le `n`-ième niveau d'une piste illimitée coûte `n` minerais. La
   progression vit **en mémoire** : pas de sauvegarde, un lancement neuf repart à
   zéro.
-- L'**UI** (`src/game/ui.rs`) est la surface `bevy_ui` du projet : un
-  compteur « `Minerai : N` » en haut à gauche et un **graphe de nœuds** plein
-  écran. Les nœuds achetablent sont des **boutons** de la librairie maison
+- L'**UI** (`src/game/ui.rs`) est la surface `bevy_ui` du projet : **deux**
+  compteurs texte en haut à gauche — « `Minerai : N` » et « `Oxygene : NN.N s` »
+  — et un **graphe de nœuds** plein écran. Les nœuds achetablent sont des **boutons** de la librairie maison
   `src/ui/` (portée de `../texture-shader`, voir `docs/plan-boutons.md`) :
   survol lissé, squash à l'appui, pop à ressort, flash d'activation et
   **secousse de refus** quand le nœud est verrouillé, maxé ou trop cher
@@ -146,10 +186,11 @@
   défaut embarquée dans Bevy. Les textes restent **ASCII** (`U+0020..=U+007E`,
   `Degat laser`, `Ameliorations`, `verrouille`), sous peine de glyphes
   manquants. Le menu est **mutuellement exclusif** avec la carte (l'un ferme
-  l'autre) et, comme elle, **verrouille les commandes** tant qu'il est ouvert
+  l'autre), **ne s'ouvre que dans le vaisseau** (`Tab` ne fait rien sur la
+  planète) et, comme la carte, **verrouille les commandes** tant qu'il est ouvert
   (le monde continue de tourner). Il **n'existe que ouvert** (créé à `Tab`,
   désinséré à la fermeture), donc ses nœuds ne captent jamais un clic de tir ;
-  le compteur, lui, est `Pickable::IGNORE`. La caméra de jeu porte
+  les compteurs, eux, sont `Pickable::IGNORE`. La caméra de jeu porte
   `IsDefaultUiCamera` : sans ce marqueur, `bevy_ui` cible la caméra d'ordre le
   plus haut — la minimap — et le HUD s'afficherait dans son viewport.
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur

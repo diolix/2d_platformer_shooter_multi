@@ -2,13 +2,15 @@ use avian2d::prelude::*;
 use bevy::prelude::*;
 
 use crate::game::{
-    asteroid::{AsteroidPlugin, spawn_asteroids},
+    asteroid::{AsteroidField, AsteroidPlugin},
     explosion::ExplosionPlugin,
     gravity::{GravityPlugin, Orbit},
     map::MapPlugin,
     mining_vfx::MiningVfxPlugin,
+    oxygen::OxygenPlugin,
     player::{PLAYER_RADIUS, PlayerPlugin, SpawnPlayer},
     projectile::ProjectilePlugin,
+    ship::{SHIP_DOCK, ShipPlugin},
     ui::UpgradeUiPlugin,
     upgrade::UpgradePlugin,
     visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
@@ -21,8 +23,10 @@ mod explosion;
 mod gravity;
 pub mod map;
 mod mining_vfx;
+mod oxygen;
 pub mod player;
 mod projectile;
+pub mod ship;
 pub mod ui;
 pub mod upgrade;
 pub mod visuals;
@@ -47,6 +51,10 @@ impl Plugin for GamePlugin {
             MapPlugin,
             UpgradePlugin,
             UpgradeUiPlugin,
+            // La scène « vaisseau » et son téléport, puis l'oxygène qui borne
+            // un séjour sur la planète.
+            ShipPlugin,
+            OxygenPlugin,
             // Le widget bouton de la librairie UI, utilisé par le menu
             // d'améliorations (voir `docs/plan-boutons.md`).
             UiPlugin,
@@ -101,14 +109,13 @@ pub(crate) const PLANET_RADIUS: f32 = PLANET_BASE_RADIUS * PLANET_SCALE;
 /// Dégagement entre la surface de la planète et le joueur au spawn.
 const PLAYER_SPAWN_MARGIN: f32 = 40.;
 
-/// Point de spawn du joueur unique, posé au-dessus de la planète.
+/// Point d'atterrissage du joueur sur la **planète** (le vaisseau a le sien,
+/// [`SHIP_DOCK`]).
 ///
-/// Il n'y a plus de réapparition : le joueur est immortel, donc rien ne le
-/// ramène jamais ici après le démarrage.
-///
-/// Dérivé du rayon : un point fixe (l'ancien `(-600, 0)`) tomberait dans le
-/// collider d'une planète de rayon `5120`.
-const PLAYER_SPAWN: Vec2 = Vec2::new(
+/// Le joueur y arrive par le téléport `T` (`game::ship`) ; le jeu démarre, lui,
+/// amarré au vaisseau. Dérivé du rayon : un point fixe (l'ancien `(-600, 0)`)
+/// tomberait dans le collider d'une planète de rayon `5120`.
+pub(crate) const PLAYER_SPAWN: Vec2 = Vec2::new(
     PLANET_CENTER.x,
     PLANET_CENTER.y + PLANET_RADIUS + PLAYER_RADIUS + PLAYER_SPAWN_MARGIN,
 );
@@ -119,9 +126,10 @@ fn setup_level(mut commands: Commands, asteroid_plan: Res<AsteroidSpawnPlan>) {
     // Le fond n'est plus une entité : la `Camera2d` porte une couleur de
     // nettoyage sombre (voir `camera.rs`).
 
-    // Un seul joueur : il n'y a plus de roster de clients à parcourir.
+    // Un seul joueur : il démarre **amarré au vaisseau** (`game::ship`), d'où il
+    // se téléporte vers la planète avec `T`.
     commands.trigger(SpawnPlayer {
-        translation: PLAYER_SPAWN,
+        translation: SHIP_DOCK,
     });
 
     // Niveau unique : une seule grande planète. Il n'y a qu'un flux de gravité,
@@ -142,9 +150,10 @@ fn setup_level(mut commands: Commands, asteroid_plan: Res<AsteroidSpawnPlan>) {
         color: PLANET_COLOR,
     });
 
-    // Astéroïdes destructibles (amas + solitaires) autour de la planète
-    // (game::asteroid).
-    spawn_asteroids(&mut commands, PLANET_CENTER, *asteroid_plan);
+    // Astéroïdes destructibles autour de la planète (game::asteroid). Le champ
+    // entier est décrit une fois ; le **streaming** (dans `AsteroidPlugin`)
+    // matérialise ensuite les seuls rochers proches du joueur.
+    commands.insert_resource(AsteroidField::new(*asteroid_plan, PLANET_CENTER));
 }
 
 #[derive(Debug, Event)]

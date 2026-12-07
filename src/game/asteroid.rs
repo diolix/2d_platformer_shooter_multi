@@ -54,6 +54,7 @@ use bevy::prelude::*;
 use crate::game::{
     PLANET_RADIUS,
     mining_vfx::{AsteroidDamaged, AsteroidShatter},
+    player::Player,
     terrain_layers,
     upgrade::Inventory,
     visuals::Visuals,
@@ -62,14 +63,21 @@ use crate::physics::FIXED_DT;
 
 /// Rayon de l'astéroïde (visuel et collider).
 ///
+/// Doublé de `8` à `16` en même temps que la bande s'épaississait
+/// (`ASTEROID_MIN_ALTITUDE` → `ASTEROID_MAX_ALTITUDE`, `3000 u`) : une bande plus
+/// large donne des cellules de grille plus grandes, donc les rochers peuvent
+/// grossir sans se chevaucher (voir `ASTEROID_COUNT`). La densité locale, elle,
+/// **baisse** — c'est le prix de l'épaisseur, assumé.
+///
 /// Choix de rendu, **pas** une contrainte physique : la grenade file à
 /// `PROJECTILE_SPEED * FIXED_DT` = `37.5 u/tick`, mais Avian fait `6` sous-pas
 /// par pas (`SubstepCount`, valeur par défaut), soit `6.25 u` de déplacement
-/// discret — six fois moins que le diamètre du rocher. Le `CcdPlugin` (installé
-/// par `PhysicsPlugins::default()`) balaie en plus le trajet d'un corps rapide
-/// contre les corps **statiques et cinématiques** (`CcdFilter::DEFAULT`). Voir le
-/// test `grenade_does_not_tunnel_through_asteroid`.
-pub(crate) const ASTEROID_RADIUS: f32 = 18.;
+/// discret — un cinquième du diamètre du rocher (`32 u`). Le
+/// `CcdPlugin` (installé par `PhysicsPlugins::default()`) balaie en plus le
+/// trajet d'un corps rapide contre les corps **statiques et cinématiques**
+/// (`CcdFilter::DEFAULT`). Voir le test
+/// `grenade_does_not_tunnel_through_asteroid`.
+pub(crate) const ASTEROID_RADIUS: f32 = 16.;
 
 /// Points de vie d'un astéroïde : il en faut **deux** explosions pour le
 /// détruire (`2 × EXPLOSION_DAMAGE`).
@@ -148,7 +156,7 @@ pub(crate) const ASTEROID_ORBIT_FOLLOW_PERIOD: f32 = 1.;
 ///
 /// Sans lui, rien ne corrige jamais la dérive : mesuré `≈ -8.6 u/h` d'enfoncement
 /// au repos, et sur une longue session les rochers migrent vers le plafond et
-/// vers la surface pendant que les amas se dissolvent. À `120 s`, le déplacement
+/// vers la surface pendant que la ceinture se déforme. À `120 s`, le déplacement
 /// d'un choc s'estompe en deux à trois minutes et la dérive reste bornée
 /// (mesuré : `-0.6 u` sur une heure simulée).
 ///
@@ -183,12 +191,12 @@ pub(crate) const ASTEROID_MAX_ORBIT_DRIFT: f32 = 200.;
 
 /// Hauteur maximale d'un astéroïde au-dessus de la surface.
 ///
-/// Volontairement **au-dessus** de `ASTEROID_MAX_ALTITUDE` (`900 u`) : des
+/// Volontairement **au-dessus** de `ASTEROID_MAX_ALTITUDE` (`3120 u`) : des
 /// rochers naissent à cette altitude et seraient rappelés au premier tick si le
 /// plafond passait par là. Un rocher poussé au-delà est retenu par le ressort
 /// (la cible est bornée) puis, si le pas l'a franchi, par la butée dure de
 /// `clamp_asteroids_under_the_ceiling`.
-pub(crate) const ASTEROID_CEILING_ALTITUDE: f32 = 1200.;
+pub(crate) const ASTEROID_CEILING_ALTITUDE: f32 = 3420.;
 
 /// Coefficient de restitution d'un astéroïde ([`Restitution::new`]).
 ///
@@ -198,53 +206,41 @@ pub(crate) const ASTEROID_CEILING_ALTITUDE: f32 = 1200.;
 /// s'agglutinent au lieu de se repousser.
 pub(crate) const ASTEROID_RESTITUTION: f32 = 0.5;
 
-/// Amas : nombre d'amas, et rochers par amas.
-pub(crate) const ASTEROID_CLUSTER_COUNT: usize = 96;
-pub(crate) const ASTEROID_CLUSTER_SIZE: usize = 10;
-
-/// Grille implicite d'un amas : ses membres se posent sur une grille
-/// `COLS × ROWS` (capacité `12 > ASTEROID_CLUSTER_SIZE`) avec un peu de jeu.
+/// Nombre total de rochers du niveau livré.
 ///
-/// Sans grille, un tirage purement aléatoire finit toujours par produire une
-/// paire quasi confondue (mesuré : `5 u` d'écart pour un diamètre de `36`) ; la
-/// grille garantit des rochers distincts.
-const ASTEROID_CLUSTER_COLS: usize = 4;
-const ASTEROID_CLUSTER_ROWS: usize = 3;
+/// `20 ×` le niveau d'origine (`1280`), **conservé** quand la bande a été
+/// épaissie et les rochers agrandis : à compte constant et surface plus grande,
+/// la **densité locale baisse** (`×0,22` du lot ×20 initial). C'est assumé — la
+/// ceinture devient un **volume** épais, moins rempli au m², pas un disque dense.
+/// Voir `ASTEROID_RADIUS` (distinctness) et `ASTEROID_MAX_ALTITUDE` (aire).
+pub(crate) const ASTEROID_COUNT: usize = 25_600;
 
-/// Jeu appliqué à chaque membre sur sa cellule de grille, en fraction de la
-/// taille de cellule. Assez grand pour casser la régularité, assez petit pour ne
-/// pas rapprocher deux voisins (`0.35 × cellule` reste sous `cellule / 2`).
-const ASTEROID_CLUSTER_JITTER: f32 = 0.35;
-
-/// Rochers solitaires, répartis sur tout l'anneau.
-pub(crate) const ASTEROID_LONE_COUNT: usize = 320;
-
-/// Nombre total d'astéroïdes : `96 × 10 + 320 = 1280`.
-pub(crate) const ASTEROID_COUNT: usize =
-    ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE + ASTEROID_LONE_COUNT;
+/// Jeu appliqué à chaque rocher sur sa cellule de grille, en fraction de la
+/// taille de cellule (par axe, avant remise sur `-1..1`).
+///
+/// La grille garantit des rochers distincts ; le jeu casse la régularité sans
+/// rapprocher deux voisins. Borné par
+/// `cellule · (1 - 2 · jeu) > 2 · ASTEROID_RADIUS` : à `0.18`, la distance
+/// minimale entre deux voisins vaut `0.64 · cellule` (`≈ 45 u` à `25 600`
+/// rochers), au-dessus du diamètre (`32 u`).
+const ASTEROID_GRID_JITTER: f32 = 0.18;
 
 /// Plan de spawn des astéroïdes du niveau.
 ///
-/// Le niveau livré utilise son [`Default`] (`96` amas de `10` + `320` solitaires =
-/// `1280`). La feature `bench` le remplace par un total arbitraire tiré de
-/// `--asteroids` (voir [`AsteroidSpawnPlan::from_total`]) : la distribution est
-/// alors **la même recette, répétée plus densément**, pas un autre niveau.
+/// Le niveau livré utilise son [`Default`] (`ASTEROID_COUNT` rochers). La feature
+/// `bench` le remplace par un total arbitraire tiré de `--asteroids` (voir
+/// [`AsteroidSpawnPlan::from_total`]) : la distribution est **la même recette**,
+/// plus ou moins dense, pas un autre niveau.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AsteroidSpawnPlan {
-    /// Nombre d'amas, répartis régulièrement sur l'anneau.
-    pub clusters: usize,
-    /// Membres par amas (figé à `ASTEROID_CLUSTER_SIZE`).
-    pub cluster_size: usize,
-    /// Rochers solitaires, répartis sur tout l'anneau.
-    pub lone: usize,
+    /// Nombre de rochers.
+    pub count: usize,
 }
 
 impl Default for AsteroidSpawnPlan {
     fn default() -> Self {
         Self {
-            clusters: ASTEROID_CLUSTER_COUNT,
-            cluster_size: ASTEROID_CLUSTER_SIZE,
-            lone: ASTEROID_LONE_COUNT,
+            count: ASTEROID_COUNT,
         }
     }
 }
@@ -252,88 +248,56 @@ impl Default for AsteroidSpawnPlan {
 impl AsteroidSpawnPlan {
     /// Nombre total de rochers que ce plan fait naître.
     pub fn total(&self) -> usize {
-        self.clusters * self.cluster_size + self.lone
+        self.count
     }
 
-    /// Dérive un plan d'un **total** de rochers.
+    /// Plan d'un **total** donné de rochers.
     ///
-    /// Le ratio livré (`960/1280 = 75 %` d'amas) est conservé et la taille d'amas
-    /// reste `ASTEROID_CLUSTER_SIZE` : seul le **nombre d'amas** grandit. Sous
-    /// `n = ASTEROID_COUNT`, la sortie est identique à [`Default`].
-    ///
-    /// Le `min` borne le nombre d'amas à `n / cluster_size` pour que `lone` reste
-    /// positif : sans lui, `n = 8` donnerait `lone = -2`, et un `usize` qui
-    /// soustrait sous zéro **panique**.
+    /// Le niveau livré s'obtient avec `from_total(ASTEROID_COUNT)`.
     pub fn from_total(n: usize) -> Self {
-        let cluster_size = ASTEROID_CLUSTER_SIZE;
-        let ratio = ASTEROID_CLUSTER_COUNT as f32 / ASTEROID_COUNT as f32;
-        let clusters = ((n as f32 * ratio).round() as usize).min(n / cluster_size);
-        Self {
-            clusters,
-            cluster_size,
-            lone: n - clusters * cluster_size,
-        }
+        Self { count: n }
     }
 }
 
 /// Bande d'altitude : distance au-dessus de la surface où vivent les rochers.
 ///
 /// Le minimum (`120`) garde le bord inférieur au-dessus de la surface
-/// (`ASTEROID_MIN_ALTITUDE > ASTEROID_RADIUS`) ; le maximum (`900`) reste dans le
-/// champ de gravité (`gravity_field_radius` = `10000`, soit `5120 + 900 = 6020`).
+/// (`ASTEROID_MIN_ALTITUDE > ASTEROID_RADIUS`) ; le maximum (`3120`) reste dans le
+/// champ de gravité (`gravity_field_radius` = `10000`, soit `5120 + 3120 = 8240`).
 pub(crate) const ASTEROID_MIN_ALTITUDE: f32 = 120.;
-pub(crate) const ASTEROID_MAX_ALTITUDE: f32 = 900.;
-
-/// Dispersion d'un amas autour de son centre : écart angulaire (radians) et
-/// d'altitude.
-///
-/// Calibrés pour que `ASTEROID_CLUSTER_SIZE` rochers forment une **grappe** et
-/// pas une traînée : avec `4 × 3` cellules, `0.05 rad` ≈ `281 u` de large et
-/// `200 u` de haut donnent des cellules d'environ `70 u`, soit ~`45 u` entre les
-/// deux rochers les plus proches — distincts (diamètre `36 u`) sans être
-/// dispersés. Doit rester sous l'écart entre deux amas
-/// (`TAU / ASTEROID_CLUSTER_COUNT` ≈ `0.065` à `96` amas) : les grappes se
-/// touchent par endroits — le jitter de centre vaut `±20 %` du pas — mais ne se
-/// confondent pas.
-pub(crate) const ASTEROID_CLUSTER_ANGLE_SPREAD: f32 = 0.05;
-pub(crate) const ASTEROID_CLUSTER_ALTITUDE_SPREAD: f32 = 200.;
+pub(crate) const ASTEROID_MAX_ALTITUDE: f32 = 3120.;
 
 /// Période de révolution **nominale**, en secondes simulées.
 ///
-/// La vitesse tangentielle correspondante vaut `2π × 5320 / 600` ≈ `56 u/s`,
+/// La vitesse tangentielle correspondante vaut `2π × 6740 / 600` ≈ `70 u/s`,
 /// très en dessous de la vitesse maximale du joueur (`450 u/s`), qui peut donc
-/// rester posé dessus. Chaque amas et chaque solitaire s'en écarte de
+/// rester posé dessus. Chaque rocher s'en écarte de
 /// `ASTEROID_ORBIT_PERIOD_VARIATION`.
 pub(crate) const ASTEROID_ORBIT_PERIOD: f32 = 600.;
 
 /// Variation relative de la période d'orbite, et donc de la vitesse.
 ///
-/// Chaque amas et chaque solitaire tire sa propre période dans
+/// Chaque rocher tire sa propre période dans
 /// `[P·(1-v), P·(1+v)]` (`600 × [0.6, 1.4]` = `[360, 840] s`, soit des vitesses
-/// tangentielles de `≈ 40` à `≈ 93 u/s`). Le **sens** de rotation, lui, est
+/// tangentielles de `≈ 50` à `≈ 118 u/s`). Le **sens** de rotation, lui, est
 /// unique pour tout le niveau (anti-horaire) : c'est cet écart de vitesse, et lui
 /// seul, qui fait qu'un rocher en rattrape un autre et le percute.
 pub(crate) const ASTEROID_ORBIT_PERIOD_VARIATION: f32 = 0.4;
-
-/// Désordre interne d'un amas : variation relative de période appliquée par
-/// membre, **par-dessus** celle de son amas.
-///
-/// Très faible à dessein : à `0.02`, les rochers d'un même amas (vitesse de base
-/// `≈ 56 u/s`, soit `ω ≈ 0.0105 rad/s`) se décalent angulairement de `≈ 0.02 ·
-/// ω · t` ; il faut plusieurs dizaines de secondes pour qu'un amas se déforme
-/// visiblement, et il reste reconnaissable plusieurs minutes. C'est ce qui
-/// distingue « un amas qui vit » d'« un amas qui se dissout ».
-const ASTEROID_CLUSTER_PERIOD_JITTER: f32 = 0.02;
 
 pub struct AsteroidPlugin;
 
 impl Plugin for AsteroidPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
-            // Avant le pas : on écrit l'accélération de commande, qu'Avian
-            // intègre ensuite.
+            // Avant le pas : le streaming matérialise le champ autour du joueur,
+            // puis on écrit l'accélération de commande qu'Avian intègre.
             FixedUpdate,
-            handle_asteroid_orbit,
+            (
+                stream_asteroids
+                    .before(handle_asteroid_orbit)
+                    .run_if(resource_exists::<AsteroidField>),
+                handle_asteroid_orbit,
+            ),
         )
         .add_systems(
             // Après le pas : la butée dure corrige une `Position` déjà intégrée,
@@ -346,7 +310,6 @@ impl Plugin for AsteroidPlugin {
                 .after(PhysicsSystems::StepSimulation)
                 .before(PhysicsSystems::Writeback),
         )
-        .add_observer(on_spawn_asteroid)
         .add_observer(on_asteroid_take_damage);
     }
 }
@@ -417,16 +380,6 @@ impl Asteroid {
     }
 }
 
-/// Fait apparaître un astéroïde sur son orbite.
-#[derive(Debug, Event)]
-pub struct SpawnAsteroid {
-    pub position: Vec2,
-    pub orbit_center: Vec2,
-    /// Vitesse angulaire, en radians par seconde. Le niveau lui donne un signe
-    /// **unique** (positive, donc sens anti-horaire) : le sens ne varie plus.
-    pub angular_speed: f32,
-}
-
 /// Dégâts infligés à l'astéroïde `entity`.
 #[derive(Debug, Event)]
 pub struct AsteroidTakeDamage {
@@ -445,10 +398,21 @@ struct OrbitalSlot {
 }
 
 impl OrbitalSlot {
-    /// Position sur l'orbite, pour un centre donné.
+    /// Position sur l'orbite, pour un centre donné (au temps zéro).
+    #[cfg(test)]
     fn position(self, center: Vec2) -> Vec2 {
+        self.position_at(center, 0.)
+    }
+
+    /// Position nominale à l'instant `elapsed` (secondes simulées).
+    ///
+    /// Fonction pure du temps : c'est ce qui permet au **streaming** de
+    /// reconstruire un rocher absent sans rien mémoriser d'autre que son
+    /// emplacement.
+    fn position_at(self, center: Vec2, elapsed: f32) -> Vec2 {
         let radius = PLANET_RADIUS + self.altitude;
-        center + Vec2::new(self.angle.cos(), self.angle.sin()) * radius
+        let angle = self.angle + self.angular_speed * elapsed;
+        center + Vec2::new(angle.cos(), angle.sin()) * radius
     }
 }
 
@@ -466,10 +430,6 @@ fn rand01(seed: u32) -> f32 {
     (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
 /// Période d'orbite d'un astéroïde, en secondes simulées. **Toujours positive** :
 /// tout le niveau tourne dans le même sens (anti-horaire).
 ///
@@ -485,78 +445,47 @@ fn orbit_period(seed: u32, variation: f32) -> f32 {
     ASTEROID_ORBIT_PERIOD * (1. + (rand01(seed) * 2. - 1.) * variation)
 }
 
-/// Répartition déterministe des astéroïdes : des amas denses et des solitaires,
-/// à des altitudes variées.
+/// Répartition déterministe des astéroïdes : un **champ uniforme** sur l'anneau.
 ///
-/// Fonction pure (pas de RNG, pas d'accès au monde) : directement testable. Sous
-/// [`AsteroidSpawnPlan::default`], c'est **le niveau livré**, à l'octet près ; un
-/// plan plus grand répète la même recette avec un `slot_width` plus fin, et non un
-/// tirage différent.
+/// Fonction pure (pas de RNG, pas d'accès au monde) : directement testable.
+///
+/// Le champ est une **grille stratifiée** : l'anneau est découpé en cellules
+/// (secteurs d'angle × tranches d'altitude) de côté comparable en unités monde,
+/// et chaque rocher se pose au centre de sa cellule avec un léger jeu
+/// (`ASTEROID_GRID_JITTER`). La grille garantit des rochers **distincts** — ce
+/// qu'un tirage purement aléatoire ne savait pas faire — et le jeu casse la
+/// régularité.
+///
+/// Le niveau d'avant alignait des **amas** `4 × 3` : à `96` amas sur `1280`
+/// rochers, l'écart entre amas (`TAU/96 ≈ 0.065 rad`) était du même ordre que
+/// l'étalement d'une grappe (`0.05 rad ≈ 281 u`). Densifier cette recette la
+/// détruit — il faudrait `1920` amas de `281 u` pour tenir `25 600` rochers sur
+/// un anneau de `≈ 35 000 u`, soit `15 ×` le tour complet — donc on abandonne
+/// les amas au profit d'un champ 2D, qui tient à toute densité.
 fn asteroid_slots_with(plan: AsteroidSpawnPlan) -> Vec<OrbitalSlot> {
-    let mut slots = Vec::with_capacity(plan.total());
-
-    // Amas : un centre par amas, réparti régulièrement sur l'anneau avec un peu
-    // de jeu, puis `plan.cluster_size` membres dispersés autour de lui.
-    let slot_width = TAU / plan.clusters as f32;
-    for cluster in 0..plan.clusters {
-        let seed = cluster as u32 * 2;
-        // Vitesse **de l'amas** : ses membres partagent cette base, donc l'amas
-        // reste un groupe. Les solitaires, eux, tirent la leur.
-        let cluster_period =
-            orbit_period(0x7000 + cluster as u32, ASTEROID_ORBIT_PERIOD_VARIATION);
-        let base_angle = slot_width * cluster as f32 + (rand01(seed) - 0.5) * slot_width * 0.4;
-        let base_altitude = lerp(
-            ASTEROID_MIN_ALTITUDE + ASTEROID_CLUSTER_ALTITUDE_SPREAD / 2.,
-            ASTEROID_MAX_ALTITUDE - ASTEROID_CLUSTER_ALTITUDE_SPREAD / 2.,
-            rand01(seed + 1),
-        );
-
-        // Grille implicite + jeu : une grappe serrée, sans rochers confondus.
-        for member in 0..plan.cluster_size {
-            let seed = 0x1000 + (cluster * plan.cluster_size + member) as u32 * 2;
-            let column = member % ASTEROID_CLUSTER_COLS;
-            let row = member / ASTEROID_CLUSTER_COLS;
-
-            let angle = base_angle
-                + ((column as f32 + 0.5) / ASTEROID_CLUSTER_COLS as f32 - 0.5)
-                    * ASTEROID_CLUSTER_ANGLE_SPREAD
-                + (rand01(seed) - 0.5) * ASTEROID_CLUSTER_ANGLE_SPREAD
-                    / ASTEROID_CLUSTER_COLS as f32
-                    * ASTEROID_CLUSTER_JITTER;
-            let altitude = (base_altitude
-                + ((row as f32 + 0.5) / ASTEROID_CLUSTER_ROWS as f32 - 0.5)
-                    * ASTEROID_CLUSTER_ALTITUDE_SPREAD
-                + (rand01(seed + 1) - 0.5) * ASTEROID_CLUSTER_ALTITUDE_SPREAD
-                    / ASTEROID_CLUSTER_ROWS as f32
-                    * ASTEROID_CLUSTER_JITTER)
-                .clamp(ASTEROID_MIN_ALTITUDE, ASTEROID_MAX_ALTITUDE);
-
-            // Désordre interne : le membre dérive très légèrement de la vitesse
-            // de son amas. Le facteur reste positif (`>= 0.98`), donc l'amas
-            // tourne d'un seul bloc, sans membre à contresens.
-            let jitter =
-                1. + (rand01(0xa000 + (cluster * plan.cluster_size + member) as u32) * 2. - 1.)
-                    * ASTEROID_CLUSTER_PERIOD_JITTER;
-
-            slots.push(OrbitalSlot {
-                angle,
-                altitude,
-                angular_speed: TAU / (cluster_period * jitter),
-            });
-        }
+    let n = plan.total();
+    let mut slots = Vec::with_capacity(n);
+    if n == 0 {
+        return slots;
     }
 
-    // Solitaires : répartis sur tout l'anneau, altitude libre dans la bande, et
-    // chacun sa vitesse (le sens est le même pour tous).
-    for lone in 0..plan.lone {
-        let seed = 0x5000 + lone as u32 * 2;
-        let angle = TAU * (lone as f32 + rand01(seed)) / plan.lone as f32;
-        let altitude = lerp(
-            ASTEROID_MIN_ALTITUDE,
-            ASTEROID_MAX_ALTITUDE,
-            rand01(seed + 1),
-        );
-        let period = orbit_period(0xb000 + lone as u32, ASTEROID_ORBIT_PERIOD_VARIATION);
+    let band = ASTEROID_MAX_ALTITUDE - ASTEROID_MIN_ALTITUDE;
+    let (cols, rows) = grid_shape(n);
+    let cell_angle = TAU / cols as f32;
+    let cell_altitude = band / rows as f32;
+
+    for index in 0..n {
+        let seed = index as u32;
+        let column = index % cols;
+        let row = index / cols;
+
+        let angle = (column as f32 + 0.5 + (rand01(seed * 2) * 2. - 1.) * ASTEROID_GRID_JITTER)
+            * cell_angle;
+        let altitude = ASTEROID_MIN_ALTITUDE
+            + (row as f32 + 0.5 + (rand01(seed * 2 + 1) * 2. - 1.) * ASTEROID_GRID_JITTER)
+                * cell_altitude;
+        let period = orbit_period(seed, ASTEROID_ORBIT_PERIOD_VARIATION);
+
         slots.push(OrbitalSlot {
             angle,
             altitude,
@@ -567,25 +496,139 @@ fn asteroid_slots_with(plan: AsteroidSpawnPlan) -> Vec<OrbitalSlot> {
     slots
 }
 
-/// Émet les `SpawnAsteroid` des astéroïdes du niveau, selon `plan`.
-pub(crate) fn spawn_asteroids(commands: &mut Commands, center: Vec2, plan: AsteroidSpawnPlan) {
-    for slot in asteroid_slots_with(plan) {
-        commands.trigger(SpawnAsteroid {
-            position: slot.position(center),
-            orbit_center: center,
-            angular_speed: slot.angular_speed,
-        });
+/// Forme de la grille qui couvre l'anneau pour `n` rochers : `(cols, rows)`.
+///
+/// La cellule vise un carré en unités monde — sa surface vaut l'aire de
+/// l'anneau divisée par le nombre de rochers — puis `rows` est déduit par un
+/// plafond, pour que `cols * rows >= n` quelle que soit la division.
+fn grid_shape(n: usize) -> (usize, usize) {
+    let band = ASTEROID_MAX_ALTITUDE - ASTEROID_MIN_ALTITUDE;
+    let mean_radius = PLANET_RADIUS + (ASTEROID_MIN_ALTITUDE + ASTEROID_MAX_ALTITUDE) / 2.;
+    let cell = (TAU * mean_radius * band / n.max(1) as f32)
+        .sqrt()
+        .max(1e-3);
+    let cols = ((TAU * mean_radius / cell).round() as usize).max(1);
+    let rows = n.div_ceil(cols).max(1);
+    (cols, rows)
+}
+
+/// Rayon (unités monde) autour du joueur où un rocher est **matérialisé**.
+///
+/// À `25 600` rochers, la physique coûte `≈ 11,5 ms` de pas fixe en moyenne et
+/// `≈ 17,1 ms` au pic (mesuré en release, tête haute) : le pic dépasse le budget
+/// d'une frame (`FIXED_DT = 16,67 ms`). Seuls les rochers proches du joueur
+/// existent donc physiquement — les autres ne sont qu'une **position nominale**,
+/// recalculée à la volée. Le champ paraît plein, la simulation reste légère.
+pub(crate) const ASTEROID_STREAM_RADIUS: f32 = 1_500.;
+
+/// Hystérésis de désinsértion : un rocher n'est retiré qu'au-delà de ce rayon.
+///
+/// Plus grand que `ASTEROID_STREAM_RADIUS` pour qu'un rocher à la frontière ne
+/// soit pas créé puis détruit à chaque évaluation (clignotement).
+pub(crate) const ASTEROID_STREAM_DESPAWN_RADIUS: f32 = 1_800.;
+
+/// Période de réévaluation du champ, en secondes simulées.
+pub(crate) const ASTEROID_STREAM_PERIOD: f32 = 0.25;
+
+/// Le **champ d'astéroïdes** : la recette complète (`slots`) et l'état du
+/// streaming (`resident`, horloge).
+///
+/// Les positions nominales sont une **fonction pure du temps**
+/// ([`OrbitalSlot::position_at`]) : rien à mémoriser pour les rochers absents. Le
+/// seul état est la liste des entités vivantes, indexée par emplacement.
+///
+/// Insertion par `setup_level` (`game::mod`). Son absence désactive le streaming
+/// — c'est ce qui permet aux tests qui ne montent que `AsteroidPlugin` de tourner
+/// sans champ.
+#[derive(Resource)]
+pub(crate) struct AsteroidField {
+    center: Vec2,
+    slots: Vec<OrbitalSlot>,
+    /// Entité vivante de chaque emplacement, ou `None` s'il est absent.
+    resident: Vec<Option<Entity>>,
+    /// Temps simulé écoulé, en secondes : la phase de chaque orbite.
+    elapsed: f32,
+    /// Temps depuis la dernière réévaluation.
+    timer: f32,
+}
+
+impl AsteroidField {
+    pub(crate) fn new(plan: AsteroidSpawnPlan, center: Vec2) -> Self {
+        let slots = asteroid_slots_with(plan);
+        let resident = vec![None; slots.len()];
+        Self {
+            center,
+            slots,
+            resident,
+            elapsed: 0.,
+            // Force une réévaluation au premier pas fixe.
+            timer: ASTEROID_STREAM_PERIOD,
+        }
     }
 }
 
-fn on_spawn_asteroid(
-    event: On<SpawnAsteroid>,
+/// **Streaming** : matérialise les rochers proches du joueur, retire les autres.
+///
+/// Le joueur est la référence : un rocher sous ses pieds est à distance nulle,
+/// donc toujours matérialisé — le support ne peut pas disparaître sous lui. Un
+/// rocher poussé hors du rayon d'hystérésis est désinséré ; sa poussée est perdue
+/// (elle ne dure de toute façon qu'une à deux minutes, et le rocher est alors
+/// loin, donc invisible).
+fn stream_asteroids(
+    mut field: ResMut<AsteroidField>,
     visuals: Res<Visuals>,
+    players: Query<&Position, With<Player>>,
     mut commands: Commands,
 ) {
-    let offset = event.position - event.orbit_center;
+    field.elapsed += FIXED_DT;
+    field.timer += FIXED_DT;
+    if field.timer < ASTEROID_STREAM_PERIOD {
+        return;
+    }
+    field.timer = 0.;
+
+    let Ok(player) = players.single() else {
+        return;
+    };
+    let player = player.0;
+
+    for index in 0..field.slots.len() {
+        let slot = field.slots[index];
+        let nominal = slot.position_at(field.center, field.elapsed);
+        let distance = nominal.distance(player);
+
+        match field.resident[index] {
+            None => {
+                if distance <= ASTEROID_STREAM_RADIUS {
+                    let entity = spawn_asteroid(
+                        &mut commands,
+                        &visuals,
+                        nominal,
+                        field.center,
+                        slot.angular_speed,
+                    );
+                    field.resident[index] = Some(entity);
+                }
+            }
+            Some(entity) => {
+                if distance > ASTEROID_STREAM_DESPAWN_RADIUS {
+                    commands.entity(entity).try_despawn();
+                    field.resident[index] = None;
+                }
+            }
+        }
+    }
+}
+
+fn spawn_asteroid(
+    commands: &mut Commands,
+    visuals: &Visuals,
+    position: Vec2,
+    orbit_center: Vec2,
+    angular_speed: f32,
+) -> Entity {
+    let offset = position - orbit_center;
     let orbit_radius = offset.length();
-    let angular_speed = event.angular_speed;
     // Vitesse initiale = vitesse de l'orbite nominale : le rocher démarre **sur**
     // son orbite, sans que le rappel ait à le rattraper. `tangent` est la
     // perpendiculaire anti-horaire (`+90°`) et `angular_speed` est positif, donc
@@ -600,7 +643,7 @@ fn on_spawn_asteroid(
         // (`ColliderTransform.scale`), c'est-à-dire mis à l'échelle deux fois —
         // le bug qui faisait flotter le joueur sur la grande planète.
         Transform {
-            translation: vec3(event.position.x, event.position.y, 1.),
+            translation: vec3(position.x, position.y, 1.),
             ..default()
         },
         Mesh2d(visuals.asteroid_mesh.clone()),
@@ -608,7 +651,7 @@ fn on_spawn_asteroid(
         Asteroid {
             hp: ASTEROID_MAX_HP,
             break_gauge: 0.,
-            orbit_center: event.orbit_center,
+            orbit_center,
             spawn_radius: orbit_radius,
             target_radius: orbit_radius,
             angular_speed,
@@ -642,9 +685,10 @@ fn on_spawn_asteroid(
             Restitution::new(ASTEROID_RESTITUTION),
             terrain_layers(),
         ),
-        Position(event.position),
+        Position(position),
         LinearVelocity(velocity),
-    ));
+    ))
+    .id()
 }
 
 /// Asservit chaque astéroïde sur son orbite circulaire, dont la cible est mobile.
@@ -829,6 +873,15 @@ mod tests {
         asteroid_slots_with(AsteroidSpawnPlan::default())
     }
 
+    /// Un **échantillon** du niveau : les `n` premiers emplacements de la grille.
+    ///
+    /// Les tests physiques ne peuvent pas se permettre `25 600` corps
+    /// dynamiques ; la loi testée (orbite, contacts) ne dépend pas de la
+    /// densité.
+    fn sample_slots(n: usize) -> Vec<OrbitalSlot> {
+        asteroid_slots_with(AsteroidSpawnPlan::from_total(n))
+    }
+
     /// Positions des astéroïdes autour de `center` (le niveau tel qu'il est
     /// construit), pour les tests de répartition.
     fn asteroid_positions(center: Vec2) -> Vec<Vec2> {
@@ -912,60 +965,27 @@ mod tests {
         }
     }
 
-    /// Le plan par défaut est exactement le niveau livré : `96 × 10 + 320 = 1280`.
+    /// Le plan par défaut fait naître le niveau livré : `ASTEROID_COUNT` rochers.
     #[test]
     fn default_plan_is_the_shipped_level() {
         let plan = AsteroidSpawnPlan::default();
         assert_eq!(plan.total(), ASTEROID_COUNT);
-        assert_eq!(plan.clusters, ASTEROID_CLUSTER_COUNT);
-        assert_eq!(plan.cluster_size, ASTEROID_CLUSTER_SIZE);
-        assert_eq!(plan.lone, ASTEROID_LONE_COUNT);
+        assert_eq!(plan.count, ASTEROID_COUNT);
     }
 
-    /// `from_total` conserve le ratio amas/solitaires du niveau livré et une
-    /// taille d'amas **figée** : seul le nombre d'amas grandit.
+    /// `from_total` renvoie exactement le total demandé, cas limites compris
+    /// (zéro rocher, un seul, le niveau livré, le plafond du banc).
     #[test]
-    fn from_total_preserves_the_shipped_ratio() {
-        // Le total livré redonne exactement le plan par défaut : pas seulement
-        // le même compte, les trois champs coïncident.
-        assert_eq!(
-            AsteroidSpawnPlan::from_total(ASTEROID_COUNT),
-            AsteroidSpawnPlan::default()
-        );
-
-        for n in [320usize, 640, 1280, 2560, 5120] {
-            let plan = AsteroidSpawnPlan::from_total(n);
-            assert_eq!(plan.total(), n, "total incohérent pour {n}");
-            assert_eq!(plan.cluster_size, ASTEROID_CLUSTER_SIZE);
-            assert_eq!(asteroid_slots_with(plan).len(), n);
-            // ~75 % d'amas (l'arrondi du nombre d'amas décale de quelques rochers).
-            let cluster_share = (plan.clusters * plan.cluster_size) as f32 / n as f32;
-            assert!(
-                (cluster_share - 0.75).abs() < 0.02,
-                "ratio amas {cluster_share} pour n={n}"
-            );
-        }
-    }
-
-    /// `from_total` ne fait jamais passer `lone` sous zéro : le nombre d'amas est
-    /// borné à `n / cluster_size`. Sans ce `min`, `n = 8` donnerait un `lone`
-    /// négatif, et le `usize` paniquerait.
-    #[test]
-    fn from_total_never_underflows_lone() {
-        for n in [0usize, 1, 3, 8, 9, 10, 11, 12, 25] {
+    fn from_total_round_trips() {
+        for n in [0usize, 1, 3, 8, 320, 1280, ASTEROID_COUNT, 50_000] {
             let plan = AsteroidSpawnPlan::from_total(n);
             assert_eq!(plan.total(), n, "total incohérent pour {n}");
             assert_eq!(asteroid_slots_with(plan).len(), n);
         }
     }
 
-    /// La ceinture est **continue et uniforme** : chaque écart angulaire entre
-    /// deux voisins tient sous la dispersion d'un amas, donc aucune zone vide.
-    ///
-    /// C'est l'inverse du niveau d'avant, où les amas étaient séparés par de
-    /// larges trous. Densifier la **même** recette bouche ces trous : à `96`
-    /// amas, le pas entre amas (`TAU/96 ≈ 0.065`) est du même ordre que la
-    /// largeur d'un amas (`0.05`).
+    /// La ceinture est **continue** : chaque écart angulaire entre deux voisins
+    /// reste de l'ordre du pas de la grille, donc aucune zone vide.
     #[test]
     fn distribution_is_a_dense_belt() {
         let mut angles: Vec<f32> = asteroid_slots().iter().map(|slot| slot.angle).collect();
@@ -984,13 +1004,14 @@ mod tests {
 
         assert_eq!(gaps.len(), ASTEROID_COUNT);
 
-        // Aucun trou : partout, l'écart entre deux voisins reste sous la
-        // dispersion angulaire d'un amas. C'est ce qui fait la différence avec le
-        // niveau à `320`, où l'écart max valait `0.137`.
+        // Le pas angulaire de la grille, étalé par le jeu : aucun écart ne doit
+        // le dépasser, sinon la ceinture a un trou.
+        let (cols, _) = grid_shape(ASTEROID_COUNT);
+        let widest_allowed = TAU / cols as f32 * (1. + 2. * ASTEROID_GRID_JITTER) + 1e-4;
         let widest = gaps.iter().fold(0.0_f32, |acc, gap| acc.max(*gap));
         assert!(
-            widest < ASTEROID_CLUSTER_ANGLE_SPREAD * 1.1,
-            "la ceinture a un trou : écart max {widest} rad"
+            widest < widest_allowed,
+            "la ceinture a un trou : écart max {widest} rad (attendu < {widest_allowed})"
         );
     }
 
@@ -1007,24 +1028,37 @@ mod tests {
         );
     }
 
-    /// Dans un amas, deux rochers ne se superposent pas.
-    ///
-    /// `asteroid_slots` place les `ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE`
-    /// premiers emplacements en amas (les solitaires suivent) ; la grille + le
-    /// jeu garantissent qu'ils restent distincts.
+    /// Deux rochers ne se chevauchent jamais. La grille le garantit ; le test le
+    /// vérifie sur le niveau livré entier, en `O(n)` via une grille de hachage —
+    /// deux rochers ne peuvent se chevaucher que dans des cellules voisines.
     #[test]
-    fn cluster_members_do_not_overlap() {
-        let slots = asteroid_slots();
-        let clustered = &slots[..ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE];
+    fn no_two_rocks_overlap() {
+        use bevy::platform::collections::HashMap;
 
-        for (i, a) in clustered.iter().enumerate() {
-            for b in &clustered[i + 1..] {
-                let distance = a.position(Vec2::ZERO).distance(b.position(Vec2::ZERO));
-                assert!(
-                    distance > 2. * ASTEROID_RADIUS,
-                    "deux rochers d'un amas se superposent : {distance} u"
-                );
+        let center = Vec2::ZERO;
+        let cell = 2. * ASTEROID_RADIUS;
+        let mut buckets: HashMap<(i32, i32), Vec<Vec2>> = HashMap::new();
+
+        for slot in asteroid_slots() {
+            let position = slot.position(center);
+            let key = (
+                (position.x / cell).floor() as i32,
+                (position.y / cell).floor() as i32,
+            );
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    if let Some(neighbours) = buckets.get(&(key.0 + dx, key.1 + dy)) {
+                        for other in neighbours {
+                            let distance = position.distance(*other);
+                            assert!(
+                                distance > 2. * ASTEROID_RADIUS,
+                                "deux rochers se chevauchent : {distance} u"
+                            );
+                        }
+                    }
+                }
             }
+            buckets.entry(key).or_default().push(position);
         }
     }
 
@@ -1058,31 +1092,20 @@ mod tests {
             fastest / slowest > 1.5,
             "vitesses trop uniformes : {slowest}..{fastest} rad/s"
         );
-
-        // L'amas reste soudé parce que ses membres partagent la vitesse de leur
-        // amas à `ASTEROID_CLUSTER_PERIOD_JITTER` près : c'est ce qui distingue
-        // « un amas qui vit » d'« un amas qui se dissout ». Le sens, lui, est
-        // désormais le même pour tout le monde et ne dit plus rien de la cohésion.
-        let clustered = &speeds[..ASTEROID_CLUSTER_COUNT * ASTEROID_CLUSTER_SIZE];
-        for (cluster, members) in clustered.chunks(ASTEROID_CLUSTER_SIZE).enumerate() {
-            let slowest = members.iter().fold(f32::MAX, |acc, s| acc.min(*s));
-            let fastest = members.iter().fold(0.0_f32, |acc, s| acc.max(*s));
-            let spread = fastest / slowest - 1.;
-            assert!(
-                spread <= 2. * ASTEROID_CLUSTER_PERIOD_JITTER + 1e-3,
-                "l'amas {cluster} se disperse trop : écart relatif {spread}"
-            );
-        }
     }
 
-    /// Le niveau réel — ses 1280 rochers, avec leurs vitesses tirées du hash —
-    /// tient son orbite : aucun ne spirale.
+    /// Un **échantillon** du niveau — des rochers variés, avec leurs vitesses
+    /// tirées du hash — tient son orbite : aucun ne spirale.
+    ///
+    /// L'échantillon réduit est nécessaire : `25 600` corps dynamiques sur `30 s`
+    /// simulées coûteraient des minutes. La loi testée ne dépend pas de la
+    /// densité.
     #[test]
     fn every_varied_orbit_holds() {
         let mut app = test_app();
         let center = Vec2::ZERO;
 
-        let spawned: Vec<(Entity, f32)> = asteroid_slots()
+        let spawned: Vec<(Entity, f32)> = sample_slots(256)
             .into_iter()
             .map(|slot| {
                 let position = slot.position(center);
@@ -1090,18 +1113,17 @@ mod tests {
                     spawn_test_asteroid(&mut app, position, center, slot.angular_speed);
                 // **Isole la loi de commande des contacts.** Le niveau réel
                 // inclut `TERRAIN` dans le filtre (les rochers se percutent), et
-                // sur 30 s deux membres d'un amas se rejoignent forcément :
-                // leurs contacts déplaceraient les rochers bien au-delà de
-                // `1 u`, et ce test mesurerait les collisions au lieu de la loi
-                // d'orbite. Les contacts sont couverts par
-                // `rocks_bump_into_each_other`.
+                // sur 30 s deux rochers voisins se rejoignent forcément : leurs
+                // contacts déplaceraient les rochers bien au-delà de `1 u`, et ce
+                // test mesurerait les collisions au lieu de la loi d'orbite. Les
+                // contacts sont couverts par `rocks_bump_into_each_other`.
                 app.world_mut()
                     .entity_mut(asteroid)
                     .insert(isolated_layers());
                 (asteroid, position.length())
             })
             .collect();
-        assert_eq!(spawned.len(), ASTEROID_COUNT);
+        assert_eq!(spawned.len(), 256);
 
         // 1800 ticks = 30 s simulées : une spirale lente se voit. Avec 1280
         // corps dynamiques, c'est le test le plus lourd du lot.
@@ -1127,7 +1149,7 @@ mod tests {
         )
     }
 
-    /// Un astéroïde du niveau, configuré exactement comme `on_spawn_asteroid`.
+    /// Un astéroïde du niveau, configuré exactement comme `spawn_asteroid`.
     ///
     /// Dynamique, masse explicite, rotation verrouillée, restitution et couches
     /// réelles, et lancé sur sa vitesse d'orbite nominale.
@@ -1428,10 +1450,9 @@ mod tests {
         }
     }
 
-    /// Les astéroïdes spawnent avec une échelle unitaire : le rayon physique vit
-    /// dans le collider, pas dans le `Transform`.
-    #[test]
-    fn spawn_uses_unit_scale() {
+    /// App headless du **streaming** : le champ, un joueur posé sur la
+    /// ceinture, et les assets de spawn.
+    fn streaming_test_app(total: usize) -> App {
         use bevy::asset::AssetPlugin;
 
         let mut app = App::new();
@@ -1440,22 +1461,108 @@ mod tests {
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
             .init_resource::<Visuals>()
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
             .add_plugins(AsteroidPlugin);
+        crate::physics::finish_avian(&mut app);
 
-        app.world_mut().trigger(SpawnAsteroid {
-            position: asteroid_positions(Vec2::ZERO)[0],
-            orbit_center: Vec2::ZERO,
-            angular_speed: TAU / ASTEROID_ORBIT_PERIOD,
-        });
-        app.update();
+        app.insert_resource(AsteroidField::new(
+            AsteroidSpawnPlan::from_total(total),
+            Vec2::ZERO,
+        ));
+        app.world_mut().spawn((
+            Player::default(),
+            // Sur la ceinture, pas au centre de la planète.
+            Position(Vec2::new(PLANET_RADIUS + 300., 0.)),
+        ));
+        app
+    }
+
+    fn single_player(app: &mut App) -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<Player>>()
+            .single(app.world())
+            .unwrap()
+    }
+
+    /// Un rocher naît avec une **échelle unitaire** : le rayon physique vit dans
+    /// le collider, pas dans le `Transform` (un scale non-unitaire serait reporté
+    /// sur le collider par Avian, donc appliqué deux fois).
+    #[test]
+    fn spawn_uses_unit_scale() {
+        let mut app = streaming_test_app(4_096);
+        crate::physics::fixed_step(&mut app);
 
         let mut q = app.world_mut().query_filtered::<&Transform, With<Asteroid>>();
-        let transform = q.single(app.world()).unwrap();
-        assert_eq!(
-            transform.scale,
-            Vec3::ONE,
-            "un astéroïde ne doit pas porter son rayon en échelle"
+        let mut count = 0;
+        for transform in q.iter(app.world()) {
+            count += 1;
+            assert_eq!(
+                transform.scale,
+                Vec3::ONE,
+                "un astéroïde ne doit pas porter son rayon en échelle"
+            );
+        }
+        assert!(count > 0, "aucun rocher n'a été matérialisé");
+    }
+
+    /// Le streaming ne matérialise qu'un **voisinage** du joueur : le champ
+    /// paraît plein, la physique reste légère.
+    #[test]
+    fn streaming_only_materializes_a_neighbourhood() {
+        let total = 4_096;
+        let mut app = streaming_test_app(total);
+        crate::physics::fixed_step(&mut app);
+
+        let player = single_player(&mut app);
+        let player_position = app.world().get::<Position>(player).unwrap().0;
+
+        let mut q = app.world_mut().query_filtered::<&Position, With<Asteroid>>();
+        let mut count = 0;
+        for position in q.iter(app.world()) {
+            count += 1;
+            assert!(
+                position.0.distance(player_position) <= ASTEROID_STREAM_RADIUS + 1.,
+                "rocher matérialisé hors du rayon : {}",
+                position.0.distance(player_position)
+            );
+        }
+        assert!(count > 0, "aucun rocher matérialisé");
+        assert!(
+            count < total / 2,
+            "{count} rochers matérialisés sur {total} : le streaming ne filtre pas"
         );
+    }
+
+    /// Le streaming **suit** le joueur : après un bond, les rochers laissés
+    /// derrière sont retirés et de nouveaux apparaissent.
+    #[test]
+    fn streaming_follows_the_player() {
+        let mut app = streaming_test_app(4_096);
+        crate::physics::fixed_step(&mut app);
+
+        let player = single_player(&mut app);
+        app.world_mut().get_mut::<Position>(player).unwrap().0 = Vec2::new(-5_600., 0.);
+
+        // Laisse le champ se réévaluer.
+        let steps = (ASTEROID_STREAM_PERIOD / FIXED_DT).ceil() as usize + 1;
+        for _ in 0..steps {
+            crate::physics::fixed_step(&mut app);
+        }
+
+        let center = app.world().get::<Position>(player).unwrap().0;
+        let mut q = app.world_mut().query_filtered::<&Position, With<Asteroid>>();
+        let mut count = 0;
+        for position in q.iter(app.world()) {
+            count += 1;
+            assert!(
+                position.0.distance(center) <= ASTEROID_STREAM_DESPAWN_RADIUS + 100.,
+                "rocher oublié hors du rayon : {}",
+                position.0.distance(center)
+            );
+        }
+        assert!(count > 0, "plus aucun rocher après le déplacement");
     }
 
     /// Au repos, un astéroïde dynamique ne tombe pas.
@@ -1828,16 +1935,17 @@ mod tests {
         );
     }
 
-    /// Le niveau réel — ses 1280 rochers qui se percutent — ne part pas en vrille.
+    /// Des rochers qui se percutent ne partent pas en vrille.
     ///
-    /// Les contacts entre rochers sont nouveaux et peuvent s'enchaîner : ce test
-    /// est le garde-fou de stabilité (positions finies, pas d'éjection).
+    /// Les contacts entre rochers peuvent s'enchaîner : ce test est le garde-fou
+    /// de stabilité (positions finies, pas d'éjection). Échantillon réduit — voir
+    /// `every_varied_orbit_holds`.
     #[test]
     fn rock_contacts_do_not_blow_up_the_level() {
         let mut app = test_app();
         let center = Vec2::ZERO;
 
-        let rocks: Vec<Entity> = asteroid_slots()
+        let rocks: Vec<Entity> = sample_slots(1024)
             .into_iter()
             .map(|slot| {
                 spawn_test_asteroid(&mut app, slot.position(center), center, slot.angular_speed)

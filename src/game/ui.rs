@@ -42,6 +42,8 @@ use bevy::{
 use crate::{
     game::{
         map::MapState,
+        player::Player,
+        ship::PlayerLocation,
         upgrade::{Inventory, SkillNode},
     },
     ui::{self, UiFont, UiTheme},
@@ -52,8 +54,11 @@ pub struct UpgradeUiPlugin;
 impl Plugin for UpgradeUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UpgradeMenuState>()
-            .add_systems(Startup, spawn_minerals_hud)
-            .add_systems(Update, (toggle_upgrade_menu, sync_inventory_ui));
+            .add_systems(Startup, (spawn_minerals_hud, spawn_oxygen_hud))
+            .add_systems(
+                Update,
+                (toggle_upgrade_menu, sync_inventory_ui, sync_oxygen_hud),
+            );
     }
 }
 
@@ -67,6 +72,10 @@ pub struct UpgradeMenuState {
 /// Marqueur du texte du compteur de minerai.
 #[derive(Debug, Component)]
 struct MineralsHud;
+
+/// Marqueur du texte du compteur d'oxygène, sous celui du minerai.
+#[derive(Debug, Component)]
+struct OxygenHud;
 
 /// Marqueur de la racine du graphe (le nœud plein écran désinséré à la
 /// fermeture).
@@ -86,6 +95,8 @@ struct SkillNodeButton(SkillNode);
 struct SkillEdge(SkillNode);
 
 const HUD_FONT_SIZE: f32 = 18.;
+/// Décalage vertical du second compteur, pour ne pas empiler le texte.
+const OXYGEN_HUD_TOP: f32 = 38.;
 const TITLE_FONT_SIZE: f32 = 28.;
 
 /// Largeur d'un nœud, en pixels logiques. Assez large pour le libellé et le
@@ -115,6 +126,12 @@ fn minerals_label(minerals: u32) -> String {
     format!("Minerai : {minerals}")
 }
 
+/// Compteur d'oxygène : secondes restantes. **ASCII** (une seule décimale,
+/// zéro-paddée pour que le texte ne « saute » pas d'un caractère).
+fn oxygen_label(oxygen: f32) -> String {
+    format!("Oxygene : {oxygen:04.1} s")
+}
+
 /// Position du **centre** d'un nœud, en pixels logiques, relative au centre de
 /// l'écran (l'axe Y descend).
 ///
@@ -129,6 +146,9 @@ fn node_offset(node: SkillNode) -> Vec2 {
         SkillNode::JetpackFuel => Vec2::new(0., -40.),
         SkillNode::GrenadeUnlock => Vec2::new(260., -40.),
         SkillNode::GrenadeDamage => Vec2::new(260., 100.),
+        // Quatrième branche : l'oxygène, à gauche du graphe. Position de réglage
+        // visuel, à retoucher à l'œil (voir le plan).
+        SkillNode::OxygenCapacity => Vec2::new(-520., -40.),
     }
 }
 
@@ -185,9 +205,43 @@ fn spawn_minerals_hud(mut commands: Commands) {
     ));
 }
 
+/// Compteur d'oxygène, juste sous celui du minerai.
+fn spawn_oxygen_hud(mut commands: Commands) {
+    commands.spawn((
+        OxygenHud,
+        Text::new(oxygen_label(0.)),
+        TextFont {
+            font_size: FontSize::Px(HUD_FONT_SIZE),
+            ..default()
+        },
+        TextColor(TEXT_COLOR),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(OXYGEN_HUD_TOP),
+            left: Val::Px(12.),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+}
+
+/// Recopie le réservoir d'oxygène dans le compteur, chaque frame (la valeur
+/// change à chaque pas fixe).
+fn sync_oxygen_hud(mut q_hud: Query<&mut Text, With<OxygenHud>>, q_player: Query<&Player>) {
+    let Some(player) = q_player.iter().next() else {
+        return;
+    };
+
+    let label = oxygen_label(player.oxygen);
+    for mut text in &mut q_hud {
+        text.0 = label.clone();
+    }
+}
+
 /// `Tab` bascule le menu ; ouvrir ferme la carte (une seule surcouche à la fois).
 pub(crate) fn toggle_upgrade_menu(
     keys: Res<ButtonInput<KeyCode>>,
+    location: Res<PlayerLocation>,
     mut state: ResMut<UpgradeMenuState>,
     mut map: ResMut<MapState>,
     inventory: Res<Inventory>,
@@ -197,6 +251,12 @@ pub(crate) fn toggle_upgrade_menu(
     mut commands: Commands,
 ) {
     if !keys.just_pressed(KeyCode::Tab) {
+        return;
+    }
+
+    // Le graphe est le « tableau de bord » du vaisseau : il ne s'ouvre qu'amarré.
+    // Sur la planète, `Tab` ne fait rien (conforme au GDD).
+    if *location != PlayerLocation::Ship {
         return;
     }
 
@@ -468,6 +528,10 @@ mod tests {
             minerals_label(0).is_ascii(),
             "le compteur doit rester ASCII"
         );
+        assert!(
+            oxygen_label(0.).is_ascii(),
+            "le compteur d'oxygène doit rester ASCII"
+        );
         for node in SkillNode::ALL {
             assert!(
                 node_label(&inventory, node).is_ascii(),
@@ -558,6 +622,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<UpgradeMenuState>()
             .init_resource::<MapState>()
+            .init_resource::<PlayerLocation>()
             .init_resource::<Inventory>()
             .init_resource::<UiTheme>()
             .init_resource::<UiFont>()
@@ -575,6 +640,31 @@ mod tests {
         assert!(
             !app.world().resource::<MapState>().open,
             "ouvrir le menu doit fermer la carte"
+        );
+    }
+
+    /// Sur la planète, `Tab` n'ouvre rien : le graphe est réservé au vaisseau.
+    #[test]
+    fn the_menu_stays_closed_on_the_planet() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<UpgradeMenuState>()
+            .init_resource::<MapState>()
+            .insert_resource(PlayerLocation::Planet)
+            .init_resource::<Inventory>()
+            .init_resource::<UiTheme>()
+            .init_resource::<UiFont>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, toggle_upgrade_menu);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Tab);
+        app.update();
+
+        assert!(
+            !app.world().resource::<UpgradeMenuState>().open,
+            "le menu ne doit pas s'ouvrir sur la planète"
         );
     }
 }

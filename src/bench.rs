@@ -25,10 +25,10 @@
 //!
 //! ## Pièges de lecture
 //!
-//! `entity_count` compte environ **3 entités par rocher** : le rocher plus ses
-//! deux points de carte (carte plein écran et minimap, `game::map`). Et si une
-//! frame dépasse `FIXED_DT`, Bevy exécute **plusieurs** pas fixes dans la même
-//! frame : la chute est une falaise, pas une pente.
+//! `entity_count` compte environ **une entité par rocher** : la carte ne crée
+//! plus de point par astéroïde (la ceinture est un simple anneau, `game::map`).
+//! Et si une frame dépasse `FIXED_DT`, Bevy exécute **plusieurs** pas fixes dans
+//! la même frame : la chute est une falaise, pas une pente.
 
 use std::time::{Duration, Instant};
 
@@ -153,12 +153,9 @@ impl Plugin for BenchDiagnosticsPlugin {
 fn log_bench_start(config: Res<BenchConfig>) {
     let plan = config.plan();
     info!(
-        "bench : {} rochers demandés -> {} réels ({} amas × {} + {} solitaires), vsync coupé",
+        "bench : {} rochers demandés -> {} réels (champ uniforme), vsync coupé",
         config.count(),
         plan.total(),
-        plan.clusters,
-        plan.cluster_size,
-        plan.lone
     );
 }
 

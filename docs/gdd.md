@@ -9,10 +9,12 @@ Les asteroid orbite autour des planetes et le joueur a plusieurs outils pour les
 Le joueur se déplace autour de la planète et a des propulseur pour se déplacer sur les coté
 et un jetpack. Il peut aussi utiliser le lance grenade pour se propulser.
 
-Le joueur peut progresser lorsqu'il va sur son vaisseau, il a plusieurs améliorations :
+Le joueur peut progresser lorsqu'il va sur son vaisseau (un second lieu, `T`
+pour s'y téléporter), il a plusieurs améliorations :
 - Dégat laser
 - Dégat lance grenade
 - Jetpack
+- Oxygène (durée du réservoir, borne le séjour sur la planète)
 - Inventory
 - ...
 

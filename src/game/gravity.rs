@@ -6,12 +6,18 @@ use crate::utils::lerp_angle;
 pub struct GravityPlugin;
 impl Plugin for GravityPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Orbit>().add_systems(
-            // Avant le pas : `handle_gravity` écrit `ConstantForce`, que le
-            // moteur consomme dans `FixedPostUpdate` du même tick.
-            FixedUpdate,
-            (handle_gravity, handle_orbiter_orientation),
-        );
+        app.register_type::<Orbit>()
+            .register_type::<LocalGravity>()
+            .add_systems(
+                // Avant le pas : `handle_gravity` écrit `ConstantForce`, que le
+                // moteur consomme dans `FixedPostUpdate` du même tick. Chaînés
+                // explicitement : `handle_local_gravity` **ajoute** à la force
+                // que `handle_gravity` vient de remettre à zéro, et
+                // `handle_orbiter_orientation` lit l'orbite que `handle_gravity`
+                // vient d'écrire.
+                FixedUpdate,
+                (handle_gravity, handle_local_gravity, handle_orbiter_orientation).chain(),
+            );
     }
 }
 
@@ -44,6 +50,10 @@ pub struct Orbiter {
     prev_orbit_angle: f32,
     lerp_amount: f32,
     lerp_speed: f32,
+    /// Facteur appliqué à l'attraction de la planète. `1.` = gravité pleine
+    /// (le défaut) ; `0.` = insensible au champ. Sert à alléger la chute d'un
+    /// corps sans le sortir complètement de la gravité (ex. la grenade).
+    gravity_scale: f32,
 }
 
 impl Orbiter {
@@ -54,8 +64,43 @@ impl Orbiter {
             prev_orbit_angle: 0.,
             lerp_amount: 0.,
             lerp_speed,
+            gravity_scale: 1.,
         }
     }
+
+    /// Règle l'échelle de gravité de l'orbiteur (voir [`Orbiter::gravity_scale`]).
+    pub fn with_gravity_scale(mut self, gravity_scale: f32) -> Self {
+        self.gravity_scale = gravity_scale;
+        self
+    }
+
+    /// Détache l'orbiteur de son orbite courante.
+    ///
+    /// `handle_orbiter_orientation` ne touche plus à la `Rotation` d'un orbiteur
+    /// sans orbite : c'est ce qui permet au joueur téléporté dans le vaisseau de
+    /// rester droit au lieu de continuer à pivoter vers une planète lointaine.
+    pub fn leave_orbit(&mut self) {
+        self.in_orbit_around = None;
+        self.has_changed_orbit = false;
+    }
+}
+
+/// Gravité **locale** d'une structure : un rectangle du monde dans lequel les
+/// orbiteurs qui s'y trouvent sont tirés dans une direction fixe.
+///
+/// C'est la gravité du vaisseau : la planète attire en `1/r²` depuis son centre
+/// (`Orbit`), alors qu'une salle veut une chute **uniforme**, dans une direction
+/// donnée, sans centre d'attraction. Les deux champs n'entrent jamais en
+/// concurrence (le vaisseau est hors du champ de la planète).
+#[derive(Debug, Component, Reflect)]
+#[reflect(Component)]
+pub struct LocalGravity {
+    /// Sens de la chute, en repère **monde** (ex. `Vec2::NEG_Y`).
+    pub direction: Vec2,
+    /// Force appliquée, mêmes unités que [`Orbit::force_intensity`].
+    pub force_intensity: f32,
+    /// Demi-tailles du rectangle d'influence, autour de la `Position` porteuse.
+    pub half_extents: Vec2,
 }
 
 /// Applique l'attraction de la planète la plus proche à chaque orbiteur.
@@ -90,10 +135,31 @@ fn handle_gravity(
         let (_, orbit, orbit_pos) = q_orbit.get(closest_orbit_entity).unwrap();
 
         let direction = (orbit_pos.0 - orbiter_pos.0).normalize_or_zero();
-        force.0 = direction * orbit.force_intensity;
+        force.0 = direction * orbit.force_intensity * orbiter.gravity_scale;
 
         orbiter.has_changed_orbit = orbiter.in_orbit_around != Some(closest_orbit_entity);
         orbiter.in_orbit_around = Some(closest_orbit_entity);
+    }
+}
+
+/// Applique la gravité **locale** d'une structure (le vaisseau) aux orbiteurs
+/// présents dans son rectangle d'influence.
+///
+/// Se greffe après [`handle_gravity`] : celui-ci remet `ConstantForce` à zéro
+/// pour **tous** les orbiteurs, donc une gravité locale écrite avant lui serait
+/// aussitôt effacée. Les champs de la planète et du vaisseau sont disjoints, les
+/// deux contributions s'additionnent sans se marcher dessus.
+fn handle_local_gravity(
+    q_local: Query<(&LocalGravity, &Position)>,
+    mut q_orbiter: Query<(&Position, &Orbiter, &mut ConstantForce)>,
+) {
+    for (orbiter_pos, orbiter, mut force) in &mut q_orbiter {
+        for (local, local_pos) in &q_local {
+            let delta = (orbiter_pos.0 - local_pos.0).abs();
+            if delta.x <= local.half_extents.x && delta.y <= local.half_extents.y {
+                force.0 += local.direction * local.force_intensity * orbiter.gravity_scale;
+            }
+        }
     }
 }
 
@@ -206,6 +272,52 @@ mod tests {
         );
     }
 
+    /// `gravity_scale` réduit proportionnellement l'attraction subie.
+    #[test]
+    fn gravity_scale_scales_the_pull() {
+        fn final_velocity(scale: f32) -> Vec2 {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .add_plugins(PhysicsPlugin {
+                    show_debug_gizmo: false,
+                })
+                .add_plugins(GravityPlugin);
+            finish_avian(&mut app);
+
+            let orbiter = app
+                .world_mut()
+                .spawn((
+                    RigidBody::Dynamic,
+                    Collider::circle(1.),
+                    Position(Vec2::new(0., 1e7)),
+                    Rotation::default(),
+                    Orbiter::new(0.).with_gravity_scale(scale),
+                ))
+                .id();
+            app.world_mut().spawn((
+                Orbit {
+                    force_intensity: 2025000.,
+                    distance_modifier: 0.,
+                    field_radius: 1e8,
+                },
+                Position(Vec2::ZERO),
+            ));
+
+            for _ in 0..60 {
+                fixed_step(&mut app);
+            }
+
+            app.world().get::<LinearVelocity>(orbiter).unwrap().0
+        }
+
+        let full = final_velocity(1.);
+        let half = final_velocity(0.5);
+        assert!(
+            (half.length() - full.length() * 0.5).abs() < full.length() * 1e-3,
+            "la moitié d'échelle doit donner la moitié de vitesse, full = {full:?}, half = {half:?}"
+        );
+    }
+
     /// Une seconde simulée de gravité ajoute `force / masse` à la vitesse.
     ///
     /// La force est intégrée `F/m × dt` à chaque tick ; sur 60 ticks de
@@ -258,6 +370,93 @@ mod tests {
             "vitesse {:?}, attendu {:?}",
             velocity.length(),
             expected
+        );
+    }
+
+    /// Un orbiteur posé dans le rectangle d'une gravité locale tombe dans la
+    /// direction de celle-ci (ici vers le bas), sans qu'aucune planète ne
+    /// l'attire.
+    #[test]
+    fn local_gravity_pulls_orbiter_down_inside_the_region() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(GravityPlugin);
+        finish_avian(&mut app);
+
+        let orbiter = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::circle(1.),
+                Position(Vec2::ZERO),
+                Rotation::default(),
+                Orbiter::new(0.),
+            ))
+            .id();
+
+        app.world_mut().spawn((
+            LocalGravity {
+                direction: Vec2::NEG_Y,
+                force_intensity: 2025000.,
+                half_extents: Vec2::new(500., 300.),
+            },
+            Position(Vec2::ZERO),
+        ));
+
+        for _ in 0..60 {
+            fixed_step(&mut app);
+        }
+
+        let velocity = app.world().get::<LinearVelocity>(orbiter).unwrap().0;
+        assert!(
+            velocity.y < 0.,
+            "l'orbiteur doit chuter dans la direction locale : {velocity:?}"
+        );
+    }
+
+    /// Un orbiteur **hors** du rectangle n'est pas attiré : la gravité locale est
+    /// bornée, ce qui est tout l'intérêt d'une salle.
+    #[test]
+    fn local_gravity_ignores_orbiter_outside_the_region() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(PhysicsPlugin {
+                show_debug_gizmo: false,
+            })
+            .add_plugins(GravityPlugin);
+        finish_avian(&mut app);
+
+        let orbiter = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::circle(1.),
+                Position(Vec2::new(0., 1000.)),
+                Rotation::default(),
+                Orbiter::new(0.),
+            ))
+            .id();
+
+        app.world_mut().spawn((
+            LocalGravity {
+                direction: Vec2::NEG_Y,
+                force_intensity: 2025000.,
+                half_extents: Vec2::new(500., 300.),
+            },
+            Position(Vec2::ZERO),
+        ));
+
+        for _ in 0..60 {
+            fixed_step(&mut app);
+        }
+
+        let velocity = app.world().get::<LinearVelocity>(orbiter).unwrap().0;
+        assert!(
+            velocity.length() < 1e-3,
+            "hors du rectangle, aucune gravité locale ne doit s'appliquer : {velocity:?}"
         );
     }
 }

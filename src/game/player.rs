@@ -7,6 +7,7 @@ use crate::{
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         gravity::Orbiter,
+        oxygen::OXYGEN_BASE_CAPACITY,
         upgrade::Inventory,
         visuals::Visuals,
     },
@@ -126,6 +127,9 @@ pub struct Player {
     pub face_right: bool,
     /// Fuel restant du jetpack, dans `0..=JETPACK_FUEL_CAPACITY`.
     pub fuel: f32,
+    /// Oxygène restant, en secondes, dans `0..=capacité` (voir `game::oxygen`).
+    /// Il **baisse sur la planète** et ne se recharge **que dans le vaisseau**.
+    pub oxygen: f32,
     /// Vrai quand la poussée du jetpack brûle effectivement du fuel : la flamme
     /// s'allume (`update_jetpack_flame`).
     pub is_thrusting: bool,
@@ -160,10 +164,22 @@ impl Player {
             is_holding_jump_input: false,
             face_right: true,
             fuel: JETPACK_FUEL_CAPACITY,
+            // Le jeu démarre dans le vaisseau : le réservoir est plein.
+            oxygen: OXYGEN_BASE_CAPACITY,
             is_thrusting: false,
             ground_entity: None,
             carried_velocity: Vec2::ZERO,
         }
+    }
+
+    /// Remet à zéro la vitesse héritée du support et l'entité de sol.
+    ///
+    /// À appeler après un **téléport** (`game::ship`) : la `Position` saute,
+    /// mais `carried_velocity` survivrait sinon et `handle_player_movement`
+    /// retrancherait une vitesse fantôme au tick suivant.
+    pub fn reset_carried(&mut self) {
+        self.ground_entity = None;
+        self.carried_velocity = Vec2::ZERO;
     }
 }
 
