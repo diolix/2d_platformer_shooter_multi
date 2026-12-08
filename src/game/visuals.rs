@@ -10,7 +10,7 @@ use strum::IntoEnumIterator;
 
 use crate::{
     game::{
-        asteroid::ASTEROID_RADIUS,
+        asteroid::{ASTEROID_RADIUS, GOLD_ASTEROID_RADIUS},
         player::{PLAYER_HEIGHT, PLAYER_RADIUS},
         projectile::PROJECTILE_RADIUS,
     },
@@ -26,11 +26,22 @@ use crate::{
 /// coïncident quel que soit le facteur d'échelle.
 pub const PLANET_BASE_RADIUS: f32 = 512.;
 
-/// Teinte du projectile du lance-grenades.
-pub const PROJECTILE_COLOR: Color = Color::srgb(0.15, 0.15, 0.18);
+/// Teinte du projectile du lance-grenades : rouge, pour le distinguer du décor.
+///
+/// Le laser est **déjà** rouge (`LASER_COLOR`) : les deux projectiles partagent
+/// la teinte, mais le faisceau est un rectangle fin et la grenade un disque, donc
+/// ils restent distinguables à la forme et au mouvement (compromis assumé).
+pub const PROJECTILE_COLOR: Color = Color::srgb(0.95, 0.10, 0.10);
 
 /// Teinte des astéroïdes en orbite (`game::asteroid`).
 pub const ASTEROID_COLOR: Color = Color::srgb(0.55, 0.50, 0.45);
+
+/// Teinte du rocher **doré** (`game::asteroid::AsteroidKind::Gold`) : un gris
+/// doré, plus chaud et plus clair que la ceinture normale.
+///
+/// Valeur de départ, à confirmer à l'œil (le rendu n'est pas validé par un
+/// agent) — voir le plan `docs/plan-asteroide-dore.md`.
+pub const GOLD_ASTEROID_COLOR: Color = Color::srgb(0.72, 0.62, 0.32);
 
 /// Teinte du faisceau laser (`game::weapon::laser`).
 pub const LASER_COLOR: Color = Color::srgb(0.95, 0.25, 0.25);
@@ -57,6 +68,10 @@ pub struct Visuals {
     pub projectile_material: Handle<ColorMaterial>,
     pub asteroid_mesh: Handle<Mesh>,
     pub asteroid_material: Handle<ColorMaterial>,
+    /// Mesh et matériau du rocher **doré**, par type (voir
+    /// `game::asteroid::AsteroidKind`). Le rayon diffère, donc le mesh aussi.
+    pub gold_asteroid_mesh: Handle<Mesh>,
+    pub gold_asteroid_material: Handle<ColorMaterial>,
     /// Rectangle unitaire (`1 × 1`) du faisceau laser : le système de tir le met
     /// à l'échelle en `(longueur, épaisseur)` et le tourne le long de la visée
     /// (voir `game::weapon::laser`).
@@ -78,6 +93,7 @@ impl FromWorld for Visuals {
             planet_mesh,
             projectile_mesh,
             asteroid_mesh,
+            gold_asteroid_mesh,
             laser_mesh,
             map_dot_mesh,
             jetpack_flame_mesh,
@@ -88,6 +104,7 @@ impl FromWorld for Visuals {
                 meshes.add(Circle::new(PLANET_BASE_RADIUS)),
                 meshes.add(Circle::new(PROJECTILE_RADIUS)),
                 meshes.add(RegularPolygon::new(ASTEROID_RADIUS, ASTEROID_SIDES)),
+                meshes.add(RegularPolygon::new(GOLD_ASTEROID_RADIUS, ASTEROID_SIDES)),
                 meshes.add(Rectangle::new(1., 1.)),
                 meshes.add(Circle::new(1.)),
                 // Triangle pointe en bas (local -Y), base en haut : la flamme
@@ -100,7 +117,13 @@ impl FromWorld for Visuals {
             )
         };
 
-        let (player_materials, projectile_material, asteroid_material, laser_material) = {
+        let (
+            player_materials,
+            projectile_material,
+            asteroid_material,
+            gold_asteroid_material,
+            laser_material,
+        ) = {
             let mut materials = world.resource_mut::<Assets<ColorMaterial>>();
             let mut player_materials = HashMap::new();
             for color in PlayerColor::iter() {
@@ -111,6 +134,7 @@ impl FromWorld for Visuals {
                 player_materials,
                 materials.add(ColorMaterial::from(PROJECTILE_COLOR)),
                 materials.add(ColorMaterial::from(ASTEROID_COLOR)),
+                materials.add(ColorMaterial::from(GOLD_ASTEROID_COLOR)),
                 materials.add(ColorMaterial::from(LASER_COLOR)),
             )
         };
@@ -123,6 +147,8 @@ impl FromWorld for Visuals {
             projectile_material,
             asteroid_mesh,
             asteroid_material,
+            gold_asteroid_mesh,
+            gold_asteroid_material,
             laser_mesh,
             laser_material,
             map_dot_mesh,

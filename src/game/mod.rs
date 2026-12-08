@@ -60,8 +60,9 @@ impl Plugin for GamePlugin {
             UiPlugin,
         ))
         .init_resource::<Visuals>()
-        // Plan de spawn par défaut (`24 × 10 + 80`) : la feature `bench`
-        // l'écrase après l'ajout des plugins, pour ne pas toucher au niveau livré.
+        // Plan de spawn par défaut (la ceinture **de base**, `ASTEROID_BASE_COUNT`) :
+        // la piste « Densite » l'écrit au runtime, et la feature `bench` l'écrase
+        // après l'ajout des plugins, pour ne pas toucher au niveau livré.
         .init_resource::<AsteroidSpawnPlan>()
         // `PostStartup` : la caméra est créée dans `Startup` et l'observateur
         // `on_player_spawn` (qui règle la cible qu'elle suit) a besoin qu'elle

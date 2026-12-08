@@ -62,7 +62,8 @@ impl BenchConfig {
     /// le nom du programme.
     ///
     /// Toute autre entrée est ignorée. Une valeur illisible ou nulle laisse le
-    /// total **par défaut** (le niveau livré, `1280`), un total trop grand est
+    /// total **par défaut** (la ceinture de base, `ASTEROID_BASE_COUNT`), un
+    /// total trop grand est
     /// ramené au plafond. Dans les deux cas un `warn!` le dit : jamais de
     /// panique, jamais de silence.
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Self {

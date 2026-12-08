@@ -40,7 +40,10 @@ use bevy::{
 use crate::{
     game::{
         PLANET_RADIUS,
-        asteroid::{ASTEROID_CEILING_ALTITUDE, ASTEROID_MAX_ALTITUDE, ASTEROID_MIN_ALTITUDE},
+        asteroid::{
+            ASTEROID_CEILING_ALTITUDE, ASTEROID_MAX_ALTITUDE, ASTEROID_MIN_ALTITUDE,
+            GOLD_ASTEROID_CEILING_ALTITUDE,
+        },
         player::Player,
         visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
     },
@@ -56,9 +59,21 @@ const MINIMAP_LAYER: usize = 2;
 /// Rayon couvert par les deux vues : surface de la planète + plafond des
 /// astéroïdes + marge.
 ///
-/// Contient donc **tout** l'anneau d'astéroïdes : `ASTEROID_CEILING_ALTITUDE`
-/// (`1200 u`) est la hauteur maximale qu'un rocher peut atteindre.
-pub(crate) const MAP_RADIUS: f32 = PLANET_RADIUS + ASTEROID_CEILING_ALTITUDE + 300.;
+/// Contient donc **tout** l'anneau d'astéroïdes, y compris la bande dorée : on
+/// prend le **maximum** des deux plafonds (`GOLD_ASTEROID_CEILING_ALTITUDE`,
+/// `4700 u`, domine le plafond normal `3420 u`).
+pub(crate) const MAP_RADIUS: f32 = PLANET_RADIUS
+    + max_ceiling_altitude()
+    + 300.;
+
+/// Plafond d'altitude le plus haut parmi tous les types de rochers.
+const fn max_ceiling_altitude() -> f32 {
+    if GOLD_ASTEROID_CEILING_ALTITUDE > ASTEROID_CEILING_ALTITUDE {
+        GOLD_ASTEROID_CEILING_ALTITUDE
+    } else {
+        ASTEROID_CEILING_ALTITUDE
+    }
+}
 
 /// Rayon à l'écran du point du joueur sur la carte plein écran, en pixels
 /// logiques.
@@ -515,12 +530,17 @@ fn clamp_to_edge(position: Vec2, radius: f32) -> Vec2 {
 mod tests {
     use super::*;
 
-    /// Le cadre des deux vues doit contenir tout l'anneau d'astéroïdes.
+    /// Le cadre des deux vues doit contenir tout l'anneau d'astéroïdes, y
+    /// compris la bande dorée.
     #[test]
     fn map_radius_covers_the_asteroid_belt() {
         assert!(
             MAP_RADIUS >= PLANET_RADIUS + ASTEROID_CEILING_ALTITUDE,
-            "MAP_RADIUS {MAP_RADIUS} < surface + plafond"
+            "MAP_RADIUS {MAP_RADIUS} < surface + plafond normal"
+        );
+        assert!(
+            MAP_RADIUS >= PLANET_RADIUS + GOLD_ASTEROID_CEILING_ALTITUDE,
+            "MAP_RADIUS {MAP_RADIUS} < surface + plafond doré"
         );
     }
 

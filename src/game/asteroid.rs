@@ -41,10 +41,10 @@
 //! 3. Les rochers se percutent **entre eux et avec la planète**
 //!    (`terrain_layers`, restitution `ASTEROID_RESTITUTION`).
 //!
-//! Le rocher reste lourd (`ASTEROID_MASS`, `35 ×` le joueur) : un joueur posé
-//! dessus l'enfonce lentement et de façon bornée, mais un joueur lancé le
-//! bouscule. Le transport du joueur reste explicite (`handle_player_movement`
-//! ajoute la vitesse de son support).
+//! Le rocher reste franchement plus lourd que le joueur (`ASTEROID_MASS`,
+//! `≈ 12 ×`) : un joueur posé dessus l'enfonce lentement et de façon bornée, et
+//! un joueur lancé le bouscule nettement. Le transport du joueur reste explicite
+//! (`handle_player_movement` ajoute la vitesse de son support).
 
 use std::f32::consts::TAU;
 
@@ -56,7 +56,7 @@ use crate::game::{
     mining_vfx::{AsteroidDamaged, AsteroidShatter},
     player::Player,
     terrain_layers,
-    upgrade::Inventory,
+    upgrade::{Inventory, SkillNode},
     visuals::Visuals,
 };
 use crate::physics::FIXED_DT;
@@ -96,32 +96,37 @@ pub(crate) const ASTEROID_MAX_HP: f32 = 2.;
 /// Jauge de brisage du laser exigée pour infliger `1` dégât.
 ///
 /// Le laser verse `LASER_BREAK_PER_SECOND` points par seconde de contact, donc
-/// cette valeur fixe la cadence : `100` à `50/s` = un dégât de laser toutes les
-/// deux secondes. La jauge **appartient au rocher** : elle persiste quand le
+/// cette valeur fixe la cadence : `100` à `100/s` = un dégât de laser par
+/// seconde. La jauge **appartient au rocher** : elle persiste quand le
 /// faisceau le quitte et ne redescend jamais (voir `Asteroid::add_laser_break`).
 pub(crate) const ASTEROID_BREAK_GAUGE: f32 = 100.;
 
 /// Masse d'un astéroïde, en unités de masse Avian.
 ///
-/// `35 ×` celle du joueur (capsule `r=20`, `L=40`, densité `1` → ≈ `2857`) : le
-/// joueur **peut** bousculer le rocher (un choc direct à sa vitesse maximale
-/// transmet quelques `u/s`), et posé dessus il l'enfonce. La gravité du jeu est
-/// une `ConstantForce` **constante** (`force_intensity` = `2_025_000`), soit
-/// ≈ `20 u/s²` sur `1e5` : le ressort radial ne se déforme que de ≈ `4.6 u`,
-/// mais c'est le **suiveur** qui, sur la durée, laisse le rocher descendre — voir
-/// `ASTEROID_MAX_ORBIT_DRIFT`, qui borne ça.
+/// `≈ 12 ×` celle du joueur (capsule `r=20`, `L=40`, densité `1` → ≈ `2857`) :
+/// le joueur **bouscule** franchement le rocher — un choc direct à sa vitesse
+/// maximale lui transmet une dizaine de `u/s`, et posé dessus il l'enfonce —
+/// tout en restant assez lourd pour servir d'ancrage crédible au jetpack. La
+/// gravité du jeu est une `ConstantForce` **constante** (`force_intensity` =
+/// `2_025_000`), soit ≈ `61 u/s²` sur `3,3e4` : le ressort radial ne se déforme
+/// que de ≈ `14 u`, mais c'est le **suiveur** qui, sur la durée, laisse le
+/// rocher descendre — voir `ASTEROID_MAX_ORBIT_DRIFT`, qui borne ça. C'est ce
+/// bornage, et non la masse, qui règle la profondeur d'enfoncement.
 ///
-/// À `1e6` le rocher était inébranlable : c'est exactement ce que ce lot
-/// renverse.
+/// À `1e6` le rocher était inébranlable ; à `1e5` il fallait déjà un choc franc
+/// pour le déplacer. À `3,3e4` une simple percussion suffit, sans que la
+/// ceinture perde sa tenue (toutes les interactions rocher ↔ rocher restent
+/// mass-invariantes).
 ///
 /// Nécessite `NoAutoMass` : sans ce marqueur Avian ignore `Mass` et recalcule la
 /// masse depuis le collider (`≈ 1018`), et le rocher redevient un fétu.
-pub(crate) const ASTEROID_MASS: f32 = 1.0e5;
+pub(crate) const ASTEROID_MASS: f32 = 3.3e4;
 
 /// Variation de vitesse imprimée à un astéroïde par une explosion, en u/s.
 ///
 /// L'explosion n'utilise **pas** `intensité × 1/masse` ici : avec
-/// `ASTEROID_MASS` cela donnerait ≈ `15 u/s` (invisible), et avec la masse par
+/// `ASTEROID_MASS` cela donnerait ≈ `45 u/s` (presque dix fois moins que les
+/// `400 u/s` voulus), et avec la masse par
 /// défaut du collider (`≈ 1018`) cela donnerait `≈ 1474 u/s` (le rocher quitte
 /// le niveau). On fixe donc directement la vitesse : `400 u/s` portent le rocher
 /// à ≈ `43 u` de son orbite à `5 s`, et le suiveur garde ce déplacement avant que
@@ -198,6 +203,99 @@ pub(crate) const ASTEROID_MAX_ORBIT_DRIFT: f32 = 200.;
 /// `clamp_asteroids_under_the_ceiling`.
 pub(crate) const ASTEROID_CEILING_ALTITUDE: f32 = 3420.;
 
+/// Rayon du rocher **doré** (visuel et collider) : `≈ 2 ×` un rocher normal.
+pub(crate) const GOLD_ASTEROID_RADIUS: f32 = 30.;
+
+/// Points de vie du rocher doré.
+///
+/// `3 ×` le niveau d'avant (`6`) : `18 × ASTEROID_BREAK_GAUGE` à
+/// `LASER_BREAK_PER_SECOND` (`100/s`) = `≈ 18 s` de contact laser, ou `18`
+/// explosions à la base. Volontairement au-dessus d'`ASTEROID_MAX_HP`.
+pub(crate) const GOLD_ASTEROID_MAX_HP: f32 = 18.;
+
+/// Masse du rocher doré : `∝ r²`, soit
+/// `ASTEROID_MASS × (GOLD_ASTEROID_RADIUS / ASTEROID_RADIUS)² ≈ 1,16e5`.
+///
+/// Le pilotage d'orbite est une **accélération** (indépendante de la masse) : le
+/// rocher reste donc poussable, mais se comporte comme un solide plus lourd.
+pub(crate) const GOLD_ASTEROID_MASS: f32 = ASTEROID_MASS
+    * (GOLD_ASTEROID_RADIUS / ASTEROID_RADIUS)
+    * (GOLD_ASTEROID_RADIUS / ASTEROID_RADIUS);
+
+/// Hauteur maximale du rocher doré au-dessus de la surface.
+pub(crate) const GOLD_ASTEROID_CEILING_ALTITUDE: f32 = 4700.;
+
+/// Bande d'altitude du rocher doré : **distincte** de la ceinture normale
+/// (`120–3120`), au-dessus. Le bord inférieur (`3400`) est `20 u` sous le
+/// plafond dur normal (`3420`) — un rocher normal fortement poussé peut donc le
+/// croiser, sans conséquence (les deux sont solides).
+pub(crate) const GOLD_ASTEROID_MIN_ALTITUDE: f32 = 3400.;
+pub(crate) const GOLD_ASTEROID_MAX_ALTITUDE: f32 = 4400.;
+
+/// Nombre de rochers dorés par niveau.
+///
+/// `×4` (`256 → 1 024`) : les dorés passant à `3 ×` leur PV, quadrupler le
+/// nombre de cibles compense la durée de farm des lingots (voir
+/// `GOLD_ASTEROID_MAX_HP`). Chaque doré rapporte toujours **un** lingot.
+pub(crate) const GOLD_ASTEROID_COUNT: usize = 1_024;
+
+/// Décalage de graine de la grille dorée, pour que son motif de jeu ne soit pas
+/// corrélé à celui de la ceinture normale (qui démarre à `0`).
+const GOLD_SEED_OFFSET: u32 = 1_000_000;
+
+/// Paramètres par **type** de rocher.
+///
+/// Deux types coexistent : le rocher `Normal` de la ceinture principale, et le
+/// rocher `Gold`, plus gros, plus résistant, doré, qui vit dans sa **propre**
+/// bande d'altitude et donne la monnaie `Lingot` (`game::upgrade`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsteroidKind {
+    Normal,
+    Gold,
+}
+
+impl AsteroidKind {
+    /// Rayon (visuel et collider).
+    pub(crate) fn radius(self) -> f32 {
+        match self {
+            AsteroidKind::Normal => ASTEROID_RADIUS,
+            AsteroidKind::Gold => GOLD_ASTEROID_RADIUS,
+        }
+    }
+
+    /// Points de vie initiaux.
+    pub(crate) fn max_hp(self) -> f32 {
+        match self {
+            AsteroidKind::Normal => ASTEROID_MAX_HP,
+            AsteroidKind::Gold => GOLD_ASTEROID_MAX_HP,
+        }
+    }
+
+    /// Masse Avian explicite.
+    pub(crate) fn mass(self) -> f32 {
+        match self {
+            AsteroidKind::Normal => ASTEROID_MASS,
+            AsteroidKind::Gold => GOLD_ASTEROID_MASS,
+        }
+    }
+
+    /// Hauteur maximale au-dessus de la surface.
+    pub(crate) fn ceiling_altitude(self) -> f32 {
+        match self {
+            AsteroidKind::Normal => ASTEROID_CEILING_ALTITUDE,
+            AsteroidKind::Gold => GOLD_ASTEROID_CEILING_ALTITUDE,
+        }
+    }
+
+    /// Bande d'altitude de naissance `(min, max)`.
+    pub(crate) fn altitude_band(self) -> (f32, f32) {
+        match self {
+            AsteroidKind::Normal => (ASTEROID_MIN_ALTITUDE, ASTEROID_MAX_ALTITUDE),
+            AsteroidKind::Gold => (GOLD_ASTEROID_MIN_ALTITUDE, GOLD_ASTEROID_MAX_ALTITUDE),
+        }
+    }
+}
+
 /// Coefficient de restitution d'un astéroïde ([`Restitution::new`]).
 ///
 /// Avian combine deux corps avec `CoefficientCombine::Average` par défaut, donc
@@ -206,7 +304,18 @@ pub(crate) const ASTEROID_CEILING_ALTITUDE: f32 = 3420.;
 /// s'agglutinent au lieu de se repousser.
 pub(crate) const ASTEROID_RESTITUTION: f32 = 0.5;
 
-/// Nombre total de rochers du niveau livré.
+/// Nombre de rochers **gris** au niveau 0 (avant tout achat), et **plafond** de
+/// la piste « Densite » à son niveau maximal.
+pub(crate) const ASTEROID_BASE_COUNT: usize = 6_400;
+
+/// Nombre de rochers gris ajoutés par niveau de la piste « Densite ».
+///
+/// `ASTEROID_BASE_COUNT + ASTEROID_DENSITY_MAX_LEVEL × ASTEROID_COUNT_PER_LEVEL
+/// = ASTEROID_COUNT` : la piste finie rejoint exactement le plafond.
+pub(crate) const ASTEROID_COUNT_PER_LEVEL: usize = 2_400;
+
+/// Plafond de la ceinture grise, atteint au niveau maximal de la piste
+/// « Densite » (`ASTEROID_DENSITY_MAX_LEVEL`, `game::upgrade`).
 ///
 /// `20 ×` le niveau d'origine (`1280`), **conservé** quand la bande a été
 /// épaissie et les rochers agrandis : à compte constant et surface plus grande,
@@ -214,6 +323,12 @@ pub(crate) const ASTEROID_RESTITUTION: f32 = 0.5;
 /// ceinture devient un **volume** épais, moins rempli au m², pas un disque dense.
 /// Voir `ASTEROID_RADIUS` (distinctness) et `ASTEROID_MAX_ALTITUDE` (aire).
 pub(crate) const ASTEROID_COUNT: usize = 25_600;
+
+/// Nombre de rochers **gris** pour un niveau de la piste « Densite », borné au
+/// plafond [`ASTEROID_COUNT`].
+pub(crate) fn gray_count_for_level(level: u32) -> usize {
+    (ASTEROID_BASE_COUNT + ASTEROID_COUNT_PER_LEVEL * level as usize).min(ASTEROID_COUNT)
+}
 
 /// Jeu appliqué à chaque rocher sur sa cellule de grille, en fraction de la
 /// taille de cellule (par axe, avant remise sur `-1..1`).
@@ -227,10 +342,12 @@ const ASTEROID_GRID_JITTER: f32 = 0.18;
 
 /// Plan de spawn des astéroïdes du niveau.
 ///
-/// Le niveau livré utilise son [`Default`] (`ASTEROID_COUNT` rochers). La feature
-/// `bench` le remplace par un total arbitraire tiré de `--asteroids` (voir
-/// [`AsteroidSpawnPlan::from_total`]) : la distribution est **la même recette**,
-/// plus ou moins dense, pas un autre niveau.
+/// Le niveau au repos utilise son [`Default`] ([`ASTEROID_BASE_COUNT`] rochers
+/// gris), et la piste « Densite » (`game::upgrade`) l'écrit jusqu'au plafond
+/// [`ASTEROID_COUNT`]. La feature `bench` le remplace par un total arbitraire
+/// tiré de `--asteroids` (voir [`AsteroidSpawnPlan::from_total`]) : la
+/// distribution est **la même recette**, plus ou moins dense, pas un autre
+/// niveau.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AsteroidSpawnPlan {
     /// Nombre de rochers.
@@ -240,7 +357,7 @@ pub struct AsteroidSpawnPlan {
 impl Default for AsteroidSpawnPlan {
     fn default() -> Self {
         Self {
-            count: ASTEROID_COUNT,
+            count: ASTEROID_BASE_COUNT,
         }
     }
 }
@@ -253,7 +370,8 @@ impl AsteroidSpawnPlan {
 
     /// Plan d'un **total** donné de rochers.
     ///
-    /// Le niveau livré s'obtient avec `from_total(ASTEROID_COUNT)`.
+    /// Le plafond de la piste « Densite » s'obtient avec
+    /// `from_total(ASTEROID_COUNT)`.
     pub fn from_total(n: usize) -> Self {
         Self { count: n }
     }
@@ -288,16 +406,27 @@ pub struct AsteroidPlugin;
 
 impl Plugin for AsteroidPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<AppliedDensityLevel>();
         app.add_systems(
-            // Avant le pas : le streaming matérialise le champ autour du joueur,
-            // puis on écrit l'accélération de commande qu'Avian intègre.
+            // Avant le pas : la piste « Densite » met le plan à jour, le champ se
+            // reconstruit si le plan a bougé, puis le streaming matérialise le
+            // voisinage du joueur. Enfin on écrit l'accélération de commande
+            // qu'Avian intègre.
             FixedUpdate,
             (
+                apply_asteroid_density
+                    .run_if(resource_exists::<Inventory>)
+                    .run_if(resource_exists::<AsteroidSpawnPlan>),
+                rebuild_asteroid_field
+                    .run_if(resource_exists::<Inventory>)
+                    .run_if(resource_exists::<AsteroidField>)
+                    .run_if(resource_exists::<AsteroidSpawnPlan>),
                 stream_asteroids
                     .before(handle_asteroid_orbit)
                     .run_if(resource_exists::<AsteroidField>),
                 handle_asteroid_orbit,
-            ),
+            )
+                .chain(),
         )
         .add_systems(
             // Après le pas : la butée dure corrige une `Position` déjà intégrée,
@@ -317,6 +446,9 @@ impl Plugin for AsteroidPlugin {
 /// Astéroïde en orbite autour d'une planète.
 #[derive(Debug, Component)]
 pub struct Asteroid {
+    /// Type du rocher : fixe ses constantes physiques (rayon, masse, PV,
+    /// plafond) et la monnaie qu'il rapporte.
+    kind: AsteroidKind,
     hp: f32,
     /// Jauge de brisage du laser, **persistante** : elle monte tant que le
     /// faisceau touche ce rocher et survit à son départ. Chaque
@@ -337,6 +469,11 @@ pub struct Asteroid {
 }
 
 impl Asteroid {
+    /// Rayon du rocher (visuel et collider), selon son type.
+    pub(crate) fn radius(&self) -> f32 {
+        self.kind.radius()
+    }
+
     /// Verse `gauge` points dans la jauge de brisage et renvoie le nombre de
     /// dégâts gagnés (`1` par tranche de `ASTEROID_BREAK_GAUGE`).
     ///
@@ -359,10 +496,16 @@ impl Asteroid {
 #[cfg(test)]
 impl Asteroid {
     /// Astéroïde nu, sans orbite, pour les tests qui n'ont besoin que d'une
-    /// cible solide (faisceau laser, dégâts).
+    /// cible solide (faisceau laser, dégâts). Type `Normal`.
     pub(crate) fn for_test() -> Self {
+        Self::for_test_kind(AsteroidKind::Normal)
+    }
+
+    /// Astéroïde nu d'un type donné, pour les tests qui visent le doré.
+    pub(crate) fn for_test_kind(kind: AsteroidKind) -> Self {
         Asteroid {
-            hp: ASTEROID_MAX_HP,
+            kind,
+            hp: kind.max_hp(),
             break_gauge: 0.,
             orbit_center: Vec2::ZERO,
             spawn_radius: 0.,
@@ -392,6 +535,8 @@ pub struct AsteroidTakeDamage {
 /// anti-horaire unique).
 #[derive(Debug, Clone, Copy)]
 struct OrbitalSlot {
+    /// Type du rocher de cet emplacement.
+    kind: AsteroidKind,
     angle: f32,
     altitude: f32,
     angular_speed: f32,
@@ -463,30 +608,59 @@ fn orbit_period(seed: u32, variation: f32) -> f32 {
 /// un anneau de `≈ 35 000 u`, soit `15 ×` le tour complet — donc on abandonne
 /// les amas au profit d'un champ 2D, qui tient à toute densité.
 fn asteroid_slots_with(plan: AsteroidSpawnPlan) -> Vec<OrbitalSlot> {
-    let n = plan.total();
+    let (min, max) = AsteroidKind::Normal.altitude_band();
+    slots_in_band(plan.total(), min, max, AsteroidKind::Normal, 0)
+}
+
+/// Répartition de la bande **dorée** : même recette que la ceinture, sur la
+/// bande propre du type `Gold`, avec un décalage de graines pour ne pas corréler
+/// les deux motifs de jeu.
+fn gold_slots() -> Vec<OrbitalSlot> {
+    let (min, max) = AsteroidKind::Gold.altitude_band();
+    slots_in_band(
+        GOLD_ASTEROID_COUNT,
+        min,
+        max,
+        AsteroidKind::Gold,
+        GOLD_SEED_OFFSET,
+    )
+}
+
+/// Grille stratifiée d'une bande d'altitude : `n` emplacements du type `kind`,
+/// répartis uniformément entre `min_altitude` et `max_altitude` (voir la recette
+/// détaillée ci-dessus). `seed_offset` décale la graine de hachage — deux bandes
+/// décalées ne partagent pas le même motif de jeu.
+fn slots_in_band(
+    n: usize,
+    min_altitude: f32,
+    max_altitude: f32,
+    kind: AsteroidKind,
+    seed_offset: u32,
+) -> Vec<OrbitalSlot> {
     let mut slots = Vec::with_capacity(n);
     if n == 0 {
         return slots;
     }
 
-    let band = ASTEROID_MAX_ALTITUDE - ASTEROID_MIN_ALTITUDE;
-    let (cols, rows) = grid_shape(n);
+    let band = max_altitude - min_altitude;
+    let (cols, rows) = grid_shape_for(n, min_altitude, max_altitude);
     let cell_angle = TAU / cols as f32;
     let cell_altitude = band / rows as f32;
 
     for index in 0..n {
-        let seed = index as u32;
+        let seed = seed_offset.wrapping_add(index as u32);
         let column = index % cols;
         let row = index / cols;
 
         let angle = (column as f32 + 0.5 + (rand01(seed * 2) * 2. - 1.) * ASTEROID_GRID_JITTER)
             * cell_angle;
-        let altitude = ASTEROID_MIN_ALTITUDE
+        let altitude = min_altitude
             + (row as f32 + 0.5 + (rand01(seed * 2 + 1) * 2. - 1.) * ASTEROID_GRID_JITTER)
                 * cell_altitude;
         let period = orbit_period(seed, ASTEROID_ORBIT_PERIOD_VARIATION);
 
         slots.push(OrbitalSlot {
+            kind,
             angle,
             altitude,
             angular_speed: TAU / period,
@@ -501,9 +675,9 @@ fn asteroid_slots_with(plan: AsteroidSpawnPlan) -> Vec<OrbitalSlot> {
 /// La cellule vise un carré en unités monde — sa surface vaut l'aire de
 /// l'anneau divisée par le nombre de rochers — puis `rows` est déduit par un
 /// plafond, pour que `cols * rows >= n` quelle que soit la division.
-fn grid_shape(n: usize) -> (usize, usize) {
-    let band = ASTEROID_MAX_ALTITUDE - ASTEROID_MIN_ALTITUDE;
-    let mean_radius = PLANET_RADIUS + (ASTEROID_MIN_ALTITUDE + ASTEROID_MAX_ALTITUDE) / 2.;
+fn grid_shape_for(n: usize, min_altitude: f32, max_altitude: f32) -> (usize, usize) {
+    let band = max_altitude - min_altitude;
+    let mean_radius = PLANET_RADIUS + (min_altitude + max_altitude) / 2.;
     let cell = (TAU * mean_radius * band / n.max(1) as f32)
         .sqrt()
         .max(1e-3);
@@ -554,7 +728,10 @@ pub(crate) struct AsteroidField {
 
 impl AsteroidField {
     pub(crate) fn new(plan: AsteroidSpawnPlan, center: Vec2) -> Self {
-        let slots = asteroid_slots_with(plan);
+        let mut slots = asteroid_slots_with(plan);
+        // La bande dorée s'ajoute à la ceinture normale : les deux vivent dans le
+        // même champ, donc le même streaming.
+        slots.extend(gold_slots());
         let resident = vec![None; slots.len()];
         Self {
             center,
@@ -565,6 +742,86 @@ impl AsteroidField {
             timer: ASTEROID_STREAM_PERIOD,
         }
     }
+
+    /// Reconstruit la **ceinture grise** sur un nouveau plan (piste « Densite »),
+    /// en préservant les rochers dorés.
+    ///
+    /// La grille grise change entièrement dès que le compte change (colonnes et
+    /// lignes en dépendent), donc tous les résidents **gris** sont désinsérés :
+    /// ils renaîtront à leur nouvelle position au streaming suivant. La bande
+    /// dorée, elle, ne dépend pas du plan : ses résidents sont conservés et
+    /// simplement réindexés (la grise les précède), ce qui évite de leur faire
+    /// perdre leurs PV et leur poussée à chaque achat.
+    pub(crate) fn rebuild(&mut self, plan: AsteroidSpawnPlan, commands: &mut Commands) {
+        let gold = gold_slots();
+        let old_gray = self.slots.len().saturating_sub(gold.len());
+        let kept_gold: Vec<Option<Entity>> = self.resident[old_gray..].to_vec();
+
+        for entity in self.resident[..old_gray].iter().flatten() {
+            commands.entity(*entity).try_despawn();
+        }
+
+        let mut slots = asteroid_slots_with(plan);
+        let new_gray = slots.len();
+        slots.extend(gold);
+        self.slots = slots;
+
+        let mut resident = vec![None; self.slots.len()];
+        resident[new_gray..].copy_from_slice(&kept_gold);
+        self.resident = resident;
+
+        // Force une réévaluation immédiate : les gris neufs se matérialisent tout
+        // de suite autour du joueur.
+        self.timer = ASTEROID_STREAM_PERIOD;
+    }
+}
+
+/// Dernier niveau de la piste « Densite » appliqué au plan de spawn.
+///
+/// Distingue un **achat** d'un plan posé autrement : la feature `bench` insère
+/// son propre total avant que le jeu ne tourne, et le sync ne doit pas l'écraser.
+/// À `0` au démarrage (le plan par défaut est déjà la ceinture de base), donc la
+/// première comparaison est un no-op.
+#[derive(Resource)]
+struct AppliedDensityLevel(u32);
+
+impl Default for AppliedDensityLevel {
+    fn default() -> Self {
+        Self(0)
+    }
+}
+
+/// Écrit le plan de spawn d'après le niveau de la piste « Densite ».
+///
+/// N'écrit que lorsque le **niveau a changé** (un achat), pour ne pas marquer
+/// `AsteroidSpawnPlan` modifié à chaque pas (source de reconstructions inutiles)
+/// ni écraser un plan venu d'ailleurs.
+fn apply_asteroid_density(
+    inventory: Res<Inventory>,
+    mut applied: ResMut<AppliedDensityLevel>,
+    mut plan: ResMut<AsteroidSpawnPlan>,
+) {
+    let level = inventory.level(SkillNode::AsteroidDensity);
+    if applied.0 == level {
+        return;
+    }
+    applied.0 = level;
+    let target = gray_count_for_level(level);
+    if plan.count != target {
+        plan.count = target;
+    }
+}
+
+/// Reconstruit le champ quand le plan a bougé (achat de la piste « Densite »).
+fn rebuild_asteroid_field(
+    plan: Res<AsteroidSpawnPlan>,
+    mut field: ResMut<AsteroidField>,
+    mut commands: Commands,
+) {
+    if !plan.is_changed() {
+        return;
+    }
+    field.rebuild(*plan, &mut commands);
 }
 
 /// **Streaming** : matérialise les rochers proches du joueur, retire les autres.
@@ -603,6 +860,7 @@ fn stream_asteroids(
                     let entity = spawn_asteroid(
                         &mut commands,
                         &visuals,
+                        slot.kind,
                         nominal,
                         field.center,
                         slot.angular_speed,
@@ -623,6 +881,7 @@ fn stream_asteroids(
 fn spawn_asteroid(
     commands: &mut Commands,
     visuals: &Visuals,
+    kind: AsteroidKind,
     position: Vec2,
     orbit_center: Vec2,
     angular_speed: f32,
@@ -636,59 +895,77 @@ fn spawn_asteroid(
     let tangent = Vec2::new(-offset.y, offset.x).normalize_or_zero();
     let velocity = tangent * angular_speed * orbit_radius;
 
-    commands.spawn((
-        Name::new("asteroid"),
-        // Scale unitaire : le rayon vit dans le collider et le mesh. Un scale
-        // non-unitaire serait reporté sur le collider par Avian
-        // (`ColliderTransform.scale`), c'est-à-dire mis à l'échelle deux fois —
-        // le bug qui faisait flotter le joueur sur la grande planète.
-        Transform {
-            translation: vec3(position.x, position.y, 1.),
-            ..default()
-        },
-        Mesh2d(visuals.asteroid_mesh.clone()),
-        MeshMaterial2d(visuals.asteroid_material.clone()),
-        Asteroid {
-            hp: ASTEROID_MAX_HP,
-            break_gauge: 0.,
-            orbit_center,
-            spawn_radius: orbit_radius,
-            target_radius: orbit_radius,
-            angular_speed,
-        },
-        // Dynamique : le solveur de contacts et les explosions peuvent le
-        // bousculer. Il ne tombe pas pour autant : `handle_asteroid_orbit` lui
-        // fournit la centripète de son orbite, et rien d'autre ne l'attire.
-        RigidBody::Dynamic,
-        // La rotation est verrouillée : le rocher ne tourne pas (comportement
-        // inchangé) et un impact excentré ne le fait pas pivoter.
-        LockedAxes::ROTATION_LOCKED,
-        Collider::circle(ASTEROID_RADIUS),
-        // Masse explicite : `NoAutoMass` est **requis** pour qu'Avian la respecte
-        // au lieu de la recalculer depuis la densité du collider.
-        Mass(ASTEROID_MASS),
-        NoAutoMass,
-        // Canal de la loi de commande d'orbite (voir `handle_asteroid_orbit`).
-        ConstantLinearAcceleration(Vec2::ZERO),
-        // Propriétés de contact, groupées : un tuple-`Bundle` de Bevy est limité
-        // à 15 éléments, et un sous-tuple en est un.
-        //
-        // - `Friction` : adhérence maximale sur le rocher. Le transport du joueur
-        //   est assuré explicitement par `handle_player_movement`, le frottement
-        //   ne fait qu'éviter de glisser sur place (Avian combine `(1+0.5)/2`).
-        // - `Restitution` : le rocher rebondit sur ce qu'il touche (voir
-        //   `ASTEROID_RESTITUTION`).
-        // - `terrain_layers` : même solide que la planète, donc le rocher se
-        //   percute lui-même, ses voisins, la planète.
-        (
-            Friction::new(1.0),
-            Restitution::new(ASTEROID_RESTITUTION),
-            terrain_layers(),
-        ),
-        Position(position),
-        LinearVelocity(velocity),
-    ))
-    .id()
+    commands
+        .spawn((
+            Name::new("asteroid"),
+            // Scale unitaire : le rayon vit dans le collider et le mesh. Un scale
+            // non-unitaire serait reporté sur le collider par Avian
+            // (`ColliderTransform.scale`), c'est-à-dire mis à l'échelle deux fois —
+            // le bug qui faisait flotter le joueur sur la grande planète.
+            Transform {
+                translation: vec3(position.x, position.y, 1.),
+                ..default()
+            },
+            Mesh2d(asteroid_mesh(visuals, kind)),
+            MeshMaterial2d(asteroid_material(visuals, kind)),
+            Asteroid {
+                kind,
+                hp: kind.max_hp(),
+                break_gauge: 0.,
+                orbit_center,
+                spawn_radius: orbit_radius,
+                target_radius: orbit_radius,
+                angular_speed,
+            },
+            // Dynamique : le solveur de contacts et les explosions peuvent le
+            // bousculer. Il ne tombe pas pour autant : `handle_asteroid_orbit` lui
+            // fournit la centripète de son orbite, et rien d'autre ne l'attire.
+            RigidBody::Dynamic,
+            // La rotation est verrouillée : le rocher ne tourne pas (comportement
+            // inchangé) et un impact excentré ne le fait pas pivoter.
+            LockedAxes::ROTATION_LOCKED,
+            Collider::circle(kind.radius()),
+            // Masse explicite : `NoAutoMass` est **requis** pour qu'Avian la respecte
+            // au lieu de la recalculer depuis la densité du collider.
+            Mass(kind.mass()),
+            NoAutoMass,
+            // Canal de la loi de commande d'orbite (voir `handle_asteroid_orbit`).
+            ConstantLinearAcceleration(Vec2::ZERO),
+            // Propriétés de contact, groupées : un tuple-`Bundle` de Bevy est limité
+            // à 15 éléments, et un sous-tuple en est un.
+            //
+            // - `Friction` : adhérence maximale sur le rocher. Le transport du joueur
+            //   est assuré explicitement par `handle_player_movement`, le frottement
+            //   ne fait qu'éviter de glisser sur place (Avian combine `(1+0.5)/2`).
+            // - `Restitution` : le rocher rebondit sur ce qu'il touche (voir
+            //   `ASTEROID_RESTITUTION`).
+            // - `terrain_layers` : même solide que la planète, donc le rocher se
+            //   percute lui-même, ses voisins, la planète.
+            (
+                Friction::new(1.0),
+                Restitution::new(ASTEROID_RESTITUTION),
+                terrain_layers(),
+            ),
+            Position(position),
+            LinearVelocity(velocity),
+        ))
+        .id()
+}
+
+/// Mesh d'un rocher selon son type.
+fn asteroid_mesh(visuals: &Visuals, kind: AsteroidKind) -> Handle<Mesh> {
+    match kind {
+        AsteroidKind::Normal => visuals.asteroid_mesh.clone(),
+        AsteroidKind::Gold => visuals.gold_asteroid_mesh.clone(),
+    }
+}
+
+/// Matériau d'un rocher selon son type.
+fn asteroid_material(visuals: &Visuals, kind: AsteroidKind) -> Handle<ColorMaterial> {
+    match kind {
+        AsteroidKind::Normal => visuals.asteroid_material.clone(),
+        AsteroidKind::Gold => visuals.gold_asteroid_material.clone(),
+    }
 }
 
 /// Asservit chaque astéroïde sur son orbite circulaire, dont la cible est mobile.
@@ -732,9 +1009,9 @@ fn handle_asteroid_orbit(
     // `1` : une période plus courte que le pas ferait dépasser la cible.
     let follow_rate = (FIXED_DT / ASTEROID_ORBIT_FOLLOW_PERIOD).min(1.);
     let return_rate = (FIXED_DT / ASTEROID_ORBIT_RETURN_PERIOD).min(1.);
-    let ceiling_radius = PLANET_RADIUS + ASTEROID_CEILING_ALTITUDE;
 
     for (position, mut asteroid, linvel, mut acceleration) in &mut q {
+        let ceiling_radius = PLANET_RADIUS + asteroid.kind.ceiling_altitude();
         let offset = position.0 - asteroid.orbit_center;
         let radius = offset.length();
         // Repère local au rayon courant ; dégénéré au centre exact (impossible
@@ -757,7 +1034,8 @@ fn handle_asteroid_orbit(
         // plafond (au-dessus, le ressort ne pousse plus vers le haut ; la borne
         // dure est dans `clamp_asteroids_under_the_ceiling`).
         asteroid.target_radius = asteroid.target_radius.clamp(
-            (asteroid.spawn_radius - ASTEROID_MAX_ORBIT_DRIFT).max(PLANET_RADIUS + ASTEROID_RADIUS),
+            (asteroid.spawn_radius - ASTEROID_MAX_ORBIT_DRIFT)
+                .max(PLANET_RADIUS + asteroid.kind.radius()),
             (asteroid.spawn_radius + ASTEROID_MAX_ORBIT_DRIFT).min(ceiling_radius),
         );
 
@@ -793,9 +1071,8 @@ fn handle_asteroid_orbit(
 fn clamp_asteroids_under_the_ceiling(
     mut q: Query<(&Asteroid, &mut Position, &mut LinearVelocity)>,
 ) {
-    let ceiling_radius = PLANET_RADIUS + ASTEROID_CEILING_ALTITUDE;
-
     for (asteroid, mut position, mut linvel) in &mut q {
+        let ceiling_radius = PLANET_RADIUS + asteroid.kind.ceiling_altitude();
         let offset = position.0 - asteroid.orbit_center;
         let radius = offset.length();
         if radius <= ceiling_radius || radius <= f32::EPSILON {
@@ -849,7 +1126,12 @@ fn on_asteroid_take_damage(
             });
         }
         if let Some(mut inventory) = inventory {
-            inventory.add_minerals(1);
+            // La monnaie dépend du **type** : le rocher doré donne un lingot, le
+            // rocher normal un minerai. Jamais les deux.
+            match asteroid.kind {
+                AsteroidKind::Normal => inventory.add_minerals(1),
+                AsteroidKind::Gold => inventory.add_lingots(1),
+            }
         }
         commands.entity(event.entity).try_despawn();
     } else {
@@ -875,7 +1157,7 @@ mod tests {
 
     /// Un **échantillon** du niveau : les `n` premiers emplacements de la grille.
     ///
-    /// Les tests physiques ne peuvent pas se permettre `25 600` corps
+    /// Les tests physiques ne peuvent pas se permettre des milliers de corps
     /// dynamiques ; la loi testée (orbite, contacts) ne dépend pas de la
     /// densité.
     fn sample_slots(n: usize) -> Vec<OrbitalSlot> {
@@ -915,14 +1197,7 @@ mod tests {
     /// s'interrompre et reprendre sans gâcher du temps de contact.
     #[test]
     fn laser_break_accumulates_into_damage() {
-        let mut asteroid = Asteroid {
-            hp: ASTEROID_MAX_HP,
-            break_gauge: 0.,
-            orbit_center: Vec2::ZERO,
-            spawn_radius: 0.,
-            target_radius: 0.,
-            angular_speed: 0.,
-        };
+        let mut asteroid = Asteroid::for_test();
 
         // Juste sous la barre : aucun dégât, la jauge est conservée.
         assert_eq!(asteroid.add_laser_break(ASTEROID_BREAK_GAUGE - 1.), 0);
@@ -949,7 +1224,7 @@ mod tests {
         let center = Vec2::new(10., -20.);
         let positions = asteroid_positions(center);
 
-        assert_eq!(positions.len(), ASTEROID_COUNT);
+        assert_eq!(positions.len(), ASTEROID_BASE_COUNT);
 
         for position in positions {
             let altitude = (position - center).length() - PLANET_RADIUS;
@@ -965,12 +1240,113 @@ mod tests {
         }
     }
 
-    /// Le plan par défaut fait naître le niveau livré : `ASTEROID_COUNT` rochers.
+    /// Le plan par défaut fait naître la ceinture **de base** : le niveau 0 de la
+    /// piste « Densite », remonté jusqu'à `ASTEROID_COUNT` par les achats.
     #[test]
-    fn default_plan_is_the_shipped_level() {
+    fn default_plan_is_the_base_belt() {
         let plan = AsteroidSpawnPlan::default();
-        assert_eq!(plan.total(), ASTEROID_COUNT);
-        assert_eq!(plan.count, ASTEROID_COUNT);
+        assert_eq!(plan.total(), ASTEROID_BASE_COUNT);
+        assert_eq!(plan.count, ASTEROID_BASE_COUNT);
+        assert_eq!(
+            gray_count_for_level(crate::game::upgrade::ASTEROID_DENSITY_MAX_LEVEL),
+            ASTEROID_COUNT,
+            "la piste Densite doit rejoindre le plafond à son niveau maximal"
+        );
+    }
+
+    /// La piste « Densite » ajoute `ASTEROID_COUNT_PER_LEVEL` rochers par niveau
+    /// sans jamais dépasser `ASTEROID_COUNT`.
+    #[test]
+    fn density_steps_gray_rocks_up_to_the_ceiling() {
+        assert_eq!(gray_count_for_level(0), ASTEROID_BASE_COUNT);
+        assert_eq!(
+            gray_count_for_level(1),
+            ASTEROID_BASE_COUNT + ASTEROID_COUNT_PER_LEVEL
+        );
+        assert_eq!(gray_count_for_level(u32::MAX), ASTEROID_COUNT, "plafonné");
+    }
+
+    /// Reconstruire le champ sur un plan plus dense change le nombre de gris et
+    /// **préserve** la bande dorée (qui ne dépend pas du plan).
+    #[test]
+    fn rebuild_swaps_gray_belt_and_keeps_gold() {
+        let mut world = World::new();
+        let mut commands = world.commands();
+
+        let mut field =
+            AsteroidField::new(AsteroidSpawnPlan::from_total(ASTEROID_BASE_COUNT), Vec2::ZERO);
+        assert_eq!(field.slots.len(), ASTEROID_BASE_COUNT + GOLD_ASTEROID_COUNT);
+
+        let denser = AsteroidSpawnPlan::from_total(gray_count_for_level(3));
+        field.rebuild(denser, &mut commands);
+
+        assert_eq!(
+            field.slots.len(),
+            denser.total() + GOLD_ASTEROID_COUNT,
+            "la reconstruction doit suivre le nouveau plan"
+        );
+        assert_eq!(
+            field
+                .slots
+                .iter()
+                .filter(|slot| slot.kind == AsteroidKind::Gold)
+                .count(),
+            GOLD_ASTEROID_COUNT,
+            "la bande dorée ne bouge pas"
+        );
+        assert_eq!(field.resident.len(), field.slots.len());
+    }
+
+    /// La synchronisation de densité ne doit **pas** écraser un plan posé de
+    /// l'extérieur (la feature `bench` insère son propre total avant le jeu).
+    #[test]
+    fn density_sync_does_not_clobber_an_external_plan() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AsteroidPlugin)
+            .init_resource::<crate::game::upgrade::Inventory>()
+            .insert_resource(AsteroidSpawnPlan::from_total(5_000));
+
+        crate::physics::fixed_step(&mut app);
+
+        assert_eq!(
+            app.world().resource::<AsteroidSpawnPlan>().count,
+            5_000,
+            "le sync de densité a écrasé un plan externe"
+        );
+    }
+
+    /// Acheter un niveau de densité écrit le plan de spawn correspondant.
+    #[test]
+    fn buying_density_rewrites_the_plan() {
+        use crate::game::upgrade::{Inventory, SkillNode};
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AsteroidPlugin)
+            .init_resource::<Inventory>()
+            .init_resource::<AsteroidSpawnPlan>();
+        {
+            let mut inventory = app.world_mut().resource_mut::<Inventory>();
+            inventory.add_minerals(10);
+            assert!(inventory.buy(SkillNode::AsteroidDensity));
+        }
+
+        crate::physics::fixed_step(&mut app);
+
+        assert_eq!(
+            app.world().resource::<AsteroidSpawnPlan>().count,
+            gray_count_for_level(1),
+            "l'achat doit écrire le nouveau compte de gris"
+        );
+    }
+
+    /// Le lot a triplé les PV du doré et quadruplé leur nombre, pour compenser la
+    /// durée de farm des lingots.
+    #[test]
+    fn gold_rocks_are_three_times_tougher_and_four_times_more_numerous() {
+        assert_eq!(GOLD_ASTEROID_MAX_HP, 18., "les dorés passent à 18 PV");
+        assert_eq!(GOLD_ASTEROID_COUNT, 1_024, "quatre fois plus de dorés");
     }
 
     /// `from_total` renvoie exactement le total demandé, cas limites compris
@@ -1002,11 +1378,12 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(gaps.len(), ASTEROID_COUNT);
+        assert_eq!(gaps.len(), ASTEROID_BASE_COUNT);
 
         // Le pas angulaire de la grille, étalé par le jeu : aucun écart ne doit
         // le dépasser, sinon la ceinture a un trou.
-        let (cols, _) = grid_shape(ASTEROID_COUNT);
+        let (cols, _) =
+            grid_shape_for(ASTEROID_BASE_COUNT, ASTEROID_MIN_ALTITUDE, ASTEROID_MAX_ALTITUDE);
         let widest_allowed = TAU / cols as f32 * (1. + 2. * ASTEROID_GRID_JITTER) + 1e-4;
         let widest = gaps.iter().fold(0.0_f32, |acc, gap| acc.max(*gap));
         assert!(
@@ -1060,6 +1437,101 @@ mod tests {
             }
             buckets.entry(key).or_default().push(position);
         }
+    }
+
+    /// Le rocher doré est plus gros, plus résistant et plus lourd qu'un rocher
+    /// normal : c'est la demande du lot.
+    #[test]
+    fn gold_rocks_are_bigger_tougher_and_heavier() {
+        assert!(
+            GOLD_ASTEROID_RADIUS > ASTEROID_RADIUS,
+            "le doré doit être plus grand"
+        );
+        assert!(
+            GOLD_ASTEROID_MAX_HP > ASTEROID_MAX_HP,
+            "le doré doit avoir plus de PV"
+        );
+        let expected =
+            ASTEROID_MASS * (GOLD_ASTEROID_RADIUS / ASTEROID_RADIUS).powi(2);
+        assert!(
+            (GOLD_ASTEROID_MASS - expected).abs() < 1e-3,
+            "la masse doit suivre r² : {} vs {expected}",
+            GOLD_ASTEROID_MASS
+        );
+    }
+
+    /// La bande dorée est **propre** : distincte de la ceinture normale,
+    /// au-dessus, et ses rochers ne mordent pas la surface.
+    #[test]
+    fn gold_band_is_distinct_and_above_the_normal_belt() {
+        let slots = gold_slots();
+        assert_eq!(slots.len(), GOLD_ASTEROID_COUNT);
+        assert!(
+            slots.iter().all(|slot| slot.kind == AsteroidKind::Gold),
+            "tous les emplacements de la bande dorée doivent être de type Gold"
+        );
+
+        for slot in &slots {
+            assert!(
+                slot.altitude >= GOLD_ASTEROID_MIN_ALTITUDE - 0.1
+                    && slot.altitude <= GOLD_ASTEROID_MAX_ALTITUDE + 0.1,
+                "altitude dorée hors bande : {}",
+                slot.altitude
+            );
+        }
+        assert!(
+            GOLD_ASTEROID_MIN_ALTITUDE > ASTEROID_MAX_ALTITUDE,
+            "la bande dorée doit être au-dessus de la ceinture normale"
+        );
+        assert!(
+            GOLD_ASTEROID_MIN_ALTITUDE > GOLD_ASTEROID_RADIUS,
+            "le doré mord la surface"
+        );
+    }
+
+    /// Deux rochers dorés ne se chevauchent jamais non plus.
+    #[test]
+    fn gold_rocks_do_not_overlap() {
+        use bevy::platform::collections::HashMap;
+
+        let center = Vec2::ZERO;
+        let cell = 2. * GOLD_ASTEROID_RADIUS;
+        let mut buckets: HashMap<(i32, i32), Vec<Vec2>> = HashMap::new();
+
+        for slot in gold_slots() {
+            let position = slot.position(center);
+            let key = (
+                (position.x / cell).floor() as i32,
+                (position.y / cell).floor() as i32,
+            );
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    if let Some(neighbours) = buckets.get(&(key.0 + dx, key.1 + dy)) {
+                        for other in neighbours {
+                            let distance = position.distance(*other);
+                            assert!(
+                                distance > 2. * GOLD_ASTEROID_RADIUS,
+                                "deux rochers dorés se chevauchent : {distance} u"
+                            );
+                        }
+                    }
+                }
+            }
+            buckets.entry(key).or_default().push(position);
+        }
+    }
+
+    /// Le champ porte les **deux** ceintures : la normale et la dorée.
+    #[test]
+    fn field_holds_both_belts() {
+        let field = AsteroidField::new(AsteroidSpawnPlan::default(), Vec2::ZERO);
+        assert_eq!(field.slots.len(), ASTEROID_BASE_COUNT + GOLD_ASTEROID_COUNT);
+        let golds = field
+            .slots
+            .iter()
+            .filter(|slot| slot.kind == AsteroidKind::Gold)
+            .count();
+        assert_eq!(golds, GOLD_ASTEROID_COUNT);
     }
 
     /// Les positions sont déterministes : deux appels donnent le même niveau.
@@ -1166,6 +1638,7 @@ mod tests {
         app.world_mut()
             .spawn((
                 Asteroid {
+                    kind: AsteroidKind::Normal,
                     hp: ASTEROID_MAX_HP,
                     break_gauge: 0.,
                     orbit_center: center,
@@ -1250,17 +1723,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(AsteroidPlugin);
 
-        let asteroid = app
-            .world_mut()
-            .spawn(Asteroid {
-                hp: ASTEROID_MAX_HP,
-                break_gauge: 0.,
-                orbit_center: Vec2::ZERO,
-                spawn_radius: 0.,
-                target_radius: 0.,
-                angular_speed: 0.,
-            })
-            .id();
+        let asteroid = app.world_mut().spawn(Asteroid::for_test()).id();
 
         app.world_mut().trigger(AsteroidTakeDamage {
             entity: asteroid,
@@ -1295,17 +1758,7 @@ mod tests {
             .add_plugins(AsteroidPlugin)
             .init_resource::<crate::game::upgrade::Inventory>();
 
-        let asteroid = app
-            .world_mut()
-            .spawn(Asteroid {
-                hp: ASTEROID_MAX_HP,
-                break_gauge: 0.,
-                orbit_center: Vec2::ZERO,
-                spawn_radius: 0.,
-                target_radius: 0.,
-                angular_speed: 0.,
-            })
-            .id();
+        let asteroid = app.world_mut().spawn(Asteroid::for_test()).id();
 
         // Deux dégâts létaux, sans flush de commandes entre les deux : le
         // rocher n'est pas encore désinséré quand le second observateur tourne.
@@ -1318,11 +1771,45 @@ mod tests {
         app.update();
 
         assert!(app.world().get_entity(asteroid).is_err());
+        let inventory = app.world().resource::<crate::game::upgrade::Inventory>();
         assert_eq!(
-            app.world().resource::<crate::game::upgrade::Inventory>().minerals(),
+            inventory.minerals(),
             1,
             "un rocher détruit doit créditer un seul minerai"
         );
+        assert_eq!(
+            inventory.lingots(),
+            0,
+            "un rocher normal ne crédite pas de lingot"
+        );
+    }
+
+    /// Détruire un rocher **doré** crédite un lingot et **pas** de minerai.
+    #[test]
+    fn destroying_a_gold_rock_awards_exactly_one_lingot() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AsteroidPlugin)
+            .init_resource::<crate::game::upgrade::Inventory>();
+
+        let asteroid = app
+            .world_mut()
+            .spawn(Asteroid::for_test_kind(AsteroidKind::Gold))
+            .id();
+
+        // Deux dégâts létaux sans flush : un seul lingot, comme pour le minerai.
+        for _ in 0..2 {
+            app.world_mut().trigger(AsteroidTakeDamage {
+                entity: asteroid,
+                amount: GOLD_ASTEROID_MAX_HP,
+            });
+        }
+        app.update();
+
+        assert!(app.world().get_entity(asteroid).is_err());
+        let inventory = app.world().resource::<crate::game::upgrade::Inventory>();
+        assert_eq!(inventory.lingots(), 1, "un doré détruit crédite un lingot");
+        assert_eq!(inventory.minerals(), 0, "un doré ne crédite pas de minerai");
     }
 
     /// Un coup qui laisse le rocher en vie émet `AsteroidDamaged` — le signal du
@@ -1343,14 +1830,7 @@ mod tests {
 
         let asteroid = app
             .world_mut()
-            .spawn(Asteroid {
-                hp: 2.,
-                break_gauge: 0.,
-                orbit_center: Vec2::ZERO,
-                spawn_radius: 0.,
-                target_radius: 0.,
-                angular_speed: 0.,
-            })
+            .spawn(Asteroid::for_test())
             .id();
 
         app.world_mut().trigger(AsteroidTakeDamage {
@@ -1704,8 +2184,9 @@ mod tests {
         );
     }
 
-    /// Le rocher écrase le joueur en masse : c'est ce qui le rend impoussable et
-    /// ce qui oblige l'explosion à un traitement dédié (et non `1/masse`).
+    /// Le rocher reste nettement plus lourd que le joueur (`≈ 12 ×`) : c'est ce
+    /// qui oblige l'explosion à un traitement dédié (une vitesse écrite plutôt
+    /// que `1/masse`, qui serait invisible).
     #[test]
     fn asteroid_is_much_heavier_than_player() {
         use crate::game::player::{PLAYER_HEIGHT, PLAYER_RADIUS};
@@ -1739,6 +2220,11 @@ mod tests {
         assert!(
             rock_mass > 10. * player_mass,
             "rocher {rock_mass} vs joueur {player_mass} : trop peu d'écart"
+        );
+        assert!(
+            rock_mass < 20. * player_mass,
+            "rocher {rock_mass} vs joueur {player_mass} : trop léger, ce n'est \
+             plus un ancrage"
         );
     }
 

@@ -12,15 +12,20 @@ et un jetpack. Il peut aussi utiliser le lance grenade pour se propulser.
 Le joueur peut progresser lorsqu'il va sur son vaisseau (un second lieu, `T`
 pour s'y téléporter), il a plusieurs améliorations :
 - Dégat laser
-- Dégat lance grenade
+- Dégat lance grenade (le déblocage du lance-grenades se paie en **lingots**)
 - Jetpack
 - Oxygène (durée du réservoir, borne le séjour sur la planète)
 - Inventory
 - ...
 
+Deux monnaies : le **minerai**, gagné sur les rochers normaux, et le **lingot**,
+gagné sur les **rochers dorés** — plus gros (rayon 30), plus résistants (6 PV),
+d'orés, vivant dans une **bande d'altitude plus haute** (3400–4400 u).
+
 La boucle est que le joueur commence par miner les asteroid qui ont une faible altitude
 vers la planète. Améliore ses deplacements et les dégats qu'il fait au astéroid.
-Puis va miner ceux qui sont plus haut en altitude et plus resistant.
+Puis va miner ceux qui sont plus haut en altitude et plus resistant (et les
+rochers dorés, encore plus hauts et plus durs, qui donnent des lingots).
 
 Apres assez d'amélioration, il peut sortir de la planète et aller vers une autre planet pour
 recommencer le processus.

@@ -1,11 +1,20 @@
 //! Arme laser : un faisceau continu qui **use** l'astéroïde qu'il touche.
 //!
-//! Le faisceau s'arrête au premier obstacle rencontré — la planète comme un
-//! rocher le bloquent, donc on ne mine pas à travers. Chaque rocher touché verse
-//! des points de brisage (`LASER_BREAK_PER_SECOND` par seconde de contact) et
-//! subit un dégât par tranche de `ASTEROID_BREAK_GAUGE` accumulée. La jauge
-//! **appartient au rocher** : elle persiste quand le faisceau le quitte (voir
-//! `Asteroid::add_laser_break`).
+//! Le faisceau est une **forme balayée** (`cast_shape`) : un rectangle de la
+//! largeur du faisceau, projeté le long de la visée sur `LASER_RANGE`. Tout
+//! rocher que le rectangle couvre est miné — la **largeur** compte donc
+//! vraiment, et pas seulement à l'écran.
+//!
+//! Le faisceau s'arrête au premier obstacle **non-astéroïde** rencontré : la
+//! planète bloque toujours. Les rochers, eux, ne l'arrêtent que jusqu'à la
+//! **percée** : à niveau 0 le premier rocher absorbe le faisceau (comportement
+//! d'origine), à chaque niveau de percée il transperce un rocher de plus, et au
+//! niveau maximal il ne s'arrête plus du tout sur les rochers.
+//!
+//! Chaque rocher touché verse des points de brisage (`LASER_BREAK_PER_SECOND`
+//! par seconde de contact) et subit un dégât par tranche de
+//! `ASTEROID_BREAK_GAUGE` accumulée. La jauge **appartient au rocher** : elle
+//! persiste quand le faisceau le quitte (voir `Asteroid::add_laser_break`).
 
 use avian2d::prelude::*;
 use bevy::prelude::*;
@@ -33,16 +42,21 @@ use super::{MUZZLE_OFFSET, Weapon, WeaponKind};
 /// *feeling*.
 pub(crate) const LASER_RANGE: f32 = 300.;
 
-/// Épaisseur du rectangle qui dessine le faisceau, en unités monde.
+/// Largeur du faisceau, en unités monde (elle épaissit aussi la zone de minage).
 const LASER_BEAM_WIDTH: f32 = 4.;
+
+/// Épaisseur (le long de la visée) de la forme balayée : mince, car c'est la
+/// largeur du faisceau qui dessine la zone de dégâts.
+const LASER_CAST_THICKNESS: f32 = 2.;
 
 /// Points de brisage versés par seconde de contact.
 ///
-/// À `50/s`, une tranche de `ASTEROID_BREAK_GAUGE` (`100`) tombe toutes les deux
-/// secondes : c'est exactement la cadence « 1 dégât toutes les 2 s ».
-pub(crate) const LASER_BREAK_PER_SECOND: f32 = 50.;
+/// À `100/s`, une tranche de `ASTEROID_BREAK_GAUGE` (`100`) tombe chaque
+/// seconde : c'est exactement la cadence « 1 dégât par seconde ».
+pub(crate) const LASER_BREAK_PER_SECOND: f32 = 100.;
 
-/// Dégâts infligés par tranche de jauge franchie.
+/// Dégâts infligés par tranche de jauge franchie (base, avant la piste « Dégat
+/// laser »).
 const LASER_DAMAGE: f32 = 1.;
 
 /// Profondeur `z` du faisceau : au-dessus du joueur (`z = 0`), sous le décor
@@ -100,25 +114,63 @@ pub(super) fn handle_laser(
 
         let direction = Vec2::new(weapon.angle.cos(), weapon.angle.sin());
         let origin = weapon.translation + direction * MUZZLE_OFFSET;
+        let range = LASER_RANGE + inventory.laser_range_bonus();
+        let width = LASER_BEAM_WIDTH + inventory.laser_width_bonus();
+        let damage_per_tranche = LASER_DAMAGE + inventory.laser_damage_bonus();
+        let max_targets = inventory.laser_pierce_targets();
 
-        // Masque terrain : la planète et les rochers partagent cette couche, donc
-        // le rayon s'arrête au premier des deux. On n'infligera des dégâts que si
-        // l'entité touchée est un astéroïde.
-        let filter = SpatialQueryFilter::from_mask(TERRAIN_COLLISION_GROUP)
-            .with_excluded_entities([player_entity]);
-        let hit = Dir2::new(direction).ok().and_then(|dir| {
-            spatial_query.cast_ray(origin, dir, LASER_RANGE, true, &filter)
-        });
+        let Ok(dir) = Dir2::new(direction) else {
+            continue;
+        };
+        // La forme balayée est le faisceau lui-même : un rectangle mince le long
+        // de la visée (`x` local, la direction) et large de `width` en travers
+        // (`y` local). Tourné sur l'angle de tir, son grand côté est donc
+        // perpendiculaire à la direction.
+        let shape = Collider::rectangle(LASER_CAST_THICKNESS, width);
+        let shape_rotation = Rot2::radians(weapon.angle);
+        let config = ShapeCastConfig::from_max_distance(range);
 
-        let length = hit.map_or(LASER_RANGE, |hit| hit.distance);
+        // Masque terrain : la planète et les rochers partagent cette couche. On
+        // exclut le joueur, puis à chaque rocher transpercé on l'ajoute aux
+        // exclusions pour que le cast suivant trouve l'obstacle d'après.
+        let mut excluded = vec![player_entity];
+        let mut filter = SpatialQueryFilter::from_mask(TERRAIN_COLLISION_GROUP)
+            .with_excluded_entities(excluded.clone());
 
-        if let Some(hit) = hit {
-            let hit_point = origin + direction * hit.distance;
+        // Distance d'arrêt du faisceau (pour le visuel) et nombre de rochers
+        // entamés (pour savoir si le crépitement a lieu ce pas).
+        let mut length = range;
+        let mut mordu = false;
+        let mut perces: usize = 0;
+
+        loop {
+            let hit = spatial_query.cast_shape(
+                &shape,
+                origin,
+                shape_rotation,
+                dir,
+                &config,
+                &filter,
+            );
+            let Some(hit) = hit else {
+                break;
+            };
+
             if let Ok(mut asteroid) = q_asteroids.get_mut(hit.entity) {
-                // Crépitement continu : tant que le faisceau mord **ce rocher**
-                // (un mur ou la planète ne fait pas d'étincelles), on sème un
-                // petit éclat à intervalle régulier. Le point de touche est la
-                // position du rayon à sa distance d'arrêt.
+                // Percée épuisée : ce rocher est l'obstacle qui arrête le
+                // faisceau, il n'est pas miné.
+                if perces >= max_targets {
+                    length = hit.distance;
+                    break;
+                }
+
+                perces += 1;
+                mordu = true;
+
+                // Crépitement continu : tant que le faisceau mord **un rocher**
+                // (la planète ne fait pas d'étincelles), on sème un petit éclat à
+                // intervalle régulier, au point de touche.
+                let hit_point = hit.point1;
                 *hit_stream_timer += FIXED_DT;
                 while *hit_stream_timer >= HIT_STREAM_INTERVAL {
                     *hit_stream_timer -= HIT_STREAM_INTERVAL;
@@ -128,11 +180,9 @@ pub(super) fn handle_laser(
                     });
                 }
 
-                // L'amélioration accélère le **brisage** (la jauge se remplit
-                // plus vite) plutôt que le dégât par tranche : un dégât
-                // fractionnaire ne réduirait pas le nombre de tranches avant
-                // +100 %, et aucun niveau ne serait perceptible.
-                let gauge = LASER_BREAK_PER_SECOND * inventory.laser_break_multiplier() * FIXED_DT;
+                // Le dégât par tranche monte avec la piste « Dégat laser » ; la
+                // vitesse de brisage reste constante.
+                let gauge = LASER_BREAK_PER_SECOND * FIXED_DT;
                 let damage = asteroid.add_laser_break(gauge);
                 if damage > 0 {
                     // Chaque tranche franchie est un temps fort : éclat accentué.
@@ -142,15 +192,23 @@ pub(super) fn handle_laser(
                     });
                     commands.trigger(AsteroidTakeDamage {
                         entity: hit.entity,
-                        amount: LASER_DAMAGE * damage as f32,
+                        amount: damage_per_tranche * damage as f32,
                     });
                 }
-            } else {
-                // Le faisceau mord le décor : pas d'étincelles de minage, et le
-                // crépitement repart de zéro au prochain rocher touché.
-                *hit_stream_timer = 0.;
+
+                // On transperce ce rocher et on cherche l'obstacle suivant.
+                excluded.push(hit.entity);
+                filter = SpatialQueryFilter::from_mask(TERRAIN_COLLISION_GROUP)
+                    .with_excluded_entities(excluded.clone());
+                continue;
             }
-        } else {
+
+            // Obstacle non-astéroïde : la planète (ou un mur). Elle arrête net.
+            length = hit.distance;
+            break;
+        }
+
+        if !mordu {
             *hit_stream_timer = 0.;
         }
 
@@ -159,9 +217,9 @@ pub(super) fn handle_laser(
             transform.translation = vec3(midpoint.x, midpoint.y, LASER_Z);
             transform.rotation = Quat::from_rotation_z(weapon.angle);
             // Le rectangle unitaire est étiré : `x` = longueur du rayon, `y` =
-            // épaisseur. Le maximum évite une échelle nulle quand le museau
-            // touche déjà un obstacle.
-            transform.scale = vec3(length.max(0.01), LASER_BEAM_WIDTH, 1.);
+            // largeur du faisceau. Le maximum évite une échelle nulle quand le
+            // museau touche déjà un obstacle.
+            transform.scale = vec3(length.max(0.01), width, 1.);
             *visibility = Visibility::Inherited;
         }
     }
@@ -295,18 +353,20 @@ mod tests {
         assert_eq!(gauge_of(&app, rock), 0., "le laser a tiré avec la mauvaise arme");
     }
 
-    /// L'amélioration de brisage remplit la jauge plus vite : à niveau 1, elle
-    /// verse `+20 %` de points par seconde de contact, sans toucher aux dégâts
-    /// par tranche (`LASER_DAMAGE` reste `1`).
+    /// L'amélioration « Dégat laser » frappe **plus fort par tranche** : à
+    /// niveau 1, une tranche inflige `2` dégâts au lieu de `1`, donc un rocher de
+    /// `2` PV tombe à la première tranche (`≈ 1 s`) au lieu de la seconde.
     #[test]
-    fn laser_upgrade_fills_the_gauge_faster() {
+    fn laser_damage_upgrade_hits_harder_per_tranche() {
         use crate::game::upgrade::{Inventory, SkillNode};
 
         let mut base = laser_app();
         spawn_player(&mut base, 0.);
         let base_rock = spawn_rock(&mut base, Vec2::new(100., 0.));
         hold_trigger(&mut base);
-        settle_and_fire(&mut base);
+        for _ in 0..66 {
+            fixed_step(&mut base);
+        }
 
         let mut upgraded = laser_app();
         {
@@ -317,20 +377,115 @@ mod tests {
         spawn_player(&mut upgraded, 0.);
         let upgraded_rock = spawn_rock(&mut upgraded, Vec2::new(100., 0.));
         hold_trigger(&mut upgraded);
-        settle_and_fire(&mut upgraded);
+        for _ in 0..66 {
+            fixed_step(&mut upgraded);
+        }
 
-        let base_gauge = gauge_of(&base, base_rock);
-        let upgraded_gauge = gauge_of(&upgraded, upgraded_rock);
-        assert!(
-            base_gauge > 0.,
-            "le laser de base n'a rien versé : {base_gauge}"
+        assert_eq!(
+            base.world().get::<Asteroid>(base_rock).map(Asteroid::hit_points),
+            Some(1.),
+            "à la base, une tranche ne retire qu'un PV"
         );
-        // Mêmes pas simulés des deux côtés : le rapport doit valoir le
-        // multiplicateur.
-        let ratio = upgraded_gauge / base_gauge;
         assert!(
-            (ratio - 1.2).abs() < 0.05,
-            "le brisage amélioré vaut ×{ratio} au lieu de ×1,2"
+            upgraded.world().get_entity(upgraded_rock).is_err(),
+            "avec +1 dégât par tranche, le rocher de 2 PV tombe à la première"
+        );
+    }
+
+    /// La percée laisse le faisceau traverser un rocher : à niveau 1, le second
+    /// rocher aligné est miné lui aussi.
+    #[test]
+    fn laser_pierce_lets_the_beam_through_one_rock() {
+        use crate::game::upgrade::{Inventory, SkillNode};
+
+        let mut app = laser_app();
+        {
+            let mut inventory = app.world_mut().resource_mut::<Inventory>();
+            inventory.add_minerals(10);
+            assert!(inventory.buy(SkillNode::LaserPierce));
+        }
+        spawn_player(&mut app, 0.);
+        let near = spawn_rock(&mut app, Vec2::new(100., 0.));
+        let far = spawn_rock(&mut app, Vec2::new(200., 0.));
+        hold_trigger(&mut app);
+
+        settle_and_fire(&mut app);
+
+        assert!(gauge_of(&app, near) > 0., "le premier rocher n'a pas été touché");
+        assert!(
+            gauge_of(&app, far) > 0.,
+            "la percée niveau 1 n'a pas traversé le premier rocher"
+        );
+    }
+
+    /// La largeur élargit la **zone de dégâts** : un rocher hors de l'axe est
+    /// atteint quand le faisceau s'épaissit, pas avant.
+    #[test]
+    fn laser_width_upgrade_reaches_an_off_axis_rock() {
+        use crate::game::upgrade::{Inventory, SkillNode};
+
+        let off_axis = Vec2::new(100., 20.);
+
+        let mut base = laser_app();
+        spawn_player(&mut base, 0.);
+        let base_rock = spawn_rock(&mut base, off_axis);
+        hold_trigger(&mut base);
+        settle_and_fire(&mut base);
+        assert_eq!(
+            gauge_of(&base, base_rock),
+            0.,
+            "le faisceau de base ne doit pas mordre le rocher hors axe"
+        );
+
+        let mut wide = laser_app();
+        {
+            let mut inventory = wide.world_mut().resource_mut::<Inventory>();
+            inventory.add_minerals(10);
+            assert!(inventory.buy(SkillNode::LaserWidth));
+            assert!(inventory.buy(SkillNode::LaserWidth));
+        }
+        spawn_player(&mut wide, 0.);
+        let wide_rock = spawn_rock(&mut wide, off_axis);
+        hold_trigger(&mut wide);
+        settle_and_fire(&mut wide);
+        assert!(
+            gauge_of(&wide, wide_rock) > 0.,
+            "la largeur élargie n'a pas atteint le rocher hors axe"
+        );
+    }
+
+    /// La longueur allonge la portée : un rocher au-delà de la portée de base
+    /// est atteint après un niveau.
+    #[test]
+    fn laser_range_upgrade_reaches_a_farther_rock() {
+        use crate::game::upgrade::{Inventory, SkillNode};
+
+        let far = Vec2::new(380., 0.);
+
+        let mut base = laser_app();
+        spawn_player(&mut base, 0.);
+        let base_rock = spawn_rock(&mut base, far);
+        hold_trigger(&mut base);
+        settle_and_fire(&mut base);
+        assert_eq!(
+            gauge_of(&base, base_rock),
+            0.,
+            "le rocher est déjà à portée de base"
+        );
+
+        let mut long = laser_app();
+        {
+            let mut inventory = long.world_mut().resource_mut::<Inventory>();
+            inventory.add_minerals(10);
+            assert!(inventory.buy(SkillNode::LaserRange));
+        }
+        spawn_player(&mut long, 0.);
+        let long_rock = spawn_rock(&mut long, far);
+        hold_trigger(&mut long);
+        settle_and_fire(&mut long);
+        assert!(
+            gauge_of(&long, long_rock) > 0.,
+            "la portée allongée n'atteint pas le rocher"
         );
     }
 
@@ -399,7 +554,7 @@ mod tests {
         );
     }
 
-    /// Chaque tranche de jauge franchie (≈ 2 s de contact) ajoute un **éclat
+    /// Chaque tranche de jauge franchie (≈ 1 s de contact) ajoute un **éclat
     /// accentué** distinct du crépitement continu.
     #[test]
     fn laser_emphasizes_the_hit_when_a_gauge_tranche_falls() {
@@ -409,8 +564,8 @@ mod tests {
         hold_trigger(&mut app);
         let burst = app.world().resource::<MiningVfxAssets>().hit_burst.clone();
 
-        // ≈ 2,1 s : la première tranche (100 points à 50/s) est tombée vers 2 s.
-        for _ in 0..126 {
+        // ≈ 1,1 s : la première tranche (100 points à 100/s) est tombée vers 1 s.
+        for _ in 0..66 {
             fixed_step(&mut app);
         }
 
@@ -420,13 +575,13 @@ mod tests {
             .iter(app.world())
             .filter(|effect| effect.handle == burst)
             .count();
-        assert!(emphasised > 0, "aucun burst de dégât après ≈ 2 s de contact");
+        assert!(emphasised > 0, "aucun burst de dégât après ≈ 1 s de contact");
     }
 
     /// Un rocher à `ASTEROID_MAX_HP` PV meurt après `ASTEROID_MAX_HP` dégâts de
-    /// laser, soit ≈ 4 s de contact continu à `50 points/s`.
+    /// laser, soit ≈ 2 s de contact continu à `100 points/s`.
     #[test]
-    fn laser_kills_a_rock_in_about_four_seconds() {
+    fn laser_kills_a_rock_in_about_two_seconds() {
         let mut app = laser_app();
         spawn_player(&mut app, 0.);
         let rock = spawn_rock(&mut app, Vec2::new(100., 0.));
@@ -437,10 +592,10 @@ mod tests {
             fixed_step(&mut app);
             tick += 1;
 
-            // Vers 2 s : le premier dégât est tombé, le rocher est entamé.
-            if tick == 130 {
+            // Vers 1 s : le premier dégât est tombé, le rocher est entamé.
+            if tick == 70 {
                 let hp = app.world().get::<Asteroid>(rock).map(Asteroid::hit_points);
-                assert_eq!(hp, Some(1.), "un dégât laser attendu après ≈ 2 s (hp {hp:?})");
+                assert_eq!(hp, Some(1.), "un dégât laser attendu après ≈ 1 s (hp {hp:?})");
             }
         }
 
@@ -448,11 +603,11 @@ mod tests {
             app.world().get_entity(rock).is_err(),
             "le rocher a survécu au laser (tick {tick})"
         );
-        // 4 s = 240 pas ; on tolère la latence de l'arbre de collision et la
+        // 2 s = 120 pas ; on tolère la latence de l'arbre de collision et la
         // granularité de la jauge.
         assert!(
-            (220..=290).contains(&tick),
-            "le laser a cassé le rocher en {tick} pas (≈ 240 attendu)"
+            (110..=160).contains(&tick),
+            "le laser a cassé le rocher en {tick} pas (≈ 120 attendu)"
         );
     }
 }

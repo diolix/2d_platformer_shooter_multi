@@ -10,7 +10,7 @@
 //!
 //! - **impact** : un éclat au point de touche, à chaque coup. Ici le laser est
 //!   *continu* et ne verse un dégât que par tranche de jauge (`ASTEROID_BREAK_GAUGE`
-//!   à `LASER_BREAK_PER_SECOND`, soit ≈ 2 s) : le flux d'étincelles crépite donc
+//!   à `LASER_BREAK_PER_SECOND`, soit ≈ 1 s) : le flux d'étincelles crépite donc
 //!   **en continu** tant que le faisceau mord un rocher (`HIT_STREAM_INTERVAL`),
 //!   et un éclat plus marqué souligne chaque tranche franchie (`burst`).
 //! - **destruction** : un jet de particules quand les PV tombent à zéro, quelle
@@ -206,21 +206,32 @@ fn on_asteroid_shatter(
 
 /// Pose le calque blanc sur le rocher touché, en enfant pour qu'il le suive.
 ///
-/// `Visuals` est optionnel : les tests headless du laser montent
-/// `MiningVfxPlugin` sans lui et déclenchent pourtant des dégâts ; le flash est
-/// alors simplement absent. En jeu, `GamePlugin` fournit toujours `Visuals`.
+/// Le mesh vient du rocher **lui-même** (`Mesh2d`) : un rocher doré est plus
+/// grand, et un calque au mesh normal (`visuals.asteroid_mesh`) serait à la
+/// mauvaise taille. Repli sur `visuals.asteroid_mesh` quand l'entité n'a pas de
+/// `Mesh2d` — c'est le cas des tests headless de dégâts, qui montent
+/// `MiningVfxPlugin` sans passer par `spawn_asteroid`. `Visuals` reste optionnel
+/// pour ces mêmes tests.
 fn on_asteroid_damaged(
     event: On<AsteroidDamaged>,
     visuals: Option<Res<Visuals>>,
     assets: Res<MiningVfxAssets>,
+    q_mesh: Query<&Mesh2d>,
     mut commands: Commands,
 ) {
-    let (Some(visuals), Some(material)) = (visuals, assets.flash_material.clone()) else {
+    let Some(material) = assets.flash_material.clone() else {
         return;
+    };
+    let mesh = match q_mesh.get(event.entity) {
+        Ok(entity_mesh) => entity_mesh.0.clone(),
+        Err(_) => match visuals {
+            Some(visuals) => visuals.asteroid_mesh.clone(),
+            None => return,
+        },
     };
     commands.entity(event.entity).with_children(|parent| {
         parent.spawn((
-            Mesh2d(visuals.asteroid_mesh.clone()),
+            Mesh2d(mesh),
             MeshMaterial2d(material),
             Transform::from_xyz(0., 0., DAMAGE_FLASH_Z),
             DamageFlash(Timer::from_seconds(DAMAGE_FLASH_SECONDS, TimerMode::Once)),
@@ -580,6 +591,37 @@ mod tests {
         assert!(
             alpha > 0.9,
             "un impact frais doit être quasi opaque (alpha = {alpha})"
+        );
+    }
+
+    /// Le calque de flash reprend le **mesh du rocher touché** : un rocher doré,
+    /// plus grand, doit avoir un flash à sa taille, pas un calque du mesh normal.
+    #[test]
+    fn the_flash_inherits_the_touched_rock_mesh() {
+        let mut app = flash_app();
+        app.update();
+
+        let touched_mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Circle::new(30.));
+        let rock = app
+            .world_mut()
+            .spawn(Mesh2d(touched_mesh.clone()))
+            .id();
+
+        app.world_mut().trigger(AsteroidDamaged { entity: rock });
+        app.update();
+
+        let flash_mesh = {
+            let world = app.world_mut();
+            world
+                .query::<(&ChildOf, &Mesh2d)>()
+                .iter(world)
+                .find(|(child_of, _)| child_of.parent() == rock)
+                .map(|(_, mesh)| mesh.0.clone())
+                .expect("le calque de flash n'est pas né")
+        };
+        assert_eq!(
+            flash_mesh, touched_mesh,
+            "le flash doit reprendre le mesh du rocher touché"
         );
     }
 

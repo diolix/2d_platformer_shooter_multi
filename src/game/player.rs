@@ -7,6 +7,7 @@ use crate::{
     game::{
         PLAYER_COLLISION_GROUP, PROJECTILE_COLLISION_GROUP, TERRAIN_COLLISION_GROUP,
         gravity::Orbiter,
+        asteroid::Asteroid,
         oxygen::OXYGEN_BASE_CAPACITY,
         upgrade::Inventory,
         visuals::Visuals,
@@ -28,6 +29,7 @@ impl Plugin for PlayerPlugin {
                 recharge_player_fuel,
                 handle_player_jump,
                 handle_player_jetpack,
+                jetpack_pushes_rocks,
                 update_jetpack_flame,
                 handle_player_movement,
             )
@@ -96,6 +98,24 @@ const JETPACK_ACCELERATION: f32 = 60.;
 /// poussée : on ne clampe pas la vitesse totale, sinon un élan horizontal serait
 /// rogné par le vol.
 const JETPACK_MAX_SPEED: f32 = 450.;
+
+// --- Poussée du jetpack sur les rochers --------------------------------------
+//
+// Sans elle, un joueur qui monte dans la ceinture reste coincé : le contact le
+// pose sur le rocher (`is_grounded`), ce qui **éteint** le jetpack, et le
+// solveur de collision — rocher `≈ 12 ×` plus lourd — ne lui laisse pas la place
+// de passer. Tant que le joueur pousse, chaque rocher à portée est donc repoussé
+// le long de l'axe joueur → rocher, jusqu'à `JETPACK_PUSH_SPEED` : la ceinture
+// s'ouvre devant lui.
+
+/// Épaisseur, au-delà de la surface du rocher, dans laquelle la poussée agit.
+const JETPACK_PUSH_MARGIN: f32 = 8.;
+/// Vitesse d'écartement visée, en u/s. Au-dessus de `JETPACK_MAX_SPEED` : le
+/// rocher file devant le joueur au lieu d'être simplement poussé sans fin.
+const JETPACK_PUSH_SPEED: f32 = 520.;
+/// Vitesse ajoutée par seconde de contact : un rocher neuf rejoint sa vitesse
+/// d'écartement en `≈ 0,1 s`.
+const JETPACK_PUSH_ACCELERATION: f32 = 5000.;
 /// Orifice de la tuyère, sous le centre physique du joueur. La capsule du visuel
 /// a pour demi-hauteur `radius + length / 2`.
 const JETPACK_NOZZLE_OFFSET: f32 = -(PLAYER_RADIUS + PLAYER_HEIGHT * 0.5);
@@ -352,14 +372,23 @@ fn handle_player_jump(
 /// composante le long de l'axe local, pas la vitesse totale, pour ne pas rogner
 /// un élan horizontal. Le fuel est consommé à chaque tick de poussée, même une
 /// fois le plafond atteint (sinon on flotterait gratuitement).
+///
+/// Le jetpack ne s'éteint **que** sur la planète. Se poser sur un **rocher**
+/// (`ground_entity` porte `Asteroid`) ne coupe pas la poussée : sinon un joueur
+/// qui monte dans la ceinture s'y retrouverait bloqué, sans poussée pour en
+/// sortir — voir `jetpack_pushes_rocks`, qui ouvre le passage.
 fn handle_player_jetpack(
     mut q: Query<(&mut Player, &Rotation, &mut LinearVelocity)>,
+    q_asteroids: Query<(), With<Asteroid>>,
     local_input: Res<LocalInput>,
 ) {
     let input = &local_input.0;
 
     for (mut player, rotation, mut linvel) in &mut q {
-        let thrusting = !player.is_grounded && input.jump && player.fuel > 0.;
+        let grounded_on_rock = player
+            .ground_entity
+            .is_some_and(|entity| q_asteroids.contains(entity));
+        let thrusting = input.jump && player.fuel > 0. && (!player.is_grounded || grounded_on_rock);
         player.is_thrusting = thrusting;
 
         if !thrusting {
@@ -378,6 +407,57 @@ fn handle_player_jetpack(
         }
 
         player.fuel = (player.fuel - JETPACK_FUEL_PER_SECOND * FIXED_DT).max(0.);
+    }
+}
+
+/// Le jetpack écarte les rochers qu'il rencontre pour se frayer un chemin dans
+/// la ceinture.
+///
+/// Un joueur qui monte au jetpack finit par buter sur un rocher ; le laisser
+/// tel quel revient à un mur, puisque le rocher est `≈ 12 ×` plus lourd et qu'un
+/// contact le pose dessus (`is_grounded`). Tant que le joueur pousse
+/// (`is_thrusting`), chaque rocher à portée est donc repoussé le long de l'axe
+/// **joueur → rocher**, sa vitesse d'écartement tendant vers
+/// `JETPACK_PUSH_SPEED`. La poussée est une variation de vitesse (comme
+/// l'explosion), donc indépendante de la masse : le doré s'écarte comme le
+/// normal.
+///
+/// La portée est `PLAYER_RADIUS + rayon du rocher + JETPACK_PUSH_MARGIN`. **Pas**
+/// de requête spatiale : le streaming ne laisse résidents que les rochers proches
+/// (`≈ 2000` au plus), un simple parcours suffit.
+fn jetpack_pushes_rocks(
+    q_players: Query<(&Position, &Player), Without<Asteroid>>,
+    mut q_rocks: Query<(&Position, &Asteroid, &mut LinearVelocity), Without<Player>>,
+) {
+    for (player_position, player) in &q_players {
+        if !player.is_thrusting {
+            continue;
+        }
+
+        for (rock_position, rock, mut linvel) in &mut q_rocks {
+            let offset = rock_position.0 - player_position.0;
+            let reach = PLAYER_RADIUS + rock.radius() + JETPACK_PUSH_MARGIN;
+            if offset.length() > reach {
+                continue;
+            }
+
+            // `normalize_or_zero` : deux centres confondus n'ont pas de
+            // direction, on ne pousse alors pas.
+            let direction = offset.normalize_or_zero();
+            if direction == Vec2::ZERO {
+                continue;
+            }
+            let along = linvel.0.dot(direction);
+            if along >= JETPACK_PUSH_SPEED {
+                continue;
+            }
+
+            // On ne remplace pas la vitesse (l'orbite serait effacée) : on
+            // ajoute la seule part manquante pour atteindre la vitesse
+            // d'écartement, bornée par le pas.
+            let delta = (JETPACK_PUSH_SPEED - along).min(JETPACK_PUSH_ACCELERATION * FIXED_DT);
+            linvel.0 += direction * delta;
+        }
     }
 }
 
@@ -714,6 +794,122 @@ mod tests {
             player.fuel
         );
         assert!(player.fuel > 0., "il devait rester du fuel après 1 s : {}", player.fuel);
+    }
+
+    /// Le jetpack **écarte** un rocher qu'il touche : c'est ce qui permet de se
+    /// frayer un chemin dans la ceinture.
+    #[test]
+    fn jetpack_pushes_a_touched_rock_away() {
+        let mut app = jetpack_app();
+        app.world_mut().resource_mut::<LocalInput>().0.jump = true;
+
+        let player_position = Vec2::new(0., 2000.);
+        app.world_mut().spawn((
+            Player::new(),
+            RigidBody::Dynamic,
+            Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
+            Position(player_position),
+            Rotation::default(),
+            LinearVelocity::ZERO,
+        ));
+
+        // Rocher juste au-dessus, dans la portée de poussée, **sans** `RigidBody` :
+        // on teste le système de poussée seul, pas le solveur de contact (sa
+        // `Position` reste donc fixe).
+        let rock = app
+            .world_mut()
+            .spawn((
+                Asteroid::for_test(),
+                Position(player_position + Vec2::new(0., 25.)),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        for _ in 0..6 {
+            fixed_step(&mut app);
+        }
+
+        let velocity = app.world().get::<LinearVelocity>(rock).unwrap().0;
+        assert!(
+            velocity.y > 200.,
+            "le jetpack n'écarte pas le rocher : {velocity:?}"
+        );
+    }
+
+    /// Posé sur un **rocher**, le jetpack reste allumé ; posé sur le sol
+    /// (planète, vaisseau, plateforme), il s'éteint et le saut au sol prend le
+    /// relais.
+    ///
+    /// Sans cette distinction, un joueur qui monte dans la ceinture resterait
+    /// bloqué sur le premier rocher venu, sans poussée pour en sortir.
+    #[test]
+    fn jetpack_stays_on_only_when_grounded_on_a_rock() {
+        use crate::game::asteroid::ASTEROID_RADIUS;
+
+        let mut app = jetpack_app();
+        app.world_mut().resource_mut::<LocalInput>().0.jump = true;
+
+        // Rocher sous le joueur, dans les `20 u` de détection du sol.
+        app.world_mut().spawn((
+            Asteroid::for_test(),
+            RigidBody::Static,
+            Collider::circle(ASTEROID_RADIUS),
+            CollisionLayers::from_bits(TERRAIN_COLLISION_GROUP, PLAYER_COLLISION_GROUP),
+            Position(Vec2::ZERO),
+        ));
+        let on_rock = app
+            .world_mut()
+            .spawn((
+                Player::new(),
+                RigidBody::Dynamic,
+                Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
+                Position(Vec2::new(0., ASTEROID_RADIUS + 40.)),
+                Rotation::default(),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        // Sol **sans** `Asteroid` : plateforme statique, loin, sur laquelle le
+        // jetpack doit s'éteindre.
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::rectangle(400., 40.),
+            CollisionLayers::from_bits(TERRAIN_COLLISION_GROUP, PLAYER_COLLISION_GROUP),
+            Position(Vec2::new(0., -100_000.)),
+        ));
+        let on_platform = app
+            .world_mut()
+            .spawn((
+                Player::new(),
+                RigidBody::Dynamic,
+                Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT),
+                Position(Vec2::new(0., -100_000. + 40.)),
+                Rotation::default(),
+                LinearVelocity::ZERO,
+            ))
+            .id();
+
+        // Laisse les contacts se poser avant d'allumer la poussée.
+        app.world_mut().resource_mut::<LocalInput>().0.jump = false;
+        for _ in 0..5 {
+            fixed_step(&mut app);
+        }
+        app.world_mut().resource_mut::<LocalInput>().0.jump = true;
+        fixed_step(&mut app);
+
+        let rock_state = app.world().get::<Player>(on_rock).unwrap();
+        assert!(rock_state.is_grounded, "le rocher doit être un sol");
+        assert!(
+            rock_state.is_thrusting,
+            "posé sur un rocher, le jetpack ne doit pas s'éteindre"
+        );
+
+        let platform_state = app.world().get::<Player>(on_platform).unwrap();
+        assert!(platform_state.is_grounded, "la plateforme doit être un sol");
+        assert!(
+            !platform_state.is_thrusting,
+            "sur un sol nu, le jetpack doit rester éteint"
+        );
     }
 
     /// Réservoir vide : plus de poussée, et plus de double saut non plus.

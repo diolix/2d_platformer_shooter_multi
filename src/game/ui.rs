@@ -54,7 +54,7 @@ pub struct UpgradeUiPlugin;
 impl Plugin for UpgradeUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UpgradeMenuState>()
-            .add_systems(Startup, (spawn_minerals_hud, spawn_oxygen_hud))
+            .add_systems(Startup, (spawn_minerals_hud, spawn_oxygen_hud, spawn_lingot_hud))
             .add_systems(
                 Update,
                 (toggle_upgrade_menu, sync_inventory_ui, sync_oxygen_hud),
@@ -77,6 +77,10 @@ struct MineralsHud;
 #[derive(Debug, Component)]
 struct OxygenHud;
 
+/// Marqueur du texte du compteur de lingots, sous celui de l'oxygène.
+#[derive(Debug, Component)]
+struct LingotHud;
+
 /// Marqueur de la racine du graphe (le nœud plein écran désinséré à la
 /// fermeture).
 ///
@@ -97,6 +101,8 @@ struct SkillEdge(SkillNode);
 const HUD_FONT_SIZE: f32 = 18.;
 /// Décalage vertical du second compteur, pour ne pas empiler le texte.
 const OXYGEN_HUD_TOP: f32 = 38.;
+/// Décalage vertical du troisième compteur (les lingots), sous l'oxygène.
+const LINGOT_HUD_TOP: f32 = 64.;
 const TITLE_FONT_SIZE: f32 = 28.;
 
 /// Largeur d'un nœud, en pixels logiques. Assez large pour le libellé et le
@@ -132,23 +138,36 @@ fn oxygen_label(oxygen: f32) -> String {
     format!("Oxygene : {oxygen:04.1} s")
 }
 
+/// Compteur de lingots, la monnaie des rochers dorés. **ASCII**.
+fn lingot_label(lingots: u32) -> String {
+    format!("Lingot : {lingots}")
+}
+
 /// Position du **centre** d'un nœud, en pixels logiques, relative au centre de
 /// l'écran (l'axe Y descend).
 ///
-/// Le graphe est un petit arbre : la racine en haut, trois branches sous elle,
-/// et `Degat grenade` sous `Lance-grenades`. Layout fixe — la seule raison d'être
-/// de ces nombres est de laisser les arêtes lisibles ; ils sont un point de
-/// réglage visuel.
+/// Le graphe pend en grappe sous la racine : deux rangées de cinq nœuds
+/// (branches du laser sur la première, économie/jetpack/oxygène sur la
+/// seconde), et `Degat grenade` à côté de son prérequis `Lance-grenades`. Layout
+/// fixe — la seule raison d'être de ces nombres est de laisser les arêtes
+/// lisibles ; c'est un point de réglage **visuel** (non validé par un agent) :
+/// à retoucher à l'œil si la fenêtre est étroite.
 fn node_offset(node: SkillNode) -> Vec2 {
     match node {
-        SkillNode::Vaisseau => Vec2::new(0., -190.),
-        SkillNode::LaserDamage => Vec2::new(-260., -40.),
-        SkillNode::JetpackFuel => Vec2::new(0., -40.),
-        SkillNode::GrenadeUnlock => Vec2::new(260., -40.),
-        SkillNode::GrenadeDamage => Vec2::new(260., 100.),
-        // Quatrième branche : l'oxygène, à gauche du graphe. Position de réglage
-        // visuel, à retoucher à l'œil (voir le plan).
-        SkillNode::OxygenCapacity => Vec2::new(-520., -40.),
+        SkillNode::Vaisseau => Vec2::new(0., -210.),
+        // Rangée haute : la famille du laser.
+        SkillNode::LaserDamage => Vec2::new(-390., -60.),
+        SkillNode::LaserRange => Vec2::new(-130., -60.),
+        SkillNode::LaserWidth => Vec2::new(130., -60.),
+        SkillNode::LaserPierce => Vec2::new(390., -60.),
+        // Rangée du milieu : jetpack et économie.
+        SkillNode::JetpackFuel => Vec2::new(-520., 90.),
+        SkillNode::GrenadeUnlock => Vec2::new(-260., 90.),
+        SkillNode::GrenadeCooldown => Vec2::new(0., 90.),
+        SkillNode::OxygenCapacity => Vec2::new(260., 90.),
+        SkillNode::AsteroidDensity => Vec2::new(520., 90.),
+        // Sous son prérequis `Lance-grenades` : l'arête reste verticale.
+        SkillNode::GrenadeDamage => Vec2::new(-260., 210.),
     }
 }
 
@@ -218,6 +237,26 @@ fn spawn_oxygen_hud(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(OXYGEN_HUD_TOP),
+            left: Val::Px(12.),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+}
+
+/// Compteur de lingots, sous celui de l'oxygène.
+fn spawn_lingot_hud(mut commands: Commands) {
+    commands.spawn((
+        LingotHud,
+        Text::new(lingot_label(0)),
+        TextFont {
+            font_size: FontSize::Px(HUD_FONT_SIZE),
+            ..default()
+        },
+        TextColor(TEXT_COLOR),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(LINGOT_HUD_TOP),
             left: Val::Px(12.),
             ..default()
         },
@@ -450,10 +489,11 @@ fn on_skill_node_click(
 fn sync_inventory_ui(
     inventory: Res<Inventory>,
     mut commands: Commands,
-    mut q_hud: Query<&mut Text, With<MineralsHud>>,
+    mut q_hud: Query<&mut Text, (With<MineralsHud>, Without<LingotHud>)>,
+    mut q_lingots: Query<&mut Text, (With<LingotHud>, Without<MineralsHud>)>,
     q_nodes: Query<(Entity, &SkillNodeButton, &Children, Has<InteractionDisabled>)>,
     q_children: Query<&Children>,
-    mut q_text: Query<&mut Text, Without<MineralsHud>>,
+    mut q_text: Query<&mut Text, (Without<MineralsHud>, Without<LingotHud>)>,
     mut q_edges: Query<(&SkillEdge, &mut BackgroundColor)>,
 ) {
     if !inventory.is_changed() {
@@ -462,6 +502,10 @@ fn sync_inventory_ui(
 
     for mut text in &mut q_hud {
         text.0 = minerals_label(inventory.minerals());
+    }
+
+    for mut text in &mut q_lingots {
+        text.0 = lingot_label(inventory.lingots());
     }
 
     for (entity, node, children, disabled) in &q_nodes {
@@ -532,6 +576,10 @@ mod tests {
             oxygen_label(0.).is_ascii(),
             "le compteur d'oxygène doit rester ASCII"
         );
+        assert!(
+            lingot_label(0).is_ascii(),
+            "le compteur de lingots doit rester ASCII"
+        );
         for node in SkillNode::ALL {
             assert!(
                 node_label(&inventory, node).is_ascii(),
@@ -551,6 +599,7 @@ mod tests {
         );
 
         inventory.add_minerals(100);
+        inventory.add_lingots(100);
         inventory.buy(SkillNode::GrenadeUnlock);
         assert!(
             node_label(&inventory, SkillNode::GrenadeDamage).contains("cout"),

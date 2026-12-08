@@ -17,7 +17,6 @@ mod laser;
 
 // Vitesse ×15 : voir le commentaire des constantes dans `game::player`.
 pub(crate) const PROJECTILE_SPEED: f32 = 2250.;
-const SHOOT_TIMER: u8 = 60;
 const WEAPON_LOCAL_Y: f32 = 0.;
 const WEAPON_LOCAL_X: f32 = 0.;
 // Décalage du canon le long de la direction de visée, en unités locales : la
@@ -64,7 +63,9 @@ pub(crate) enum WeaponKind {
     /// et seule arme tant que le lance-grenades n'est pas débloqué.
     #[default]
     Laser,
-    /// Lance-grenades : projectile explosif, à cadence `SHOOT_TIMER`.
+    /// Lance-grenades : projectile explosif, à cadence
+    /// [`Inventory::grenade_cooldown_steps`] (recharge de base, réduite par la
+    /// piste « Cadence grenade »).
     Grenade,
 }
 
@@ -167,7 +168,7 @@ fn handle_shoot(
             continue;
         }
 
-        weapon.shoot_step_timer = SHOOT_TIMER;
+        weapon.shoot_step_timer = inventory.grenade_cooldown_steps();
 
         let direction = Vec2::new(weapon.angle.cos(), weapon.angle.sin());
         let muzzle_pos = weapon.translation + (direction * MUZZLE_OFFSET);
@@ -218,7 +219,7 @@ mod tests {
     /// Débloque le lance-grenades via le graphe (nœud `Lance-grenades`).
     fn unlock_grenade(app: &mut App) {
         let mut inventory = app.world_mut().resource_mut::<Inventory>();
-        inventory.add_minerals(100);
+        inventory.add_lingots(100);
         assert!(inventory.buy(SkillNode::GrenadeUnlock));
     }
 

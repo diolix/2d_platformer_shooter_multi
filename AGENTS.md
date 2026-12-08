@@ -16,7 +16,7 @@
 - Le joueur vit dans **deux lieux d'un même monde** (`src/game/ship.rs`) : la
   planète et son **vaisseau**, une salle fermée posée à `SHIP_CENTER = (0, 13000)`
   — **hors** du champ de gravité de la planète (`10000`) et **hors** de la carte
-  (`MAP_RADIUS ≈ 6620`, donc le vaisseau n'apparaît sur aucun radar). Le projet
+  (`MAP_RADIUS ≈ 10120`, donc le vaisseau n'apparaît sur aucun radar). Le projet
   n'a **aucune** machine à états de scènes : la ceinture d'astéroïdes continue de
   tourner, un téléport ne fait que déplacer la `Position` du joueur. `T` (lu dans
   `Update`, comme la molette) bascule vaisseau ⇄ planète, sur une recharge de
@@ -42,7 +42,14 @@
   locale, pas la vitesse totale. Le fuel se **recharge en continu** tant que le
   joueur touche un sol — la planète **ou** un astéroïde, car les deux portent
   `TERRAIN_COLLISION_GROUP`, donc `is_grounded` suffit. Réservoir vide : la
-  poussée s'arrête, le saut au sol reste disponible. La capacité du réservoir
+  poussée s'arrête, le saut au sol reste disponible. Le jetpack s'**éteint** sur
+  un sol **nu** (planète, vaisseau) mais **reste allumé** posé sur un **rocher** :
+  sinon, un joueur qui monte dans la ceinture resterait bloqué dessus, sans
+  poussée pour en sortir. Tant qu'il pousse, `jetpack_pushes_rocks` **écarte**
+  chaque rocher à portée (`PLAYER_RADIUS + rayon du rocher + marge`) le long de
+  l'axe joueur → rocher, jusqu'à `JETPACK_PUSH_SPEED` (`520 u/s` — une variation
+  de vitesse, donc indépendante de la masse) : le joueur se fraye un chemin. La
+  capacité du réservoir
   peut être **relevée** par la piste « fuel jetpack » (voir plus bas). Le seul
   retour du jetpack est une **flamme** enfant du joueur, **taille/opacité ∝
   remplissage** : **aucune jauge de fuel**.
@@ -60,16 +67,24 @@
   ne change rien. Aucun pickup d'arme, et **aucun repère d'arme à l'écran** : on
   reconnaît l'arme active à ce qu'elle tire. Le tir n'a **pas de visuel
   d'arme** : seule la grenade part ou le faisceau s'allume, sans canon dessiné.
+  La **grenade** est rouge (`PROJECTILE_COLOR`) — le laser l'est aussi, mais le
+  disque et le faisceau se distinguent à la forme et au mouvement — et sa
+  **cadence de tir** est améliorable (piste « Cadence grenade », en lingots).
   Un cran de molette est lu dans `Update` (et non dans le pas fixe) :
   `AccumulatedMouseScroll` est remis à zéro à chaque frame de rendu, un cran lu
   depuis `FixedUpdate` pourrait tomber dans le vide.
-- Le **laser** (`src/game/weapon/laser.rs`) est un faisceau **continu à courte
-  portée** (`LASER_RANGE`), qui s'arrête au **premier obstacle** — la planète
-  comme un rocher le bloquent, on ne mine pas à travers. Tant qu'il touche un
-  astéroïde, il verse `LASER_BREAK_PER_SECOND` (`50/s`) dans sa **jauge de
-  brisage** ; à chaque tranche de `ASTEROID_BREAK_GAUGE` (`100`), le rocher prend
-  `1` dégât (soit **1 dégât toutes les 2 s** *à la base* — la piste « dégât
-  laser » accélère le brisage, voir plus bas). La jauge **appartient au rocher et
+- Le **laser** (`src/game/weapon/laser.rs`) est un faisceau **continu**, une
+  **forme balayée rectangulaire** (`cast_shape`) : la **largeur** du faisceau
+  élargit donc réellement la zone de dégâts, pas seulement le dessin. La planète
+  l'arrête toujours ; les rochers ne l'arrêtent que jusqu'à la **percée** — à
+  niveau 0 le premier rocher absorbe le faisceau (comportement d'origine), la
+  piste « Percee laser » en traverse un de plus par niveau, et au niveau maximal
+  il ne s'arrête plus sur les rochers. Tant qu'il touche un astéroïde, il verse
+  `LASER_BREAK_PER_SECOND` (`100/s`) dans sa **jauge de brisage** ; à chaque
+  tranche de `ASTEROID_BREAK_GAUGE` (`100`), le rocher prend `LASER_DAMAGE`
+  (`1`) dégât *à la base*, plus le bonus de la piste « dégât laser » (`+1` par
+  tranche et par niveau) : soit **1 dégât par seconde** au niveau 0. La jauge
+  **appartient au rocher et
   persiste** quand le faisceau le quitte, et elle est **invisible** : le retour
   du laser est le faisceau lui-même, un **crépitement d'étincelles** tant qu'il
   mord un rocher et un **éclat accentué** à chaque tranche franchie
@@ -107,22 +122,29 @@
   son disque opaque dessine le cercle dans le coin et les coins du viewport
   laissent voir le jeu. `M` **masque** la minimap tant que la carte est ouverte.
 - Des **astéroïdes** solides orbitent la planète
-  (`src/game/asteroid.rs`) : un **champ uniforme** de **25 600** rochers (`×20`
-  le niveau d'avant), posés sur une **grille stratifiée jitterée** (secteurs
-  d'angle × tranches d'altitude) — pas d'amas. La recette d'amas (`96 × 10` +
-  `320` solitaires) ne survit pas au ×20 : il faudrait `1920` amas de ~`281 u`
-  sur un anneau de `≈ 35 000 u`, soit `15 ×` le tour complet. Le compte est
-  **resté** à `25 600` quand la ceinture a été **épaissie** (`120 → 3120 u`,
+  (`src/game/asteroid.rs`) : un **champ uniforme** de rochers **gris**, posés sur
+  une **grille stratifiée jitterée** (secteurs d'angle × tranches d'altitude) —
+  pas d'amas. La recette d'amas (`96 × 10` + `320` solitaires) ne survit pas au
+  ×20 : il faudrait `1920` amas de ~`281 u` sur un anneau de `≈ 35 000 u`, soit
+  `15 ×` le tour complet. Le **total** est passé d'une ceinture pleine à une
+  piste : au niveau 0 il y a `ASTEROID_BASE_COUNT` (`6 400`) rochers gris, et
+  chaque niveau de la piste « Densite » en ajoute `ASTEROID_COUNT_PER_LEVEL`
+  (`2 400`), jusqu'au plafond `ASTEROID_COUNT` (`25 600`, `×20` le niveau
+  d'avant) qu'elle atteint à son niveau maximal. Le plafond est **resté** à
+  `25 600` quand la ceinture a été **épaissie** (`120 → 3120 u`,
   `3000 u` d'épaisseur) et les rochers **agrandis** (rayon `8 → 16 u`) : à
   compte constant et surface plus grande, *densité = compte ÷ aire* — la
   ceinture est un **volume** aéré, pas un disque dense. La grille garantit des
-  rochers **distincts** (cellule `≈ 70 u`, distance mini entre voisins `≈ 45 u`,
-  pour un diamètre de `32 u`) et le jeu casse la régularité. Il faut **deux** explosions pour les détruire (`2 PV` et
+  rochers **distincts** (cellule `≈ 70 u` au plafond, distance mini entre voisins
+  `≈ 45 u`, pour un diamètre de `32 u`) et le jeu casse la régularité. Un achat
+  de densité **reconstruit** le champ : les gris sont désinsérés puis ré-apparus
+  à leur nouvelle grille, les dorés (dont la bande ne dépend pas du plan) sont
+  conservés. Il faut **deux** explosions pour les détruire (`2 PV` et
   `1` dégât par explosion *à la base*, pas de respawn ; la piste « dégât
   grenade » peut les rendre one-shot) — une seule les projette
   (`ASTEROID_KNOCK_SPEED`) et les entaille, ce qui rend le recul lisible. Le
-  laser, lui, casse un rocher en **≈ 4 s** de contact continu (deux tranches de
-  jauge à `1` dégât). Ce sont des corps **dynamiques** (`RigidBody::Dynamic`,
+  laser, lui, casse un rocher en **≈ 2 s** de contact continu (deux tranches de
+  jauge à `1` dégât par tranche, en base). Ce sont des corps **dynamiques** (`RigidBody::Dynamic`,
   masse explicite lourde), mais
   **soumis à aucune gravité planétaire** : seul un `Orbiter` subit le champ, et ils
   n'en portent pas. Leur orbite est **pilotée** : `handle_asteroid_orbit` écrit une
@@ -152,25 +174,42 @@
   à `25 600` rochers, le pas fixe coûtait `≈ 11,5 ms` en moyenne et `≈ 17,1 ms`
   au pic (mesuré en release, banc headless), au-delà du budget d'une frame ; avec
   le streaming il tombe à `≈ 0,16 ms` en moyenne (`≈ 0,44 ms` au pic).
-- Une **économie de minerai** (`src/game/upgrade.rs`) : le joueur gagne **1
-  minerai** par astéroïde détruit (laser comme grenade), crédité une seule fois
-  sur la **transition** des PV vers zéro (deux explosions dans la même frame ne
-  comptent pas double). Le menu d'améliorations (`Tab`) dépense ce minerai sur
+- Un **second type de rocher**, le **doré** (`AsteroidKind::Gold`, même
+  module) : rayon `30` (`≈ 2 ×` un rocher normal), masse `∝ r²` (`≈ 3,5e5`),
+  **18 PV** (`3 ×` l'ancien, `≈ 18 s` de laser, ou `18` explosions à la base) et
+  une teinte **gris doré** (`GOLD_ASTEROID_COLOR`). Il vit dans sa **propre bande
+  d'altitude** (`3400–4400 u`, plafond `4700`), **distincte** de la ceinture
+  normale, avec **1 024** rochers (`×4`, pour compenser le farm) sur une grille
+  qui lui est propre (graines décalées). Le champ
+  (`AsteroidField`) porte les deux ceintures et le streaming les traite pareil ;
+  la carte continue, elle, de ne dessiner qu'un **anneau unique** (pas de
+  distinction visuelle au radar). C'est **la** source de la monnaie `Lingot`.
+- Une **économie à deux monnaies** (`src/game/upgrade.rs`) : le **minerai** (1
+  par rocher **normal** détruit) et le **lingot** (1 par rocher **doré**
+  détruit), chacun crédité une seule fois sur la **transition** des PV vers zéro
+  (deux explosions dans la même frame ne comptent pas double). Chaque nœud se
+  paie dans **une** monnaie (`SkillNode::currency`). Le menu d'améliorations
+  (`Tab`) dépense ces monnaies sur
   un **graphe de nœuds** (`SkillNode`) : la racine `Vaisseau` est possédée
-  d'office et **quatre** branches en partent — **dégât laser** (multiplie
-  `LASER_BREAK_PER_SECOND`, `+20 %` par niveau), **fuel jetpack** (capacité
-  `+25` par niveau), **oxygène** (capacité `+15 s` par niveau) et
-  **lance-grenades** (déblocage de l'arme, `1` niveau, coût
-  fixe `GRENADE_UNLOCK_COST = 3`). Le nœud **dégât grenade**
-  (`EXPLOSION_DAMAGE`, `+1` par niveau) est **verrouillé** tant que le
-  lance-grenades n'est pas débloqué : **tous** les prérequis d'un nœud doivent
-  avoir au moins `1` niveau (`prereqs_met`), et un achat refusé ne touche à
-  rien. Le `n`-ième niveau d'une piste illimitée coûte `n` minerais. La
-  progression vit **en mémoire** : pas de sauvegarde, un lancement neuf repart à
-  zéro.
-- L'**UI** (`src/game/ui.rs`) est la surface `bevy_ui` du projet : **deux**
-  compteurs texte en haut à gauche — « `Minerai : N` » et « `Oxygene : NN.N s` »
-  — et un **graphe de nœuds** plein écran. Les nœuds achetablent sont des **boutons** de la librairie maison
+  d'office et **neuf** pistes en pendent — **dégât laser** (`+1` dégât par
+  tranche et par niveau), **longueur laser** (`+100` par niveau), **largeur
+  laser** (`+4` par niveau), **percée laser** (`5` niveaux : niveau 1 en
+  traverse `1`, …, niveau 5 les traverse tous), **fuel jetpack** (capacité `+25`
+  par niveau), **oxygène** (capacité `+15 s` par niveau), **lance-grenades**
+  (déblocage de l'arme, `1` niveau, coût fixe `GRENADE_UNLOCK_COST = 3`
+  **lingots**, et `+1` dégât d'explosion fixe, `GRENADE_UNLOCK_DAMAGE_BONUS`),
+  **dégât grenade** (`EXPLOSION_DAMAGE`, `+1` par niveau), **cadence grenade**
+  (recharge `−6` pas / `−0,1 s` par niveau, plancher `0,2 s`, en **lingots**) et
+  **densité** (rochers gris, `+2 400` par niveau, en minerai). Le nœud **dégât
+  grenade** est **verrouillé** tant que le lance-grenades n'est pas débloqué :
+  **tous** les prérequis d'un nœud doivent avoir au moins `1` niveau
+  (`prereqs_met`), et un achat refusé ne touche à rien. Le `n`-ième niveau d'une
+  piste coûte `n` unités de **sa** monnaie — minerai partout, lingot pour le
+  déblocage et la cadence. La progression vit **en mémoire** : pas de
+  sauvegarde, un lancement neuf repart à zéro.
+- L'**UI** (`src/game/ui.rs`) est la surface `bevy_ui` du projet : **trois**
+  compteurs texte en haut à gauche — « `Minerai : N` », « `Oxygene : NN.N s` »
+  et « `Lingot : N` » — et un **graphe de nœuds** plein écran. Les nœuds achetablent sont des **boutons** de la librairie maison
   `src/ui/` (portée de `../texture-shader`, voir `docs/plan-boutons.md`) :
   survol lissé, squash à l'appui, pop à ressort, flash d'activation et
   **secousse de refus** quand le nœud est verrouillé, maxé ou trop cher
