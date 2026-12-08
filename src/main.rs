@@ -12,6 +12,7 @@ use crate::{
 #[cfg(feature = "bench")]
 mod bench;
 mod camera;
+mod canvas;
 pub mod game;
 mod input;
 mod physics;
@@ -26,10 +27,14 @@ fn main() {
     #[cfg(feature = "bench")]
     let bench_config = bench::BenchConfig::from_args(std::env::args());
 
+    // `ImagePlugin::default_nearest()` sur les **deux** branches : sans lui,
+    // l'upscale du canvas interpole et le pixel art devient flou.
     #[cfg(feature = "bench")]
-    let default_plugins = DefaultPlugins.set(bench::window_plugin());
+    let default_plugins = DefaultPlugins
+        .set(ImagePlugin::default_nearest())
+        .set(bench::window_plugin());
     #[cfg(not(feature = "bench"))]
-    let default_plugins = DefaultPlugins;
+    let default_plugins = DefaultPlugins.set(ImagePlugin::default_nearest());
 
     let mut app = App::new();
     app.add_plugins((
@@ -39,6 +44,7 @@ fn main() {
             show_debug_gizmo: false,
         },
         GameCameraPlugin,
+        canvas::CanvasPlugin,
         GamePlugin,
     ))
     // `Time<Fixed>` est réglé sur `FIXED_DT` par `PhysicsPlugin` : un tick
@@ -83,6 +89,9 @@ mod tests {
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
             .init_asset::<bevy_hanabi::EffectAsset>()
+            // `CanvasPlugin::setup_scene_image` crée une `Image` cible de rendu
+            // dès `PreStartup` : le type doit être initialisé sans rendu.
+            .init_asset::<Image>()
             // `UiPlugin::load_font` charge un `Font` : le type doit être
             // initialisé même si aucun `TextPlugin` (donc aucun loader `.ttf`)
             // n'est présent en headless.
@@ -91,6 +100,7 @@ mod tests {
                 show_debug_gizmo: false,
             })
             .add_plugins(GameCameraPlugin)
+            .add_plugins(canvas::CanvasPlugin)
             .add_plugins(GamePlugin)
             // `UiPlugin` installe `SfxPlugin`, qui ajoute
             // `play_queued_audio_system` : ce système exige les ressources
@@ -133,6 +143,98 @@ mod tests {
         app.update();
         fixed_step(&mut app);
         app.update();
+    }
+
+    /// Le montage du canvas pixel-perfect, prouvé sans fenêtre.
+    ///
+    /// Un agent ne valide jamais un rendu à l'œil (`AGENTS.md`) : ce test est la
+    /// preuve **lisible** que le monde rend dans une image basse résolution, que
+    /// la caméra écran — et elle seule — porte l'UI, et que la caméra monde est
+    /// bien à `PIXEL_SCALE` unités par pixel du canvas.
+    #[test]
+    fn canvas_is_a_low_resolution_render_target() {
+        use crate::canvas::{PIXEL_SCALE, SCREEN_LAYER, ScreenCamera};
+        use crate::camera::GameCamera;
+        use bevy::{
+            camera::{RenderTarget, visibility::RenderLayers},
+            ui::IsDefaultUiCamera,
+        };
+
+        let mut app = headless_app();
+        // Plan réduit : on ne teste pas la ceinture ici.
+        app.insert_resource(crate::game::AsteroidSpawnPlan::from_total(64));
+        app.update();
+
+        // Une seule caméra écran, sur la couche dédiée, et c'est elle qui cible
+        // l'UI (sinon le HUD rendrait dans le canvas, illisible).
+        let screen_cameras = app
+            .world_mut()
+            .query_filtered::<Entity, With<ScreenCamera>>()
+            .iter(app.world())
+            .collect::<Vec<_>>();
+        assert_eq!(screen_cameras.len(), 1, "exactement une caméra écran");
+        let screen = screen_cameras[0];
+        assert!(
+            app.world().get::<IsDefaultUiCamera>(screen).is_some(),
+            "la caméra écran doit porter l'UI"
+        );
+        assert_eq!(app.world().get::<RenderLayers>(screen), Some(&SCREEN_LAYER));
+
+        // La caméra de jeu rend dans une image, pas la fenêtre, sans antialiasing
+        // multi-échantillons (sinon les bords de pixel seraient lissés), et à
+        // l'échelle monde par pixel du canvas.
+        let world_camera = app
+            .world_mut()
+            .query_filtered::<Entity, With<GameCamera>>()
+            .single(app.world())
+            .expect("la caméra de jeu doit exister");
+        assert!(matches!(
+            app.world().get::<RenderTarget>(world_camera),
+            Some(RenderTarget::Image(_))
+        ));
+        assert_eq!(
+            app.world().get::<Msaa>(world_camera),
+            Some(&Msaa::Off)
+        );
+        let Projection::Orthographic(ortho) = app
+            .world()
+            .get::<Projection>(world_camera)
+            .expect("la caméra monde doit avoir une projection")
+        else {
+            panic!("projection orthographique attendue");
+        };
+        assert_eq!(ortho.scale, PIXEL_SCALE);
+
+        // Le canvas est le seul `Sprite` du jeu, sur la couche écran : la caméra
+        // monde (couche 0 par défaut) ne le rend pas, donc pas de double rendu.
+        let sprites = app
+            .world_mut()
+            .query_filtered::<&RenderLayers, With<Sprite>>()
+            .iter(app.world())
+            .collect::<Vec<_>>();
+        assert_eq!(sprites.len(), 1, "le canvas doit être le seul sprite");
+        assert_eq!(sprites[0], &SCREEN_LAYER);
+
+        // Invariant anti-crash : Bevy cache la texture de profondeur par
+        // `camera.target` (`bevy_core_pipeline::core_2d`), donc toutes les
+        // caméras qui visent **la fenêtre** doivent partager le même `Msaa`.
+        // Un `Msaa::Off` sur la caméra écran face aux radars en `Sample4` a
+        // déjà fait tomber le rendu (incompatibilité de nombre d'échantillons).
+        let mut window_msaa: Option<Msaa> = None;
+        let mut cameras = app.world_mut().query::<(&Msaa, &RenderTarget)>();
+        for (msaa, target) in cameras.iter(app.world()) {
+            if matches!(target, RenderTarget::Image(_)) {
+                continue;
+            }
+            match window_msaa {
+                None => window_msaa = Some(*msaa),
+                Some(existing) => assert_eq!(
+                    existing, *msaa,
+                    "les caméras qui visent la fenêtre doivent partager le même Msaa"
+                ),
+            }
+        }
+        assert!(window_msaa.is_some(), "au moins une caméra vise la fenêtre");
     }
 
     /// Banc **headless** : coût du **pas fixe** selon le nombre de rochers.

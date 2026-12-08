@@ -1,6 +1,6 @@
-use bevy::prelude::*;
+use bevy::{camera::RenderTarget, prelude::*};
 
-use crate::game::player::Player;
+use crate::{canvas::{PIXEL_SCALE, SceneImage}, game::player::Player};
 
 pub struct GameCameraPlugin;
 
@@ -18,29 +18,33 @@ impl Plugin for GameCameraPlugin {
     }
 }
 
-fn spawn_camera(mut commands: Commands) {
+/// Caméra **monde** : elle rend le monde dans l'image basse résolution du
+/// canvas (`canvas::SceneImage`) au lieu de la fenêtre, à `PIXEL_SCALE` unités
+/// monde par pixel du canvas. C'est `canvas::ScreenCamera` qui l'affiche
+/// agrandi et porte l'UI.
+fn spawn_camera(mut commands: Commands, scene: Res<SceneImage>) {
     let mut projection = OrthographicProjection::default_2d();
-    projection.scale = 1.;
+    projection.scale = PIXEL_SCALE;
     commands.spawn((
         Camera2d,
         Camera {
+            // En dessous de la caméra écran (`0`), de la minimap (`1`) et de la
+            // carte (`2`). Sans importance stricte — elle rend dans une image,
+            // pas la fenêtre — mais lève toute ambiguïté d'ordre.
+            order: -2,
             // Fond uni sombre, à la place de l'ancien fond image.
             clear_color: Color::srgb(0.05, 0.06, 0.09).into(),
             ..default()
         },
         Projection::Orthographic(projection),
-        Msaa::Sample4,
+        // La cible de rendu basse résolution : le pixel art se fait ici.
+        RenderTarget::Image(scene.0.clone().into()),
+        // Obligatoire pour un rendu net : l'antialiasing multi-échantillons
+        // lisserait les bords de pixel.
+        Msaa::Off,
         Transform::from_xyz(0., 0., 0.),
         FollowEntity(None),
         GameCamera,
-        // Cible de l'UI (`bevy_ui`). Sans ce marqueur, `bevy_ui` choisit la
-        // caméra d'ordre le plus haut — ici la minimap (`order 1`), puis la
-        // carte (`order 2`) — et le HUD s'afficherait **dans le viewport de la
-        // minimap**. Le menu n'est ouvert que si la carte est fermée, et la
-        // caméra de jeu n'est éteinte que par la carte (voir
-        // `map::sync_overlay_cameras`), donc l'UI est toujours visible quand on
-        // la veut.
-        IsDefaultUiCamera,
     ));
 }
 

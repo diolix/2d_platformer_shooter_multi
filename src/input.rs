@@ -11,6 +11,7 @@ use bevy::{prelude::*, window::PrimaryWindow};
 
 use crate::{
     camera::GameCamera,
+    canvas::{CANVAS_SIZE, ScreenCamera},
     game::{map::MapState, ui::UpgradeMenuState},
 };
 
@@ -29,8 +30,24 @@ pub struct Input {
 #[derive(Debug, Default, Resource, Deref, DerefMut)]
 pub struct LocalInput(pub Input);
 
+/// Position d'un point du plan du canvas (repère **écran**, centré, `y` vers le
+/// haut) en pixels **image** (coin haut-gauche, `y` vers le bas).
+///
+/// Le sprite du canvas est posé à l'origine sur la caméra écran, un pixel image
+/// par unité écran : le centre du canvas est donc `(0, 0)` et son coin
+/// haut-gauche `(−160, +90)`. Cette conversion est ce qui rend les coordonnées
+/// exploitables par [`Camera::viewport_to_world_2d`] de la caméra **monde**,
+/// dont la cible fait justement `320×180` (elle ne connaît pas la fenêtre).
+fn canvas_local_to_image(local: Vec2) -> Vec2 {
+    Vec2::new(
+        local.x + CANVAS_SIZE.x as f32 * 0.5,
+        CANVAS_SIZE.y as f32 * 0.5 - local.y,
+    )
+}
+
 pub fn update_local_input(
-    q_cam: Single<(&Camera, &GlobalTransform), With<GameCamera>>,
+    q_game_cam: Single<(&Camera, &GlobalTransform), With<GameCamera>>,
+    q_screen_cam: Single<(&Camera, &GlobalTransform), With<ScreenCamera>>,
     q_window: Single<&Window, With<PrimaryWindow>>,
     key_input_res: Res<ButtonInput<KeyCode>>,
     mouse_input_res: Res<ButtonInput<MouseButton>>,
@@ -40,8 +57,20 @@ pub fn update_local_input(
 ) {
     let cursor_pos = match q_window.cursor_position() {
         Some(cursor_viewport) => {
-            let (cam, cam_t) = q_cam.into_inner();
-            cam.viewport_to_world_2d(cam_t, cursor_viewport)
+            // La souris est mesurée en pixels de **fenêtre** : seule la caméra
+            // écran sait les lire. `viewport_to_world_2d` y donne la position
+            // sur le plan du canvas (coordonnées écran centrées), que l'on
+            // ramène en pixels image avant d'interroger la caméra **monde**.
+            // Sans ce détour, la caméra monde (cible `320×180`) interprétait
+            // les pixels de fenêtre comme des pixels de canvas : la visée
+            // partait du coin de l'écran.
+            let (screen_cam, screen_t) = q_screen_cam.into_inner();
+            let canvas_local = screen_cam
+                .viewport_to_world_2d(screen_t, cursor_viewport)
+                .unwrap_or(Vec2::ZERO);
+            let (game_cam, game_t) = q_game_cam.into_inner();
+            game_cam
+                .viewport_to_world_2d(game_t, canvas_local_to_image(canvas_local))
                 .unwrap_or(Vec2::ZERO)
         }
         None => Vec2::ZERO,
@@ -82,4 +111,29 @@ pub fn create_input_for_local_player(
     input.mouse_pos = mouse_pos;
 
     input
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// La conversion écran → image du canvas place bien le centre et les coins.
+    ///
+    /// C'est la pièce qui, cassée, faisait viser depuis le coin de l'écran : le
+    /// curseur de la fenêtre était lu comme un pixel de canvas.
+    #[test]
+    fn canvas_local_to_image_maps_the_corners() {
+        // Centre du canvas.
+        assert_eq!(canvas_local_to_image(Vec2::ZERO), Vec2::new(160., 90.));
+        // Coin haut-gauche en repère écran (`y` vers le haut).
+        assert_eq!(
+            canvas_local_to_image(Vec2::new(-160., 90.)),
+            Vec2::new(0., 0.)
+        );
+        // Coin bas-droit.
+        assert_eq!(
+            canvas_local_to_image(Vec2::new(160., -90.)),
+            Vec2::new(320., 180.)
+        );
+    }
 }

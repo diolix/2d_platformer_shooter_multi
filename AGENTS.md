@@ -229,9 +229,24 @@
   planète) et, comme la carte, **verrouille les commandes** tant qu'il est ouvert
   (le monde continue de tourner). Il **n'existe que ouvert** (créé à `Tab`,
   désinséré à la fermeture), donc ses nœuds ne captent jamais un clic de tir ;
-  les compteurs, eux, sont `Pickable::IGNORE`. La caméra de jeu porte
-  `IsDefaultUiCamera` : sans ce marqueur, `bevy_ui` cible la caméra d'ordre le
-  plus haut — la minimap — et le HUD s'afficherait dans son viewport.
+  les compteurs, eux, sont `Pickable::IGNORE`. C'est la **caméra écran**
+  (`canvas::ScreenCamera`) qui porte `IsDefaultUiCamera` : l'UI rend en
+  résolution native, au-dessus du canvas. Sans ce marqueur, `bevy_ui` cible la
+  caméra d'ordre le plus haut — la minimap — et le HUD s'afficherait dans son
+  viewport.
+- Le monde est rendu **pixel-perfect** (`src/canvas.rs`, cœur du socle de
+  `../texture-shader`) : la caméra de jeu est la caméra **monde**, elle rend
+  dans une image `320×180` (`RenderTarget::Image`, `Msaa::Off`) à
+  `PIXEL_SCALE = 4` unités monde par pixel du canvas — le champ reste
+  `≈1280×720 u`, le joueur fait `10×20` pixels. La caméra écran affiche cette
+  image agrandie d'un **facteur entier** (`integer_scale`,
+  `Projection.scale = 1/scale`) et porte l'UI ; `ImagePlugin::default_nearest()`
+  est posé pour que l'upscale ne soit pas flou. Aucun étage de composition ni
+  shader : le cœur seul suffit à pixeliser. Le HUD, la minimap et la carte `M`
+  restent en **résolution native** ; seule la scène est pixelisée. La carte
+  masque toujours le HUD (la caméra écran est éteinte avec la caméra monde sur
+  `M`, voir `map::sync_overlay_cameras`). Les bandes noires du letterbox sur
+  une fenêtre non multiple de `320×180` sont assumées.
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
 - **Un seul fichier d'asset** : la police
