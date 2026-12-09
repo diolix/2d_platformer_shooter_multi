@@ -391,12 +391,15 @@ mod tests {
     /// Même montage que `vfx_app`, plus le nécessaire au flash : le stock de
     /// `ColorMaterial` et les meshes/matériaux de `Visuals`.
     fn flash_app() -> App {
+        use crate::game::planet::PlanetMaterial;
+
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(AssetPlugin::default())
             .init_asset::<Mesh>()
             .init_asset::<EffectAsset>()
             .init_asset::<ColorMaterial>()
+            .init_asset::<PlanetMaterial>()
             .init_resource::<Visuals>()
             .add_plugins(MiningVfxPlugin);
         app

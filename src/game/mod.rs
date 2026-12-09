@@ -8,12 +8,13 @@ use crate::game::{
     map::MapPlugin,
     mining_vfx::MiningVfxPlugin,
     oxygen::OxygenPlugin,
+    planet::PlanetPlugin,
     player::{PLAYER_RADIUS, PlayerPlugin, SpawnPlayer},
     projectile::ProjectilePlugin,
     ship::{SHIP_DOCK, ShipPlugin},
     ui::UpgradeUiPlugin,
     upgrade::UpgradePlugin,
-    visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
+    visuals::{PLANET_BASE_RADIUS, Visuals},
     weapon::WeaponPlugin,
 };
 use crate::ui::UiPlugin;
@@ -24,6 +25,7 @@ mod gravity;
 pub mod map;
 mod mining_vfx;
 mod oxygen;
+pub mod planet;
 pub mod player;
 mod projectile;
 pub mod ship;
@@ -46,6 +48,9 @@ impl Plugin for GamePlugin {
             ExplosionPlugin,
             MiningVfxPlugin,
             ProjectilePlugin,
+            // Le sol de la planète (fragment `assets/shaders/planet.wesl`) :
+            // doit passer **avant** `Visuals`, qui lit `Assets<PlanetMaterial>`.
+            PlanetPlugin,
             PlayerPlugin,
             AsteroidPlugin,
             MapPlugin,
@@ -148,7 +153,6 @@ fn setup_level(mut commands: Commands, asteroid_plan: Res<AsteroidSpawnPlan>) {
         gravity_intensity: 2025000.,
         pos: PLANET_CENTER,
         distance_modifier: 0.,
-        color: PLANET_COLOR,
     });
 
     // Astéroïdes destructibles autour de la planète (game::asteroid). Le champ
@@ -165,15 +169,9 @@ struct SpawnPlanet {
     gravity_intensity: f32,
     pos: Vec2,
     distance_modifier: f32,
-    color: Color,
 }
 
-fn on_spawn_planet(
-    event: On<SpawnPlanet>,
-    mut commands: Commands,
-    visuals: Res<Visuals>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-) {
+fn on_spawn_planet(event: On<SpawnPlanet>, mut commands: Commands, visuals: Res<Visuals>) {
     info!("spawn planet");
     commands.spawn((
         Name::new(event.planet_name.clone()),
@@ -183,7 +181,9 @@ fn on_spawn_planet(
             ..default()
         },
         Mesh2d(visuals.planet_mesh.clone()),
-        MeshMaterial2d(materials.add(ColorMaterial::from(event.color))),
+        // Texture procédurale lunaire, partagée avec le disque de la carte `M`
+        // (`game::map::spawn_map_planet`).
+        MeshMaterial2d(visuals.planet_material.clone()),
         Orbit {
             force_intensity: event.gravity_intensity,
             distance_modifier: event.distance_modifier,

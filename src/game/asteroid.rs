@@ -1956,6 +1956,7 @@ mod tests {
     /// App headless du **streaming** : le champ, un joueur posé sur la
     /// ceinture, et les assets de spawn.
     fn streaming_test_app(total: usize) -> App {
+        use crate::game::planet::PlanetMaterial;
         use bevy::asset::AssetPlugin;
 
         let mut app = App::new();
@@ -1963,6 +1964,7 @@ mod tests {
             .add_plugins(AssetPlugin::default())
             .init_asset::<Mesh>()
             .init_asset::<ColorMaterial>()
+            .init_asset::<PlanetMaterial>()
             .init_resource::<Visuals>()
             .add_plugins(PhysicsPlugin {
                 show_debug_gizmo: false,

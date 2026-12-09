@@ -54,7 +54,7 @@ use crate::{
         asteroid::{ASTEROID_STREAM_RADIUS, AsteroidField, AsteroidKind},
         player::Player,
         ship::{PlayerLocation, SHIP_CENTER},
-        visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
+        visuals::{PLANET_BASE_RADIUS, Visuals},
     },
     profile::LocalPlayerProfile,
 };
@@ -300,14 +300,12 @@ fn spawn_map_camera(mut commands: Commands) {
 
 /// Disque de la planète sur la carte plein écran, à la même échelle que dans le
 /// monde.
-fn spawn_map_planet(
-    mut commands: Commands,
-    visuals: Res<Visuals>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-) {
+fn spawn_map_planet(mut commands: Commands, visuals: Res<Visuals>) {
     commands.spawn((
         Mesh2d(visuals.planet_mesh.clone()),
-        MeshMaterial2d(materials.add(ColorMaterial::from(PLANET_COLOR))),
+        // Même matériau que le sol du monde : la carte `M` montre la tuile de
+        // sol, pas un aplat.
+        MeshMaterial2d(visuals.planet_material.clone()),
         RenderLayers::layer(MAP_LAYER),
         Transform {
             translation: vec3(0., 0., 0.),
@@ -766,6 +764,7 @@ fn minimap_viewport(physical_width: u32, physical_height: u32, scale_factor: f32
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::planet::PlanetMaterial;
 
     /// La verticale locale pointe à l'opposé de la planète, et vaut `+Y` hors
     /// de tout (vaisseau, origine).
@@ -1017,6 +1016,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .insert_resource(Assets::<Mesh>::default())
             .insert_resource(Assets::<ColorMaterial>::default())
+            .insert_resource(Assets::<PlanetMaterial>::default())
             .init_resource::<Visuals>()
             .insert_resource(AsteroidField::new(
                 crate::game::AsteroidSpawnPlan::default(),
