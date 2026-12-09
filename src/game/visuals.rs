@@ -55,6 +55,14 @@ pub const LASER_COLOR: Color = Color::srgb(0.95, 0.25, 0.25);
 /// l'œil (côtés plus nombreux = écart plus faible).
 const ASTEROID_SIDES: u32 = 7;
 
+/// Nombre de sommets du maillage du disque de la planète.
+///
+/// `Circle` n'a pas de sommets : `CircleMeshBuilder` le tesselle, à `32` par
+/// défaut. À `32`, un rayon de `PLANET_BASE_RADIUS` (×`PLANET_SCALE`) laisse
+/// des coins visibles à l'écran ; `256` rend l'écart au cercle sous le pixel du
+/// canvas (`≈ 0,1 px`). Voir `docs/plan-planete-ronde.md`.
+const PLANET_SIDES: u32 = 256;
+
 /// Teinte de la planète unique du niveau (`game::setup_level`).
 pub const PLANET_COLOR: Color = Color::srgb(0.35, 0.45, 0.65);
 
@@ -101,7 +109,12 @@ impl FromWorld for Visuals {
             let mut meshes = world.resource_mut::<Assets<Mesh>>();
             (
                 meshes.add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT)),
-                meshes.add(Circle::new(PLANET_BASE_RADIUS)),
+                meshes.add(
+                    Circle::new(PLANET_BASE_RADIUS)
+                        .mesh()
+                        .resolution(PLANET_SIDES)
+                        .build(),
+                ),
                 meshes.add(Circle::new(PROJECTILE_RADIUS)),
                 meshes.add(RegularPolygon::new(ASTEROID_RADIUS, ASTEROID_SIDES)),
                 meshes.add(RegularPolygon::new(GOLD_ASTEROID_RADIUS, ASTEROID_SIDES)),
