@@ -1,4 +1,4 @@
-use bevy::{camera::RenderTarget, prelude::*};
+use bevy::{camera::{ClearColorConfig, RenderTarget}, prelude::*};
 
 use crate::{canvas::{PIXEL_SCALE, SceneImage}, game::player::Player};
 
@@ -32,8 +32,12 @@ fn spawn_camera(mut commands: Commands, scene: Res<SceneImage>) {
             // carte (`2`). Sans importance stricte — elle rend dans une image,
             // pas la fenêtre — mais lève toute ambiguïté d'ordre.
             order: -2,
-            // Fond uni sombre, à la place de l'ancien fond image.
-            clear_color: Color::srgb(0.05, 0.06, 0.09).into(),
+            // **Aucun** clear : le fond est écrit par la caméra de fond
+            // (`background::BackgroundCamera`, ordre `-3`), qui vise la **même**
+            // `SceneImage`. En Bevy 0.20, la première caméra de la cible écrit en
+            // remplacement et les suivantes alpha-blendent par-dessus ; clearer ici
+            // effacerait le fond à chaque frame.
+            clear_color: ClearColorConfig::None,
             ..default()
         },
         Projection::Orthographic(projection),

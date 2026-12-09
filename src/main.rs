@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy_hanabi::HanabiPlugin;
 
 use crate::{
+    background::BackgroundPlugin,
     camera::GameCameraPlugin,
     game::GamePlugin,
     input::{LocalInput, update_local_input},
@@ -11,6 +12,7 @@ use crate::{
 
 #[cfg(feature = "bench")]
 mod bench;
+mod background;
 mod camera;
 mod canvas;
 pub mod game;
@@ -45,6 +47,7 @@ fn main() {
         },
         GameCameraPlugin,
         canvas::CanvasPlugin,
+        BackgroundPlugin,
         GamePlugin,
     ))
     // `Time<Fixed>` est réglé sur `FIXED_DT` par `PhysicsPlugin` : un tick
@@ -101,6 +104,7 @@ mod tests {
             })
             .add_plugins(GameCameraPlugin)
             .add_plugins(canvas::CanvasPlugin)
+            .add_plugins(crate::background::BackgroundPlugin)
             .add_plugins(GamePlugin)
             // `UiPlugin` installe `SfxPlugin`, qui ajoute
             // `play_queued_audio_system` : ce système exige les ressources
@@ -205,15 +209,20 @@ mod tests {
         };
         assert_eq!(ortho.scale, PIXEL_SCALE);
 
-        // Le canvas est le seul `Sprite` du jeu, sur la couche écran : la caméra
-        // monde (couche 0 par défaut) ne le rend pas, donc pas de double rendu.
+        // Aucun sprite sur la couche monde (`0`) : la scène est purement mesh.
+        // Le canvas (`3`) et le fond (`4`) sont les seuls sprites, chacun sur sa
+        // couche dédiée ; la caméra monde (couche 0 par défaut) ne les rend pas.
         let sprites = app
             .world_mut()
             .query_filtered::<&RenderLayers, With<Sprite>>()
             .iter(app.world())
             .collect::<Vec<_>>();
-        assert_eq!(sprites.len(), 1, "le canvas doit être le seul sprite");
-        assert_eq!(sprites[0], &SCREEN_LAYER);
+        assert_eq!(sprites.len(), 2, "le canvas et le fond sont les seuls sprites");
+        assert!(sprites.contains(&&SCREEN_LAYER), "le canvas est sur la couche écran");
+        assert!(
+            sprites.contains(&&crate::background::BACKGROUND_LAYER),
+            "le fond est sur sa couche dédiée"
+        );
 
         // Invariant anti-crash : Bevy cache la texture de profondeur par
         // `camera.target` (`bevy_core_pipeline::core_2d`), donc toutes les
@@ -235,6 +244,85 @@ mod tests {
             }
         }
         assert!(window_msaa.is_some(), "au moins une caméra vise la fenêtre");
+    }
+
+    /// Le fond nébuleuse est un **invariant de montage**, prouvé sans œil.
+    ///
+    /// Ce test fixe les trois choses qu'un rendu casserait en silence : (1) la
+    /// caméra de fond est sous la caméra monde et écrit la même `SceneImage`,
+    /// (2) la caméra monde **n'efface plus** sa cible — sinon elle efface le fond
+    /// (cf. `game::map` sur le remplacement/alpha-blend de Bevy 0.20), et (3) le
+    /// sprite de fond couvre la vue exacte, sans déformation.
+    #[test]
+    fn background_is_a_parallax_camera_under_the_world_camera() {
+        use crate::{
+            background::{BACKGROUND_LAYER, BackgroundCamera},
+            camera::GameCamera,
+        };
+        use bevy::camera::{ClearColorConfig, RenderTarget, visibility::RenderLayers};
+
+        let mut app = headless_app();
+        // Plan réduit : on ne teste pas la ceinture ici.
+        app.insert_resource(crate::game::AsteroidSpawnPlan::from_total(64));
+        app.update();
+
+        let world_camera = app
+            .world_mut()
+            .query_filtered::<Entity, With<GameCamera>>()
+            .single(app.world())
+            .expect("la caméra de jeu doit exister");
+        let world_order = app
+            .world()
+            .get::<Camera>(world_camera)
+            .expect("la caméra monde doit porter `Camera`")
+            .order;
+
+        // La caméra monde n'efface plus : c'est la caméra de fond (plus basse)
+        // qui écrit en remplacement, après quoi la monde alpha-blend par-dessus.
+        assert!(
+            matches!(
+                app.world().get::<Camera>(world_camera).unwrap().clear_color,
+                ClearColorConfig::None
+            ),
+            "la caméra monde ne doit pas effacer le fond"
+        );
+
+        let background_camera = app
+            .world_mut()
+            .query_filtered::<Entity, With<BackgroundCamera>>()
+            .single(app.world())
+            .expect("la caméra de fond doit exister");
+        let camera = app.world().get::<Camera>(background_camera).unwrap();
+        assert!(
+            camera.order < world_order,
+            "le fond ({}) doit passer avant la caméra monde ({world_order})",
+            camera.order
+        );
+        assert!(
+            !matches!(camera.clear_color, ClearColorConfig::None),
+            "la caméra de fond doit effacer sa cible (sinon elle ne remplit rien)"
+        );
+        assert!(matches!(
+            app.world().get::<RenderTarget>(background_camera),
+            Some(RenderTarget::Image(_))
+        ));
+        // Même cible `Image` que la caméra monde → même `Msaa` obligatoire.
+        assert_eq!(app.world().get::<Msaa>(background_camera), Some(&Msaa::Off));
+        assert_eq!(
+            app.world().get::<RenderLayers>(background_camera),
+            Some(&BACKGROUND_LAYER)
+        );
+
+        // Le sprite de fond couvre la vue **avec marge** pour la parallaxe
+        // (rotation + translation, `background::sprite_size`), au rapport 16:9.
+        let mut query = app
+            .world_mut()
+            .query_filtered::<(&Sprite, &RenderLayers), ()>();
+        let fond = query
+            .iter(app.world())
+            .find(|(_, layers)| **layers == BACKGROUND_LAYER)
+            .expect("le sprite de fond doit exister (l'asset est présent)");
+        assert_eq!(fond.0.custom_size, Some(crate::background::sprite_size()));
     }
 
     /// Banc **headless** : coût du **pas fixe** selon le nombre de rochers.

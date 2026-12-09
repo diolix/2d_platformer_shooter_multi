@@ -42,9 +42,10 @@ bench = []
 #   - `ui`   -> ui_api + ui_bevy_render (bevy_ui, bevy_text, bevy_input_focus)
 #   - `audio`-> bevy_audio + vorbis (décodeur .ogg)
 #
-# Les formats d'image en plus de `png` (impliqué par `2d`) sont déclarés bien
-# que le jeu ne charge plus aucune image : c'est le prix assumé du cache partagé
-# avec `merchant-rpg`.
+# Les formats d'image en plus de `png` (impliqué par `2d`, et suffisant pour le
+# fond nébuleuse `assets/textures/nebula.png`, `src/background.rs`) sont
+# conservés par cohérence de features avec `merchant-rpg` : c'est le prix assumé
+# du cache de build partagé, plus un besoin du jeu.
 [dependencies.bevy]
 version = "0.20.1"
 default-features = false

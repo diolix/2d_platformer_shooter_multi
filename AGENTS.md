@@ -253,12 +253,37 @@
   restent en **résolution native** ; seule la scène est pixelisée. La carte
   masque toujours le HUD (la caméra écran est éteinte avec la caméra monde sur
   `M`, voir `map::sync_overlay_cameras`). Les bandes noires du letterbox sur
-  une fenêtre non multiple de `320×180` sont assumées.
+  une fenêtre non multiple de `640×360` sont assumées. Un **fond nébuleuse**
+  (`src/background.rs`) est écrit **dans** cette image par une caméra dédiée
+  (`order -3`, couche `4`) : elle reprend la **transformation** de la caméra
+  monde multipliée par `BACKGROUND_PARALLAX = 0,05` — **position et rotation**.
+  Le fond suit le joueur à `5 %`, donc défile **plus lentement** que le monde
+  (déplacement comme orbite), avec un défilement **continu et lisse** (c'est la
+  position qui compte, pas la vitesse : aucun à-coup sur un pic de vitesse, un
+  saut ou une montée). Le décalage de translation est borné à
+  `BACKGROUND_MOVE_MAX = 300 u` ; le sprite de fond est **tuilé**
+  (`SpriteImageMode::Tiled`, `BACKGROUND_TILE_STRETCH = 1,25`) : l'image
+  **seamless** se répète, ce qui supprime la contrainte de couverture et
+  **débloque le zoom du fond** (tuile `640×640 u`, ~`2×1,1` par écran).
+  Le quad reste dimensionné pour couvrir
+  la vue à tout angle et tout décalage (`≈3580×2014 u`, rapport `16:9`
+  conservé), mais la taille apparente du motif ne dépend plus de lui.
+  L'angle est **accumulé en continu** (`shortest_angle_delta`, déroulage du
+  repli `±π` de `to_euler`) : sans cela `0,05 · angle` saute de `18°`
+  (`0,05 · 2π`) au passage du repli — bug observé en jeu. La
+  caméra monde
+  passe pour cela en `ClearColorConfig::None`, sinon elle efface
+  le fond (Bevy 0.20 écrit la **première** caméra d'une cible en remplacement,
+  les suivantes en alpha-blend — cf. `game::map`). C'est du **jeu livré**, pas
+  du bac à sable.
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
   (`LocalPlayerProfile`) : c'est un jeu solo.
-- **Un seul fichier d'asset** : la police
-  `assets/fonts/NotoSansMono-Regular.ttf` de l'UI. Tous les autres visuels sont
-  des placeholders procéduraux (`Mesh2d` + `MeshMaterial2d<ColorMaterial>`,
+- **Deux fichiers d'asset** : la police
+  `assets/fonts/NotoSansMono-Regular.ttf` de l'UI, et le **fond nébuleuse**
+  `assets/textures/nebula.png` (`512×512`, **seamless**, chargé en
+  `ImageSampler::linear()` pour ce seul
+  fond, le reste du jeu restant en `nearest`). Tous les autres visuels sont des
+  placeholders procéduraux (`Mesh2d` + `MeshMaterial2d<ColorMaterial>`,
   `src/game/visuals.rs`) ; il n'y a **aucun fichier audio** (les SFX de bouton
   sont synthétisés en mémoire par `src/ui/sfx.rs`).
 
