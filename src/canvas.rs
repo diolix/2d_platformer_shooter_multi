@@ -1,13 +1,14 @@
 //! Canvas pixel-perfect : le monde rend dans une image basse résolution
-//! (`320×180`), une caméra écran l'agrandit d'un facteur **entier** et porte
+//! (`640×360`), une caméra écran l'agrandit d'un facteur **entier** et porte
 //! l'UI native.
 //!
 //! C'est le **cœur** du socle de `../texture-shader` (`src/canvas.rs`), sans
 //! l'étage de composition A/C ni son shader : le jeu n'en a pas besoin pour
-//! pixeliser, et on garde « un seul fichier d'asset » (la police).
+//! pixeliser, et on garde la police comme seul **asset d'UI** (le fond est une
+//! image à part, `src/background.rs`).
 //!
 //! ```text
-//! caméra monde (ordre −2, couche 0) → Image A (320×180, sRGB)
+//! caméra monde (ordre −2, couche 0) → Image A (640×360, sRGB)
 //! caméra écran (ordre  0, couche 3) → fenêtre : upscale entier de A + UI
 //! ```
 //!
@@ -29,15 +30,15 @@ use bevy::{
 /// Résolution logique du canvas, en pixels.
 ///
 /// Décision figée : `1280×720` (taille de fenêtre par défaut de Bevy) donne un
-/// facteur d'agrandissement entier de `4`, donc un remplissage exact.
-pub const CANVAS_SIZE: UVec2 = UVec2::new(320, 180);
+/// facteur d'agrandissement entier de `2`, donc un remplissage exact.
+pub const CANVAS_SIZE: UVec2 = UVec2::new(640, 360);
 
 /// Unités monde par pixel du canvas pour la caméra de jeu.
 ///
-/// À `4`, la caméra monde voit `320 × 4 = 1280 u` de large : le champ actuel du
-/// jeu (qui voyait `1 u` par pixel logique), mais rendu dans une image 320×180.
-/// Le joueur (`40×80 u`) fait donc `10×20` pixels de canvas.
-pub const PIXEL_SCALE: f32 = 4.;
+/// À `2`, la caméra monde voit `640 × 2 = 1280 u` de large : le champ actuel du
+/// jeu (qui voyait `1 u` par pixel logique), mais rendu dans une image 640×360.
+/// Le joueur (`40×80 u`) fait donc `20×40` pixels de canvas.
+pub const PIXEL_SCALE: f32 = 2.;
 
 /// Couche de rendu du canvas, réservée à la caméra écran et à son sprite.
 ///
@@ -109,7 +110,7 @@ fn spawn_screen_camera(mut commands: Commands, scene: Res<SceneImage>) {
         // (`bevy_core_pipeline::core_2d::prepare_core_2d_depth_textures`), donc
         // toutes les caméras qui visent **la fenêtre** doivent s'accorder sur
         // le nombre d'échantillons, sinon la passe casse (validation wgpu). Le
-        // pixel art, lui, se joue dans l'image 320×180 de la caméra monde, qui
+        // pixel art, lui, se joue dans l'image 640×360 de la caméra monde, qui
         // a sa cible propre et reste en `Msaa::Off`.
         Msaa::Sample4,
         // Sans ce marqueur, `bevy_ui` cible la caméra d'ordre le plus haut
@@ -125,7 +126,7 @@ fn spawn_screen_camera(mut commands: Commands, scene: Res<SceneImage>) {
 }
 
 /// Agrandit le canvas d'un facteur entier : `scale` de la projection
-/// orthographique = `1 / floor(min(w/320, h/180))`. Le canvas reste centré, les
+/// orthographique = `1 / floor(min(w/640, h/360))`. Le canvas reste centré, les
 /// bandes non couvertes laissent voir le fond noir de la caméra écran.
 fn fit_canvas(
     window: Query<&Window, With<PrimaryWindow>>,
@@ -164,10 +165,10 @@ mod tests {
     /// L'agrandissement est toujours entier et vaut au moins `1`.
     #[test]
     fn integer_scale_is_whole_and_at_least_one() {
-        assert_eq!(integer_scale(Vec2::new(1280., 720.), CANVAS_SIZE), 4);
-        assert_eq!(integer_scale(Vec2::new(1920., 1080.), CANVAS_SIZE), 6);
-        // 1366×768 → ×4, avec des bandes verticales.
-        assert_eq!(integer_scale(Vec2::new(1366., 768.), CANVAS_SIZE), 4);
+        assert_eq!(integer_scale(Vec2::new(1280., 720.), CANVAS_SIZE), 2);
+        assert_eq!(integer_scale(Vec2::new(1920., 1080.), CANVAS_SIZE), 3);
+        // 1366×768 → ×2, avec des bandes verticales.
+        assert_eq!(integer_scale(Vec2::new(1366., 768.), CANVAS_SIZE), 2);
         // Fenêtre plus petite que le canvas : on ne descend pas sous 1.
         assert_eq!(integer_scale(Vec2::new(100., 100.), CANVAS_SIZE), 1);
     }

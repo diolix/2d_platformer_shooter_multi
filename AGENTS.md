@@ -236,9 +236,9 @@
   viewport.
 - Le monde est rendu **pixel-perfect** (`src/canvas.rs`, cœur du socle de
   `../texture-shader`) : la caméra de jeu est la caméra **monde**, elle rend
-  dans une image `320×180` (`RenderTarget::Image`, `Msaa::Off`) à
-  `PIXEL_SCALE = 4` unités monde par pixel du canvas — le champ reste
-  `≈1280×720 u`, le joueur fait `10×20` pixels. La caméra écran affiche cette
+  dans une image `640×360` (`RenderTarget::Image`, `Msaa::Off`) à
+  `PIXEL_SCALE = 2` unités monde par pixel du canvas — le champ reste
+  `≈1280×720 u`, le joueur fait `20×40` pixels. La caméra écran affiche cette
   image agrandie d'un **facteur entier** (`integer_scale`,
   `Projection.scale = 1/scale`) et porte l'UI ; `ImagePlugin::default_nearest()`
   est posé pour que l'upscale ne soit pas flou. Aucun étage de composition ni

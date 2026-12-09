@@ -37,7 +37,7 @@ pub struct LocalInput(pub Input);
 /// par unité écran : le centre du canvas est donc `(0, 0)` et son coin
 /// haut-gauche `(−160, +90)`. Cette conversion est ce qui rend les coordonnées
 /// exploitables par [`Camera::viewport_to_world_2d`] de la caméra **monde**,
-/// dont la cible fait justement `320×180` (elle ne connaît pas la fenêtre).
+/// dont la cible fait justement `640×360` (elle ne connaît pas la fenêtre).
 fn canvas_local_to_image(local: Vec2) -> Vec2 {
     Vec2::new(
         local.x + CANVAS_SIZE.x as f32 * 0.5,
@@ -61,7 +61,7 @@ pub fn update_local_input(
             // écran sait les lire. `viewport_to_world_2d` y donne la position
             // sur le plan du canvas (coordonnées écran centrées), que l'on
             // ramène en pixels image avant d'interroger la caméra **monde**.
-            // Sans ce détour, la caméra monde (cible `320×180`) interprétait
+            // Sans ce détour, la caméra monde (cible `640×360`) interprétait
             // les pixels de fenêtre comme des pixels de canvas : la visée
             // partait du coin de l'écran.
             let (screen_cam, screen_t) = q_screen_cam.into_inner();
@@ -123,17 +123,15 @@ mod tests {
     /// curseur de la fenêtre était lu comme un pixel de canvas.
     #[test]
     fn canvas_local_to_image_maps_the_corners() {
+        let half = Vec2::new(CANVAS_SIZE.x as f32 * 0.5, CANVAS_SIZE.y as f32 * 0.5);
         // Centre du canvas.
-        assert_eq!(canvas_local_to_image(Vec2::ZERO), Vec2::new(160., 90.));
+        assert_eq!(canvas_local_to_image(Vec2::ZERO), half);
         // Coin haut-gauche en repère écran (`y` vers le haut).
-        assert_eq!(
-            canvas_local_to_image(Vec2::new(-160., 90.)),
-            Vec2::new(0., 0.)
-        );
+        assert_eq!(canvas_local_to_image(Vec2::new(-half.x, half.y)), Vec2::ZERO);
         // Coin bas-droit.
         assert_eq!(
-            canvas_local_to_image(Vec2::new(160., -90.)),
-            Vec2::new(320., 180.)
+            canvas_local_to_image(Vec2::new(half.x, -half.y)),
+            Vec2::new(CANVAS_SIZE.x as f32, CANVAS_SIZE.y as f32)
         );
     }
 }
