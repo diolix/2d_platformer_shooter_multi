@@ -534,7 +534,7 @@ pub struct AsteroidTakeDamage {
 /// surface, et la vitesse angulaire (positive pour tout le niveau, donc sens
 /// anti-horaire unique).
 #[derive(Debug, Clone, Copy)]
-struct OrbitalSlot {
+pub(crate) struct OrbitalSlot {
     /// Type du rocher de cet emplacement.
     kind: AsteroidKind,
     angle: f32,
@@ -543,6 +543,11 @@ struct OrbitalSlot {
 }
 
 impl OrbitalSlot {
+    /// Type du rocher de cet emplacement.
+    pub(crate) fn kind(self) -> AsteroidKind {
+        self.kind
+    }
+
     /// Position sur l'orbite, pour un centre donné (au temps zéro).
     #[cfg(test)]
     fn position(self, center: Vec2) -> Vec2 {
@@ -553,8 +558,8 @@ impl OrbitalSlot {
     ///
     /// Fonction pure du temps : c'est ce qui permet au **streaming** de
     /// reconstruire un rocher absent sans rien mémoriser d'autre que son
-    /// emplacement.
-    fn position_at(self, center: Vec2, elapsed: f32) -> Vec2 {
+    /// emplacement. La vue radar la lit aussi, pour les rochers non matérialisés.
+    pub(crate) fn position_at(self, center: Vec2, elapsed: f32) -> Vec2 {
         let radius = PLANET_RADIUS + self.altitude;
         let angle = self.angle + self.angular_speed * elapsed;
         center + Vec2::new(angle.cos(), angle.sin()) * radius
@@ -741,6 +746,24 @@ impl AsteroidField {
             // Force une réévaluation au premier pas fixe.
             timer: ASTEROID_STREAM_PERIOD,
         }
+    }
+
+    /// Emplacements du champ (les deux ceintures confondues), dans l'ordre de
+    /// génération. La vue radar les parcourt pour dessiner les rochers même
+    /// **non matérialisés** par le streaming (leur position reste une fonction
+    /// pure du temps).
+    pub(crate) fn slots(&self) -> &[OrbitalSlot] {
+        &self.slots
+    }
+
+    /// Centre des orbites (le centre de la planète).
+    pub(crate) fn center(&self) -> Vec2 {
+        self.center
+    }
+
+    /// Temps simulé écoulé, en secondes : la phase de chaque orbite.
+    pub(crate) fn elapsed(&self) -> f32 {
+        self.elapsed
     }
 
     /// Reconstruit la **ceinture grise** sur un nouveau plan (piste « Densite »),

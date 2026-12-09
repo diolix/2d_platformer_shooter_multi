@@ -12,9 +12,10 @@
 //!
 //! [`SHIP_CENTER`] est au-delà de `10000`, le rayon du champ de gravité
 //! planétaire (`game::setup_level`) : le vaisseau ne subit donc **aucune**
-//! attraction de la planète. Il est aussi au-delà de la carte (`MAP_RADIUS`
-//! ≈ 6620), donc **invisible sur le radar** — compromis assumé du lot (voir le
-//! plan). Sa propre gravité, elle, vient de [`crate::game::gravity::LocalGravity`].
+//! attraction de la planète. Il est aussi hors de toute fenêtre locale du radar
+//! (`RADAR_RADIUS` = `1500 u`), donc **invisible sur la carte** : il n'apparaît
+//! sur la minimap que par l'**indicateur de repère** (voir `game::map`). Sa
+//! propre gravité vient de [`crate::game::gravity::LocalGravity`].
 //!
 //! # Le téléport
 //!
@@ -76,9 +77,9 @@ pub(crate) struct TeleportCooldown(pub(crate) f32);
 
 /// Centre du vaisseau, en unités monde.
 ///
-/// Au-delà du champ de gravité de la planète (`10000`) et de la carte
-/// (`MAP_RADIUS` ≈ 6620) : aucune attraction planétaire, aucun point sur le
-/// radar.
+/// Hors du champ de gravité de la planète (`10000`) et hors de toute fenêtre
+/// locale du radar (`RADAR_RADIUS` = `1500 u`) : aucune attraction planétaire,
+/// et le vaisseau n'est montré que par l'indicateur de repère de la minimap.
 pub(crate) const SHIP_CENTER: Vec2 = Vec2::new(0., 13000.);
 
 /// Demi-tailles de l'**intérieur** de la salle.
@@ -245,13 +246,13 @@ mod tests {
         );
     }
 
-    /// Et hors de la carte, pour que le point du joueur ne soit pas plaqué sur
-    /// un bord du radar.
+    /// Et hors de toute fenêtre locale du radar centrée sur la planète, pour que
+    /// le vaisseau ne soit montré que par l'indicateur de repère.
     #[test]
-    fn ship_is_outside_the_map() {
+    fn ship_is_outside_the_local_radar_window() {
         assert!(
-            SHIP_CENTER.length() > crate::game::map::MAP_RADIUS,
-            "le vaisseau ne doit pas apparaître sur la carte"
+            SHIP_CENTER.length() > crate::game::map::RADAR_RADIUS,
+            "le vaisseau ne doit pas apparaître dans une fenêtre locale de la carte"
         );
     }
 

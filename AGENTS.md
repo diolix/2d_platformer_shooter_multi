@@ -15,8 +15,9 @@
   **vole au jetpack** et tire.
 - Le joueur vit dans **deux lieux d'un même monde** (`src/game/ship.rs`) : la
   planète et son **vaisseau**, une salle fermée posée à `SHIP_CENTER = (0, 13000)`
-  — **hors** du champ de gravité de la planète (`10000`) et **hors** de la carte
-  (`MAP_RADIUS ≈ 10120`, donc le vaisseau n'apparaît sur aucun radar). Le projet
+  — **hors** du champ de gravité de la planète (`10000`) et **hors** de toute
+  fenêtre locale du radar (`RADAR_RADIUS = 1500 u`), donc montré seulement par
+  l'**indicateur** de repère de la minimap. Le projet
   n'a **aucune** machine à états de scènes : la ceinture d'astéroïdes continue de
   tourner, un téléport ne fait que déplacer la `Position` du joueur. `T` (lu dans
   `Update`, comme la molette) bascule vaisseau ⇄ planète, sur une recharge de
@@ -105,22 +106,28 @@
   est **purement visuel** : pas de
   secousse caméra, pas de son de minage, pas de nombre de dégâts flottant, pas de
   butin physique.
-- Deux **vues de radar** (`src/game/map.rs`) : une **carte plein écran** ouverte
-  et fermée par `M`, et une **minimap circulaire** permanente en haut à droite.
-  Les deux montrent la planète entière, la **ceinture d'astéroïdes comme un
-  anneau plein** (`Annulus`, pas un point par rocher : à `25 600` rochers, un
-  point par rocher coûterait `25 600` entités et se chevaucherait en un pavé
-  illisible) et le joueur en point (plaqué sur le bord s'il sort du cadre) ;
-  orientation **fixe**
-  (planète immobile), monde qui continue de tourner, commandes **verrouillées**
-  sur `M` (carte) comme sur `Tab` (menu, qui ne s'ouvre que dans le vaisseau).
-  Chaque vue a sa **seconde caméra**
-  (`RenderLayers`) et son
-  propre point de joueur — la taille écran d'un point dépend de l'échelle de sa
-  caméra, et la minimap a une échelle bien plus grande. La carte plein écran
-  s'affiche sur un fond opaque (décor masqué) ; la minimap, elle, ne clear pas :
-  son disque opaque dessine le cercle dans le coin et les coins du viewport
-  laissent voir le jeu. `M` **masque** la minimap tant que la carte est ouverte.
+- Deux **vues de radar locales** (`src/game/map.rs`) : une **carte plein écran**
+  ouverte et fermée par `M`, et une **minimap circulaire** permanente en haut à
+  droite. Les deux **suivent le joueur** sur une fenêtre de `RADAR_RADIUS`
+  (`1500 u`, aligné sur le rayon de streaming) de demi-étendue, soit `≈ 3000 u`
+  de large. La vue est **orientée joueur** : la verticale locale est l'axe
+  « haut », le joueur apparaît au **tiers bas**, la planète solide en dessous, et
+  la vue **tourne** quand le joueur orbite — le monde, lui, continue de tourner.
+  La **ceinture est un point par rocher visible**, plus un anneau plein : leur
+  position nominale étant une fonction pure du temps (`OrbitalSlot::position_at`),
+  la vue les lit sur le champ sans dépendre des entités physiques, et distingue
+  les **gris** des **dorés**. Comme la fenêtre est étroite (quelques centaines de
+  rochers), un **pool de points par vue** est réutilisé d'une frame à l'autre
+  (pas de spawn/despawn en régime établi). Le **vaisseau**, à `13 000 u`, est hors
+  de toute fenêtre : un **indicateur** permanent sur la minimap pointe vers lui
+  (et vers la planète quand on est au vaisseau). Commandes **verrouillées** sur
+  `M` (carte) comme sur `Tab` (menu, qui ne s'ouvre que dans le vaisseau).
+  Chaque vue a sa **seconde caméra** (`RenderLayers`) et son propre point de
+  joueur — la taille écran d'un point dépend de l'échelle de sa caméra, et la
+  minimap a une échelle bien plus grande. La carte plein écran s'affiche sur un
+  fond opaque (décor masqué) ; la minimap, elle, ne clear pas : son disque opaque
+  dessine le cercle dans le coin et les coins du viewport laissent voir le jeu.
+  `M` **masque** la minimap tant que la carte est ouverte.
 - Des **astéroïdes** solides orbitent la planète
   (`src/game/asteroid.rs`) : un **champ uniforme** de rochers **gris**, posés sur
   une **grille stratifiée jitterée** (secteurs d'angle × tranches d'altitude) —
@@ -182,8 +189,8 @@
   normale, avec **1 024** rochers (`×4`, pour compenser le farm) sur une grille
   qui lui est propre (graines décalées). Le champ
   (`AsteroidField`) porte les deux ceintures et le streaming les traite pareil ;
-  la carte continue, elle, de ne dessiner qu'un **anneau unique** (pas de
-  distinction visuelle au radar). C'est **la** source de la monnaie `Lingot`.
+  la carte, elle, distingue désormais les deux types par leur **couleur** (gris /
+  doré) sur la vue locale. C'est **la** source de la monnaie `Lingot`.
 - Une **économie à deux monnaies** (`src/game/upgrade.rs`) : le **minerai** (1
   par rocher **normal** détruit) et le **lingot** (1 par rocher **doré**
   détruit), chacun crédité une seule fois sur la **transition** des PV vers zéro

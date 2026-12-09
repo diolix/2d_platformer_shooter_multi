@@ -1,9 +1,9 @@
-//! Carte du niveau, en deux vues : une **carte plein écran** (`M`) et une
-//! **minimap circulaire** permanente en haut à droite.
+//! Carte du niveau, en deux vues **locales** : une **carte plein écran**
+//! (`M`) et une **minimap circulaire** permanente en haut à droite.
 //!
 //! Les deux vues sont une **seconde caméra** dessinée par-dessus la caméra de
 //! jeu, sur une couche de rendu dédiée : la caméra de jeu (couche `0`) ne voit
-//! donc ni le disque de la planète ni les points qu'on dessine ici.
+//! donc ni la planète ni les points qu'on dessine ici.
 //!
 //! - La **carte plein écran** ([`MAP_LAYER`], `order 2`) occupe toute la
 //!   fenêtre et n'est active que lorsque `M` l'ouvre ; la caméra de jeu est
@@ -13,22 +13,34 @@
 //!   coins du viewport laissent voir le jeu. Elle est masquée tant que la carte
 //!   plein écran est ouverte.
 //!
-//! Les deux caméras sont **fixes** (pas de suivi, pas de rotation) : la planète
-//! reste immobile et le Nord ne bouge jamais, même si la caméra de jeu tourne
-//! avec le joueur. Le monde, lui, continue de tourner — aucune vue ne met en
-//! pause.
+//! # Vue locale, orientée joueur
 //!
-//! La **ceinture d'astéroïdes** n'est pas dessinée rocher par rocher : à
-//! `25 600` rochers, un point par rocher coûterait `25 600` entités et se
-//! chevaucherait en un pavé illisible. Elle est rendue comme un **anneau plein**
-//! (`Annulus`), à la bande d'altitude où vivent les rochers.
+//! Contrairement à l'ancienne carte (planète entière, orientation monde fixe),
+//! les deux vues **suivent le joueur** sur une fenêtre de [`RADAR_RADIUS`] de
+//! demi-étendue, soit `≈ 3000 u` de large — le rayon de streaming des rochers.
+//! Le joueur apparaît au **tiers bas** et la verticale locale est l'axe « haut » :
+//! le sol (la planète) reste donc toujours en bas, et la vue **tourne** quand le
+//! joueur orbite. Le monde, lui, continue de tourner — aucune vue ne met en pause.
 //!
-//! Le **joueur**, lui, garde un point par vue : sa taille à l'écran vaut
+//! # Rochers individuels
+//!
+//! La ceinture n'est plus un **anneau plein** ([`Annulus`]) mais un **point par
+//! rocher visible**. Le streaming ne matérialise que les rochers proches
+//! (`ASTEROID_STREAM_RADIUS`), mais leur position nominale est une **fonction
+//! pure du temps** (`OrbitalSlot::position_at`) : la vue parcourt donc les
+//! emplacements du champ sans dépendre des entités physiques, et les distingue
+//! par leur type (gris / doré). Comme la fenêtre est étroite, seuls quelques
+//! centaines de rochers sont dessinés — un pool de points par vue est réutilisé
+//! d'une frame à l'autre (pas de spawn/despawn en régime établi).
+//!
+//! # Repères
+//!
+//! Le joueur garde un point par vue : sa taille à l'écran vaut
 //! `rayon_monde / échelle_caméra`, et `Transform.scale = dot_px × échelle` ;
 //! comme la minimap a une échelle bien plus grande que la carte plein écran,
-//! **chaque vue a son propre point** (un point partagé ferait moins d'un pixel
-//! sur la minimap). Chaque point recopie la `Position` de sa cible (voir
-//! [`sync_map_dots`]) et se désinsère avec elle.
+//! **chaque vue a son propre point**. Un **indicateur** permanent sur la minimap
+//! pointe vers le vaisseau (depuis la planète) ou vers la planète (depuis le
+//! vaisseau), que la vue locale ne peut jamais montrer (il est à `13 000 u`).
 
 use avian2d::prelude::Position;
 use bevy::{
@@ -39,12 +51,9 @@ use bevy::{
 
 use crate::{
     game::{
-        PLANET_RADIUS,
-        asteroid::{
-            ASTEROID_CEILING_ALTITUDE, ASTEROID_MAX_ALTITUDE, ASTEROID_MIN_ALTITUDE,
-            GOLD_ASTEROID_CEILING_ALTITUDE,
-        },
+        asteroid::{ASTEROID_STREAM_RADIUS, AsteroidField, AsteroidKind},
         player::Player,
+        ship::{PlayerLocation, SHIP_CENTER},
         visuals::{PLANET_BASE_RADIUS, PLANET_COLOR, Visuals},
     },
     profile::LocalPlayerProfile,
@@ -56,37 +65,33 @@ const MAP_LAYER: usize = 1;
 /// Couche de rendu réservée à la minimap.
 const MINIMAP_LAYER: usize = 2;
 
-/// Rayon couvert par les deux vues : surface de la planète + plafond des
-/// astéroïdes + marge.
+/// Demi-étendue de la fenêtre locale des deux vues, en unités monde.
 ///
-/// Contient donc **tout** l'anneau d'astéroïdes, y compris la bande dorée : on
-/// prend le **maximum** des deux plafonds (`GOLD_ASTEROID_CEILING_ALTITUDE`,
-/// `4700 u`, domine le plafond normal `3420 u`).
-pub(crate) const MAP_RADIUS: f32 = PLANET_RADIUS
-    + max_ceiling_altitude()
-    + 300.;
+/// Alignée sur le rayon de **streaming** des rochers : tout ce qui est dessiné
+/// dans le rayon est un rocher qui existe physiquement autour du joueur.
+pub(crate) const RADAR_RADIUS: f32 = ASTEROID_STREAM_RADIUS;
 
-/// Plafond d'altitude le plus haut parmi tous les types de rochers.
-const fn max_ceiling_altitude() -> f32 {
-    if GOLD_ASTEROID_CEILING_ALTITUDE > ASTEROID_CEILING_ALTITUDE {
-        GOLD_ASTEROID_CEILING_ALTITUDE
-    } else {
-        ASTEROID_CEILING_ALTITUDE
-    }
-}
+/// Décalage de la caméra radar **au-dessus** du joueur, le long de la verticale
+/// locale : le joueur apparaît au **tiers bas** de la vue, le sol sous lui.
+///
+/// Sans ce décalage, une vue centrée sur un joueur posé au sol serait couverte
+/// à moitié par l'intérieur de la planète (rayon `10 000 u`, surface quasi
+/// droite à cette échelle).
+const RADAR_PLAYER_OFFSET: f32 = RADAR_RADIUS / 3.;
 
-/// Rayon à l'écran du point du joueur sur la carte plein écran, en pixels
-/// logiques.
-const PLAYER_DOT_PX: f32 = 6.;
-
-/// Couleur de l'anneau de la ceinture d'astéroïdes, dans les deux vues.
-const BELT_RING_COLOR: Color = Color::srgb(0.62, 0.58, 0.52);
+/// Fraction de [`RADAR_RADIUS`] où se pose l'indicateur de repère sur le bord de
+/// la minimap.
+const INDICATOR_FRAME_FRACTION: f32 = 0.88;
 
 /// Côté du viewport **logique** de la minimap, en pixels.
 const MINIMAP_SIZE_PX: f32 = 200.;
 
 /// Marge entre la minimap et les bords de la fenêtre, en pixels logiques.
 const MINIMAP_MARGIN_PX: f32 = 16.;
+
+/// Rayon à l'écran du point du joueur sur la carte plein écran, en pixels
+/// logiques.
+const PLAYER_DOT_PX: f32 = 6.;
 
 /// Rayon à l'écran du point du joueur sur la minimap.
 const MINIMAP_PLAYER_DOT_PX: f32 = 3.;
@@ -97,7 +102,7 @@ const MINIMAP_RING_PX: f32 = 1.5;
 /// Échelle de la minimap : son viewport **logique** vaut toujours
 /// `MINIMAP_SIZE_PX` quelle que soit la fenêtre, donc son échelle est une
 /// constante (contrairement à la carte plein écran, qui dépend de la fenêtre).
-const MINIMAP_SCALE: f32 = 2. * MAP_RADIUS / MINIMAP_SIZE_PX;
+const MINIMAP_SCALE: f32 = 2. * RADAR_RADIUS / MINIMAP_SIZE_PX;
 
 /// Couleur de fond de la carte plein écran : la même que la caméra de jeu.
 const MAP_BACKGROUND: Color = Color::srgb(0.05, 0.06, 0.09);
@@ -109,6 +114,9 @@ const MINIMAP_BACKGROUND: Color = Color::srgb(0.09, 0.10, 0.14);
 /// Couleur du contour circulaire de la minimap.
 const MINIMAP_RING_COLOR: Color = Color::srgb(0.50, 0.55, 0.65);
 
+/// Couleur de l'indicateur de repère (vaisseau / planète) sur la minimap.
+const INDICATOR_COLOR: Color = Color::srgb(0.95, 0.80, 0.35);
+
 pub struct MapPlugin;
 
 impl Plugin for MapPlugin {
@@ -119,9 +127,9 @@ impl Plugin for MapPlugin {
                 (
                     spawn_map_camera,
                     spawn_map_planet,
-                    spawn_belt_rings,
                     spawn_minimap_camera,
                     spawn_minimap_disc,
+                    spawn_ship_indicator,
                 ),
             )
             .add_systems(
@@ -130,7 +138,12 @@ impl Plugin for MapPlugin {
                     toggle_map,
                     update_map_camera_scale,
                     update_minimap_viewport,
-                    sync_map_dots,
+                    // La caméra radar doit être posée **avant** les points et
+                    // rochers, qui lisent son repère.
+                    follow_radar,
+                    sync_rock_dots.after(follow_radar),
+                    sync_map_dots.after(follow_radar),
+                    sync_ship_indicator,
                     // Après les deux bascules : l'activité des caméras se lit sur
                     // l'état consolidé de la carte **et** du menu d'améliorations.
                     sync_overlay_cameras
@@ -140,7 +153,7 @@ impl Plugin for MapPlugin {
             )
             // Le point du joueur est créé en observant sa cible : aucun système
             // de spawn à ordonner, et un joueur ne peut pas exister sans son
-            // point. La ceinture, elle, est un anneau statique (`spawn_belt_rings`).
+            // point.
             .add_observer(on_spawn_player_map_dot);
     }
 }
@@ -161,6 +174,11 @@ pub(crate) struct MapCamera;
 #[derive(Debug, Component)]
 pub(crate) struct MinimapCamera;
 
+/// Entité dont le `Transform` suit le repère radar (les deux caméras et le
+/// cadre de la minimap).
+#[derive(Debug, Component)]
+struct RadarAnchored;
+
 /// Quelle vue porte un point. Chaque vue a la sienne car leurs échelles
 /// diffèrent (voir la doc du module).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +196,34 @@ impl RadarView {
             RadarView::Mini => MINIMAP_LAYER,
         }
     }
+
+    fn index(self) -> usize {
+        match self {
+            RadarView::Full => 0,
+            RadarView::Mini => 1,
+        }
+    }
+
+    /// Profondeur `z` des rochers de cette vue.
+    fn rock_z(self) -> f32 {
+        match self {
+            RadarView::Full => 1.,
+            RadarView::Mini => 0.4,
+        }
+    }
+}
+
+/// Les deux vues, dans l'ordre des index (`RadarView::index`).
+const VIEWS: [RadarView; 2] = [RadarView::Full, RadarView::Mini];
+
+/// Les deux types de rocher, dans l'ordre des index (`kind_index`).
+const KINDS: [AsteroidKind; 2] = [AsteroidKind::Normal, AsteroidKind::Gold];
+
+fn kind_index(kind: AsteroidKind) -> usize {
+    match kind {
+        AsteroidKind::Normal => 0,
+        AsteroidKind::Gold => 1,
+    }
 }
 
 /// Point d'une vue qui recopie la `Position` de `target`.
@@ -185,6 +231,44 @@ impl RadarView {
 struct MapDot {
     target: Entity,
     view: RadarView,
+}
+
+/// Un rocher dessiné par une vue. Son matériau (gris / doré) est fixé à la
+/// création : le pool est groupé par `(view, kind)` et un point ne change jamais
+/// de type.
+#[derive(Debug, Component)]
+struct RockDot {
+    view: RadarView,
+    kind: AsteroidKind,
+}
+
+/// Indicateur de repère (vaisseau / planète) sur la minimap.
+#[derive(Debug, Component)]
+struct ShipIndicator;
+
+/// Verticale locale d'un point du monde : la direction qui l'éloigne du centre
+/// de la planète (l'origine). Au vaisseau, elle vaut `+Y`, comme sa gravité
+/// locale (`SHIP_GRAVITY_DIRECTION = -Y`).
+fn local_up(position: Vec2) -> Vec2 {
+    let up = position.normalize_or_zero();
+    if up == Vec2::ZERO { Vec2::Y } else { up }
+}
+
+/// Angle de rotation (autour de `Z`) d'une caméra radar : la verticale locale
+/// `up` doit apparaître vers le **haut** de l'écran (`+Y`).
+fn radar_camera_angle(up: Vec2) -> f32 {
+    up.y.atan2(up.x) - std::f32::consts::FRAC_PI_2
+}
+
+/// Tourne `v` de `angle` radians autour de l'origine.
+fn rotate(v: Vec2, angle: f32) -> Vec2 {
+    let (sin, cos) = angle.sin_cos();
+    Vec2::new(cos * v.x - sin * v.y, sin * v.x + cos * v.y)
+}
+
+/// Position de la caméra radar : le joueur, décalé de la verticale locale.
+fn radar_center(player: Vec2) -> Vec2 {
+    player + local_up(player) * RADAR_PLAYER_OFFSET
 }
 
 fn spawn_map_camera(mut commands: Commands) {
@@ -209,6 +293,7 @@ fn spawn_map_camera(mut commands: Commands) {
         Msaa::Sample4,
         RenderLayers::layer(MAP_LAYER),
         Transform::from_xyz(0., 0., 0.),
+        RadarAnchored,
         MapCamera,
     ));
 }
@@ -229,7 +314,7 @@ fn spawn_map_planet(
             // Le mesh est un cercle de `PLANET_BASE_RADIUS`, la planète du monde
             // est ce cercle mis à l'échelle `PLANET_SCALE` : on reproduit ce
             // rapport sans dépendre de la constante privée de `game`.
-            scale: Vec3::splat(PLANET_RADIUS / PLANET_BASE_RADIUS),
+            scale: Vec3::splat(crate::game::PLANET_RADIUS / PLANET_BASE_RADIUS),
             ..default()
         },
     ));
@@ -258,88 +343,69 @@ fn spawn_minimap_camera(mut commands: Commands) {
         Msaa::Sample4,
         RenderLayers::layer(MINIMAP_LAYER),
         Transform::from_xyz(0., 0., 0.),
+        RadarAnchored,
         MinimapCamera,
     ));
 }
 
-/// Fond opaque, planète et contour de la minimap, tous fixes.
-///
-/// Le disque de fond a exactement `MAP_RADIUS` de rayon : il remplit le cercle
-/// inscrit du viewport carré, dont les coins restent transparents.
+/// Fond opaque et contour de la minimap. Tous deux **suivent** le repère radar
+/// (`RadarAnchored`) : le disque a exactement `RADAR_RADIUS` de rayon et remplit
+/// le cercle inscrit du viewport carré.
 fn spawn_minimap_disc(
     mut commands: Commands,
-    visuals: Res<Visuals>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
     commands.spawn((
-        Mesh2d(visuals.map_dot_mesh.clone()),
+        Mesh2d(meshes.add(Circle::new(1.))),
         MeshMaterial2d(materials.add(ColorMaterial::from(MINIMAP_BACKGROUND))),
         RenderLayers::layer(MINIMAP_LAYER),
         Transform {
             translation: vec3(0., 0., -1.),
-            scale: Vec3::splat(MAP_RADIUS),
+            scale: Vec3::splat(RADAR_RADIUS),
             ..default()
         },
+        RadarAnchored,
     ));
 
-    commands.spawn((
-        Mesh2d(visuals.planet_mesh.clone()),
-        MeshMaterial2d(materials.add(ColorMaterial::from(PLANET_COLOR))),
-        RenderLayers::layer(MINIMAP_LAYER),
-        Transform {
-            translation: vec3(0., 0., -0.5),
-            scale: Vec3::splat(PLANET_RADIUS / PLANET_BASE_RADIUS),
-            ..default()
-        },
-    ));
-
-    // Contour : anneau de rayon extérieur `MAP_RADIUS`, construit en unités
+    // Contour : anneau de rayon extérieur `RADAR_RADIUS`, construit en unités
     // monde pour la minimap (son échelle est constante).
     let ring = meshes.add(Annulus::new(
-        MAP_RADIUS - MINIMAP_RING_PX * MINIMAP_SCALE,
-        MAP_RADIUS,
+        RADAR_RADIUS - MINIMAP_RING_PX * MINIMAP_SCALE,
+        RADAR_RADIUS,
     ));
     commands.spawn((
         Mesh2d(ring),
         MeshMaterial2d(materials.add(ColorMaterial::from(MINIMAP_RING_COLOR))),
         RenderLayers::layer(MINIMAP_LAYER),
         Transform::from_xyz(0., 0., 1.),
+        RadarAnchored,
     ));
 }
 
-/// Rayons interne et externe de l'anneau de la ceinture, en unités monde : la
-/// bande d'altitude où naissent les rochers.
-fn belt_radii() -> (f32, f32) {
-    (
-        PLANET_RADIUS + ASTEROID_MIN_ALTITUDE,
-        PLANET_RADIUS + ASTEROID_MAX_ALTITUDE,
-    )
-}
-
-/// Anneau plein de la ceinture d'astéroïdes, dans les deux vues.
-///
-/// Un seul mesh et un seul matériau, partagés par les deux anneaux : la
-/// géométrie vit en unités monde, donc l'échelle de chaque caméra la place
-/// correctement (la carte plein écran suit la fenêtre, la minimap a son échelle
-/// constante).
-fn spawn_belt_rings(
+/// Indicateur de repère permanent de la minimap (voir `sync_ship_indicator`) :
+/// un triangle posé sur le bord du cadre, pointant vers le vaisseau ou la
+/// planète.
+fn spawn_ship_indicator(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    let (inner, outer) = belt_radii();
-    let mesh = meshes.add(Annulus::new(inner, outer));
-    let material = materials.add(ColorMaterial::from(BELT_RING_COLOR));
-
-    for (layer, z) in [(MAP_LAYER, 0.5), (MINIMAP_LAYER, 0.0)] {
-        commands.spawn((
-            Mesh2d(mesh.clone()),
-            MeshMaterial2d(material.clone()),
-            RenderLayers::layer(layer),
-            Transform::from_xyz(0., 0., z),
-        ));
-    }
+    // Triangle de `≈ 10 px` sur la minimap (son échelle vaut `15 u/px`) :
+    // pointe vers `+X`, que `sync_ship_indicator` tourne vers la cible.
+    let mesh = meshes.add(Triangle2d::new(
+        Vec2::new(90., 0.),
+        Vec2::new(-60., 60.),
+        Vec2::new(-60., -60.),
+    ));
+    commands.spawn((
+        Mesh2d(mesh),
+        MeshMaterial2d(materials.add(ColorMaterial::from(INDICATOR_COLOR))),
+        RenderLayers::layer(MINIMAP_LAYER),
+        Transform::from_xyz(0., 0., 1.5),
+        Visibility::Hidden,
+        ShipIndicator,
+    ));
 }
 
 fn on_spawn_player_map_dot(
@@ -350,7 +416,7 @@ fn on_spawn_player_map_dot(
 ) {
     let material = visuals.player_materials[&profile.color].clone();
 
-    for view in [RadarView::Full, RadarView::Mini] {
+    for view in VIEWS {
         commands.spawn((
             Mesh2d(visuals.map_dot_mesh.clone()),
             MeshMaterial2d(material.clone()),
@@ -407,8 +473,8 @@ fn sync_overlay_cameras(
     }
 }
 
-/// Règle l'échelle de la caméra de la carte pour que tout l'anneau tienne dans
-/// la fenêtre, quelle que soit sa taille.
+/// Règle l'échelle de la caméra de la carte pour que la fenêtre couvre
+/// `RADAR_RADIUS` de chaque côté, quelle que soit sa taille.
 fn update_map_camera_scale(
     window: Single<&Window, With<PrimaryWindow>>,
     mut cameras: Query<&mut Projection, With<MapCamera>>,
@@ -445,6 +511,27 @@ fn update_minimap_viewport(
     }
 }
 
+/// Pose le repère radar (les deux caméras et le cadre de la minimap) sur le
+/// joueur : translation = joueur + verticale locale × [`RADAR_PLAYER_OFFSET`],
+/// rotation = verticale locale vers le haut de l'écran.
+fn follow_radar(
+    players: Query<&Position, With<Player>>,
+    mut anchored: Query<&mut Transform, (With<RadarAnchored>, Without<Player>)>,
+) {
+    let Ok(player) = players.single() else {
+        return;
+    };
+
+    let up = local_up(player.0);
+    let center = player.0 + up * RADAR_PLAYER_OFFSET;
+    let rotation = Quat::from_rotation_z(radar_camera_angle(up));
+
+    for mut transform in &mut anchored {
+        transform.translation = vec3(center.x, center.y, transform.translation.z);
+        transform.rotation = rotation;
+    }
+}
+
 /// Recopie la position de chaque cible dans son point, et désinsère un point
 /// dont la cible a disparu.
 ///
@@ -476,12 +563,173 @@ fn sync_map_dots(
             RadarView::Mini => (MINIMAP_SCALE, MINIMAP_PLAYER_DOT_PX, 0.5),
         };
 
-        let position = clamp_to_edge(position.0, MAP_RADIUS);
-
         transform.translation = vec3(position.x, position.y, z);
         // Le mesh fait un rayon de `1.` : le scale est directement la taille à
         // l'écran, en unités monde (`px` × échelle de la caméra).
         transform.scale = Vec3::splat(dot_px * scale);
+    }
+}
+
+/// Dessine les rochers visibles dans la fenêtre locale de chaque vue.
+///
+/// Le pool de points est **groupé par `(vue, type)`** : un point gris ne sert
+/// jamais de point doré, donc son matériau ne change pas. En régime établi, le
+/// système ne fait que réutiliser et masquer les points existants ; il n'en crée
+/// que lorsque le nombre de rochers visibles dépasse le pool précédent.
+fn sync_rock_dots(
+    mut commands: Commands,
+    field: Option<Res<AsteroidField>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    visuals: Res<Visuals>,
+    mut dots: Query<(&RockDot, &mut Transform, &mut Visibility), Without<MapCamera>>,
+    camera: Single<&Transform, With<MapCamera>>,
+) {
+    let full_scale = map_scale(window_size(*window));
+
+    // Rochers visibles par vue (indexés `[vue][type]`). La fenêtre de la carte
+    // plein écran suit la fenêtre d'affichage ; celle de la minimap est carrée.
+    let rocks: [[Vec<Vec2>; 2]; 2] = match field.as_deref() {
+        Some(field) => {
+            let center = camera.translation.truncate();
+            let angle = camera.rotation.to_euler(EulerRot::ZYX).0;
+            let half_mini = Vec2::splat(RADAR_RADIUS);
+            let half_full = match full_scale {
+                Some(scale) => window_size(*window) * scale / 2.,
+                None => Vec2::ZERO,
+            };
+            [
+                rocks_in_rect(field, center, angle, half_full),
+                rocks_in_rect(field, center, angle, half_mini),
+            ]
+        }
+        // Sans champ (tests qui ne montent pas `AsteroidField`), il n'y a rien à
+        // dessiner : tous les points sont masqués.
+        None => [empty_rocks(), empty_rocks()],
+    };
+
+    // Réutilise les points existants : chacun prend le prochain rocher de son
+    // groupe, ou se cache s'il n'y en a plus.
+    let mut assigned = [[0usize; 2]; 2];
+    for (dot, mut transform, mut visibility) in &mut dots {
+        let view = dot.view.index();
+        let kind = kind_index(dot.kind);
+        // La carte plein écran n'a pas encore d'échelle (fenêtre sans taille) :
+        // on laisse ses points masqués jusqu'à la prochaine frame.
+        let ready = match dot.view {
+            RadarView::Full => full_scale.is_some(),
+            RadarView::Mini => true,
+        };
+        if !ready {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+
+        match rocks[view][kind].get(assigned[view][kind]) {
+            Some(position) => {
+                *visibility = Visibility::Inherited;
+                transform.translation = vec3(position.x, position.y, dot.view.rock_z());
+                // Le mesh fait un rayon de `1.` : le scale est le **rayon monde**
+                // du rocher, donc sa taille à l'écran suit l'échelle de la vue.
+                transform.scale = Vec3::splat(dot.kind.radius());
+                assigned[view][kind] += 1;
+            }
+            None => *visibility = Visibility::Hidden,
+        }
+    }
+
+    // Complète le pool là où il manquait des points.
+    for view in VIEWS {
+        if view == RadarView::Full && full_scale.is_none() {
+            continue;
+        }
+        for kind in KINDS {
+            let positions = &rocks[view.index()][kind_index(kind)];
+            let material = match kind {
+                AsteroidKind::Normal => visuals.asteroid_material.clone(),
+                AsteroidKind::Gold => visuals.gold_asteroid_material.clone(),
+            };
+            for position in &positions[assigned[view.index()][kind_index(kind)]..] {
+                commands.spawn((
+                    Mesh2d(visuals.map_dot_mesh.clone()),
+                    MeshMaterial2d(material.clone()),
+                    RenderLayers::layer(view.layer()),
+                    Transform {
+                        translation: vec3(position.x, position.y, view.rock_z()),
+                        scale: Vec3::splat(kind.radius()),
+                        ..default()
+                    },
+                    Visibility::Inherited,
+                    RockDot { view, kind },
+                ));
+            }
+        }
+    }
+}
+
+/// Vecteurs vides pour les deux types de rocher.
+fn empty_rocks() -> [Vec<Vec2>; 2] {
+    [Vec::new(), Vec::new()]
+}
+
+/// Rochers dont la position nominale tombe dans la fenêtre locale d'une vue,
+/// groupés par type.
+///
+/// `half_extents` est exprimé dans le repère de la caméra (tourné de
+/// `radar_camera_angle`), donc le test est un simple encadrement.
+fn rocks_in_rect(
+    field: &AsteroidField,
+    camera_center: Vec2,
+    camera_angle: f32,
+    half_extents: Vec2,
+) -> [Vec<Vec2>; 2] {
+    let mut rocks = empty_rocks();
+    let center = field.center();
+    let elapsed = field.elapsed();
+
+    for slot in field.slots() {
+        let position = slot.position_at(center, elapsed);
+        let local = rotate(position - camera_center, -camera_angle);
+        let radius = slot.kind().radius();
+        if local.x.abs() <= half_extents.x + radius && local.y.abs() <= half_extents.y + radius {
+            rocks[kind_index(slot.kind())].push(position);
+        }
+    }
+
+    rocks
+}
+
+/// Pose l'indicateur de repère sur le bord du cadre de la minimap, dans la
+/// direction du vaisseau (depuis la planète) ou de la planète (depuis le
+/// vaisseau).
+fn sync_ship_indicator(
+    location: Option<Res<PlayerLocation>>,
+    players: Query<&Position, With<Player>>,
+    mut indicators: Query<(&mut Transform, &mut Visibility), With<ShipIndicator>>,
+) {
+    let Ok(player) = players.single() else {
+        return;
+    };
+    let Some(location) = location else {
+        return;
+    };
+
+    let target = match *location {
+        PlayerLocation::Planet => SHIP_CENTER,
+        PlayerLocation::Ship => crate::game::PLAYER_SPAWN,
+    };
+    let direction = (target - player.0).normalize_or_zero();
+    let center = radar_center(player.0);
+
+    for (mut transform, mut visibility) in &mut indicators {
+        if direction == Vec2::ZERO {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+
+        let position = center + direction * (RADAR_RADIUS * INDICATOR_FRAME_FRACTION);
+        *visibility = Visibility::Inherited;
+        transform.translation = vec3(position.x, position.y, 1.5);
+        transform.rotation = Quat::from_rotation_z(direction.y.atan2(direction.x));
     }
 }
 
@@ -490,12 +738,12 @@ fn window_size(window: &Window) -> Vec2 {
 }
 
 /// Échelle de la caméra de la carte plein écran : la plus petite dimension de la
-/// fenêtre doit couvrir `MAP_RADIUS` de chaque côté du centre.
+/// fenêtre doit couvrir `RADAR_RADIUS` de chaque côté du centre.
 ///
 /// `None` tant que la fenêtre n'a pas de taille (première frame).
 fn map_scale(window_size: Vec2) -> Option<f32> {
     let smallest = window_size.min_element();
-    (smallest > 0.).then(|| 2. * MAP_RADIUS / smallest)
+    (smallest > 0.).then(|| 2. * RADAR_RADIUS / smallest)
 }
 
 /// Position et taille **physiques** du viewport de la minimap : un carré de
@@ -515,45 +763,46 @@ fn minimap_viewport(physical_width: u32, physical_height: u32, scale_factor: f32
     (UVec2::new(x, y), UVec2::splat(size))
 }
 
-/// Ramène un point hors cadre sur le bord du disque, sans changer sa direction :
-/// on garde ainsi l'information « de quel côté est le joueur ».
-fn clamp_to_edge(position: Vec2, radius: f32) -> Vec2 {
-    let length = position.length();
-    if length <= radius {
-        position
-    } else {
-        position / length * radius
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Le cadre des deux vues doit contenir tout l'anneau d'astéroïdes, y
-    /// compris la bande dorée.
+    /// La verticale locale pointe à l'opposé de la planète, et vaut `+Y` hors
+    /// de tout (vaisseau, origine).
     #[test]
-    fn map_radius_covers_the_asteroid_belt() {
-        assert!(
-            MAP_RADIUS >= PLANET_RADIUS + ASTEROID_CEILING_ALTITUDE,
-            "MAP_RADIUS {MAP_RADIUS} < surface + plafond normal"
-        );
-        assert!(
-            MAP_RADIUS >= PLANET_RADIUS + GOLD_ASTEROID_CEILING_ALTITUDE,
-            "MAP_RADIUS {MAP_RADIUS} < surface + plafond doré"
-        );
+    fn local_up_points_away_from_the_planet() {
+        assert_eq!(local_up(Vec2::new(0., 10000.)), Vec2::Y);
+        assert_eq!(local_up(Vec2::new(10000., 0.)), Vec2::X);
+        assert_eq!(local_up(Vec2::ZERO), Vec2::Y, "repli sans direction");
+        // Vaisseau : au-dessus de la planète, la gravité locale y est -Y.
+        assert_eq!(local_up(Vec2::new(0., 13000.)), Vec2::Y);
+    }
+
+    /// La rotation de la caméra radar amène la verticale locale vers le haut de
+    /// l'écran, quelle que soit la position du joueur sur l'orbite.
+    #[test]
+    fn radar_camera_angle_puts_local_up_on_top() {
+        for angle in [0.0_f32, 0.7, 1.5, 3.0, -2.2] {
+            let up = Vec2::new(angle.cos(), angle.sin());
+            let camera_angle = radar_camera_angle(up);
+            let screen = rotate(up, -camera_angle);
+            assert!(
+                (screen - Vec2::Y).length() < 1e-4,
+                "up {up:?} → écran {screen:?}"
+            );
+        }
     }
 
     /// Pour n'importe quelle fenêtre, la plus petite dimension montre au moins
-    /// `MAP_RADIUS` de chaque côté du centre.
+    /// `RADAR_RADIUS` de chaque côté du centre.
     #[test]
-    fn map_scale_fits_the_whole_belt() {
+    fn map_scale_covers_the_radar_window() {
         for (width, height) in [(1280., 720.), (720., 1280.), (640., 480.), (300., 300.)] {
             let scale = map_scale(Vec2::new(width, height)).unwrap();
             let half_extent = scale * width.min(height) / 2.;
             assert!(
-                half_extent >= MAP_RADIUS,
-                "fenêtre {width}×{height} : demi-champ {half_extent} < {MAP_RADIUS}"
+                (half_extent - RADAR_RADIUS).abs() < 1e-3,
+                "fenêtre {width}×{height} : demi-champ {half_extent} ≠ {RADAR_RADIUS}"
             );
         }
     }
@@ -566,13 +815,13 @@ mod tests {
     }
 
     /// Le viewport logique de la minimap vaut toujours `MINIMAP_SIZE_PX`, donc
-    /// son échelle constante inscrit exactement le disque de rayon `MAP_RADIUS`.
+    /// son échelle constante inscrit exactement le disque de rayon `RADAR_RADIUS`.
     #[test]
-    fn minimap_scale_inscribes_the_whole_belt() {
+    fn minimap_scale_inscribes_the_radar_window() {
         let half_extent = MINIMAP_SCALE * MINIMAP_SIZE_PX / 2.;
         assert!(
-            (half_extent - MAP_RADIUS).abs() < 1e-2,
-            "demi-champ {half_extent} ≠ {MAP_RADIUS}"
+            (half_extent - RADAR_RADIUS).abs() < 1e-2,
+            "demi-champ {half_extent} ≠ {RADAR_RADIUS}"
         );
     }
 
@@ -598,27 +847,14 @@ mod tests {
         assert_eq!(position, UVec2::ZERO);
     }
 
-    /// Un point dans le cadre ne bouge pas ; un point dehors est ramené sur le
-    /// bord, dans la même direction et à la bonne distance.
+    /// Le joueur apparaît au tiers bas : le centre de la vue est
+    /// `RADAR_PLAYER_OFFSET` au-dessus de lui.
     #[test]
-    fn clamp_to_edge_keeps_the_direction() {
-        let inside = Vec2::new(100., -200.);
-        assert_eq!(clamp_to_edge(inside, 1000.), inside);
-
-        let outside = Vec2::new(3000., 4000.); // longueur 5000
-        let clamped = clamp_to_edge(outside, 1000.);
-        assert!((clamped.length() - 1000.).abs() < 1e-3, "{clamped}");
-        assert!(clamped.normalize().dot(outside.normalize()) > 0.9999);
-    }
-
-    /// L'anneau de la ceinture tient dans le cadre des deux vues et couvre la
-    /// bande d'altitude des rochers.
-    #[test]
-    fn belt_ring_covers_the_rock_band() {
-        let (inner, outer) = belt_radii();
-        assert!(inner >= PLANET_RADIUS, "l'anneau mord la surface");
-        assert!(outer <= MAP_RADIUS, "l'anneau déborde du cadre");
-        assert!(inner < outer, "anneau dégénéré : {inner}..{outer}");
+    fn radar_center_sits_above_the_player() {
+        let player = Vec2::new(0., 10040.);
+        let center = radar_center(player);
+        assert!(center.y > player.y);
+        assert!((center.y - player.y - RADAR_PLAYER_OFFSET).abs() < 1e-3);
     }
 
     /// Un point suit sa cible, et se désinsère quand la cible disparaît.
@@ -750,5 +986,72 @@ mod tests {
         assert!(active(&app, game_camera));
         assert!(!active(&app, map_camera));
         assert!(active(&app, minimap_camera));
+    }
+
+    /// Le filtre de fenêtre ne garde que les rochers dans le rectangle local, et
+    /// sépare les deux types.
+    #[test]
+    fn rocks_in_rect_filters_by_the_local_window() {
+        let field = AsteroidField::new(crate::game::AsteroidSpawnPlan::default(), Vec2::ZERO);
+        // Fenêtre minuscule : quasi rien ne passe.
+        let tiny = rocks_in_rect(&field, Vec2::new(0., 10000.), 0., Vec2::splat(1.));
+        assert!(tiny[0].is_empty() && tiny[1].is_empty());
+
+        // Fenêtre large : on trouve des rochers, tous dans le rectangle local.
+        let half = Vec2::splat(1500.);
+        let rocks = rocks_in_rect(&field, Vec2::new(0., 10000.), 0., half);
+        let total = rocks[0].len() + rocks[1].len();
+        assert!(total > 0, "aucun rocher dans une fenêtre de 3000 u");
+        for position in rocks[0].iter().chain(rocks[1].iter()) {
+            let local = *position - Vec2::new(0., 10000.);
+            assert!(local.x.abs() <= half.x + crate::game::asteroid::GOLD_ASTEROID_RADIUS + 1e-3);
+            assert!(local.y.abs() <= half.y + crate::game::asteroid::GOLD_ASTEROID_RADIUS + 1e-3);
+        }
+    }
+
+    /// Le pool de rochers se remplit puis se stabilise : aucun spawn en régime
+    /// établi, et tous les points utilisés sont visibles.
+    #[test]
+    fn rock_dot_pool_grows_then_settles() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Assets::<Mesh>::default())
+            .insert_resource(Assets::<ColorMaterial>::default())
+            .init_resource::<Visuals>()
+            .insert_resource(AsteroidField::new(
+                crate::game::AsteroidSpawnPlan::default(),
+                Vec2::ZERO,
+            ))
+            .add_systems(Update, (follow_radar, sync_rock_dots.after(follow_radar)));
+
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.world_mut().spawn((Player::default(), Position(Vec2::new(0., 10040.))));
+        app.world_mut().spawn((MapCamera, RadarAnchored, Transform::default()));
+
+        // Deux frames : la première remplit le pool, la seconde est stable.
+        app.update();
+        app.update();
+
+        let count = |app: &mut App| {
+            app.world_mut()
+                .query::<&RockDot>()
+                .iter(app.world())
+                .count()
+        };
+        let visible = |app: &mut App| {
+            app.world_mut()
+                .query::<(&RockDot, &Visibility)>()
+                .iter(app.world())
+                .filter(|(_, visibility)| **visibility == Visibility::Inherited)
+                .count()
+        };
+
+        let after_fill = count(&mut app);
+        assert!(after_fill > 0, "le pool de rochers doit se remplir");
+
+        app.update();
+        assert_eq!(count(&mut app), after_fill, "aucun spawn en régime établi");
+        assert!(visible(&mut app) <= after_fill);
+        assert!(visible(&mut app) > 0, "des rochers doivent être visibles");
     }
 }
