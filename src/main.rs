@@ -1,44 +1,75 @@
 use bevy::prelude::*;
-use bevy_hanabi::HanabiPlugin;
 
+use crate::physics::PhysicsPlugin;
+
+#[cfg(all(feature = "bench", not(feature = "sandbox")))]
+mod bench;
+#[cfg(not(feature = "sandbox"))]
+mod background;
+#[cfg(not(feature = "sandbox"))]
+mod camera;
+mod canvas;
+#[cfg(not(feature = "sandbox"))]
+pub mod game;
+#[cfg(not(feature = "sandbox"))]
+mod input;
+mod physics;
+#[cfg(not(feature = "sandbox"))]
+mod profile;
+#[cfg(not(feature = "sandbox"))]
+pub mod ui;
+pub mod utils;
+
+// Bac à sable « gravité à la Outer Wilds » : un monde multi-corps **à part**,
+// monté à la place du jeu quand la feature `sandbox` est active. Voir
+// `docs/plan-sandbox-gravite.md`.
+#[cfg(feature = "sandbox")]
+mod sandbox;
+
+#[cfg(not(feature = "sandbox"))]
+use bevy_hanabi::HanabiPlugin;
+#[cfg(not(feature = "sandbox"))]
 use crate::{
     background::BackgroundPlugin,
     camera::GameCameraPlugin,
     game::GamePlugin,
     input::{LocalInput, update_local_input},
-    physics::PhysicsPlugin,
     profile::LocalPlayerProfile,
 };
-
-#[cfg(feature = "bench")]
-mod bench;
-mod background;
-mod camera;
-mod canvas;
-pub mod game;
-mod input;
-mod physics;
-mod profile;
-pub mod ui;
-pub mod utils;
 
 fn main() {
     // Scènes de test « combien d'astéroïdes » : `--asteroids N` et le vsync
     // coupé (voir `docs/bench.md`). Sans la feature `bench`, rien de tout cela
     // n'est compilé et le binaire est le jeu livré.
-    #[cfg(feature = "bench")]
+    #[cfg(all(feature = "bench", not(feature = "sandbox")))]
     let bench_config = bench::BenchConfig::from_args(std::env::args());
 
-    // `ImagePlugin::default_nearest()` sur les **deux** branches : sans lui,
-    // l'upscale du canvas interpole et le pixel art devient flou.
-    #[cfg(feature = "bench")]
+    // `ImagePlugin::default_nearest()` : sans lui, l'upscale du canvas interpole
+    // et le pixel art devient flou.
+    #[cfg(feature = "sandbox")]
+    let default_plugins = DefaultPlugins.set(ImagePlugin::default_nearest());
+    #[cfg(all(not(feature = "sandbox"), feature = "bench"))]
     let default_plugins = DefaultPlugins
         .set(ImagePlugin::default_nearest())
         .set(bench::window_plugin());
-    #[cfg(not(feature = "bench"))]
+    #[cfg(all(not(feature = "sandbox"), not(feature = "bench")))]
     let default_plugins = DefaultPlugins.set(ImagePlugin::default_nearest());
 
     let mut app = App::new();
+
+    // Bac à sable : sa propre scène, aucun plugin de gameplay du jeu livré.
+    #[cfg(feature = "sandbox")]
+    app.add_plugins((
+        default_plugins,
+        PhysicsPlugin {
+            show_debug_gizmo: false,
+        },
+        canvas::CanvasPlugin,
+        sandbox::SandboxPlugin,
+    ));
+
+    // Jeu livré, inchangé.
+    #[cfg(not(feature = "sandbox"))]
     app.add_plugins((
         default_plugins,
         HanabiPlugin,
@@ -59,7 +90,7 @@ fn main() {
     // Écrit *après* l'ajout des plugins : `GamePlugin` fait
     // `init_resource::<AsteroidSpawnPlan>` (`Default`), un plan déjà posé
     // n'aurait pas été réécrit par lui.
-    #[cfg(feature = "bench")]
+    #[cfg(all(feature = "bench", not(feature = "sandbox")))]
     {
         app.insert_resource(bench_config)
             .insert_resource(bench_config.plan())
@@ -69,7 +100,7 @@ fn main() {
     app.run();
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "sandbox")))]
 mod tests {
     use super::*;
     use crate::physics::{finish_avian, fixed_step};

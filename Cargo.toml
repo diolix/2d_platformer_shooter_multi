@@ -15,6 +15,15 @@ edition = "2024"
 # artefacts et recompiler Bevy entier dans le `target-dir` partagé.
 [features]
 bench = []
+# ============================================================================
+# Bac à sable « gravité à la Outer Wilds » (`docs/plan-sandbox-gravite.md`).
+# ============================================================================
+# Désactivée par défaut : sans elle, le binaire est **exactement** le jeu livré,
+# et `cargo c` / `cargo t` de la Definition of Done ne compilent pas une ligne de
+# bac à sable. C'est une feature de NOTRE crate uniquement (la liste de features
+# de `bevy` n'est jamais touchée). Vérifier avec :
+#   cargo c --features sandbox && cargo t --features sandbox
+sandbox = []
 
 # ============================================================================
 # Bevy — 2D + UI

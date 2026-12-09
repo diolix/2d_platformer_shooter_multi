@@ -291,6 +291,34 @@ Le projet a d'abord été un prototype **lockstep multijoueur** (`client` /
 `server` / `shared`) : les deux crates serveur et tout le code réseau ont été
 retirés, la simulation tourne en local.
 
+## Bac à sable « gravité à la Outer Wilds » (feature `sandbox`)
+
+`src/sandbox/` monte un monde **multi-corps à part** (soleil, planètes et lune
+sur **rails circulaires** cinématiques) et un joueur dynamique soumis à la
+**somme des champs de gravité** de tous les corps, en **loi de puissance**
+(`mu/d^p`, décroissante — calquée sur `GravityVolume` d'Outer Wilds), avec un
+alignement de la verticale **à vitesse bornée en deg/s**. Ce n'est **pas** le
+jeu : il ne réutilise que la plomberie moteur (`canvas`, `physics`, `utils`) et
+**aucune** mécanique (oxygène, vaisseau, astéroïdes, armes, radar, menu). Le plan
+et les arbitrages sont dans `docs/plan-sandbox-gravite.md`.
+
+Il est **désactivé par défaut** (comme `bench`) : `cargo c` / `cargo t` de la
+Definition of Done compilent le jeu livré **inchangé**. On le lance et le
+vérifie à part :
+
+```bash
+cargo run --features sandbox
+cargo c --features sandbox && cargo t --features sandbox
+```
+
+Deux points qui comptent pour un futur agent : les corps célestes portent
+`CustomPositionIntegration` (Avian n'intègre pas leur position, `advance_orbits`
+l'écrit depuis `Time<Fixed>` — une position **pure fonction du temps**), et
+l'accélération passe par `ConstantLinearAcceleration`, **réécrite chaque tick**
+(comme `ConstantForce` dans `game::gravity`). La gravité est une **somme** (pas
+de corps « dominant », pas d'hystérésis) ; c'est la courbe continue qui évite les
+à-coups, pas un lissage du choix.
+
 Il s'inspire de ses voisins sous `../` :
 
 | Projet | Ce qu'on y reprend |
