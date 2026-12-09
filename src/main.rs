@@ -126,6 +126,10 @@ mod tests {
             // `CanvasPlugin::setup_scene_image` crée une `Image` cible de rendu
             // dès `PreStartup` : le type doit être initialisé sans rendu.
             .init_asset::<Image>()
+            // L'avatar du joueur est un `Sprite` à atlas : le layout de la
+            // planche de marche vit dans `Assets<TextureAtlasLayout>`, un type
+            // enregistré par `ImagePlugin` — absent d'un montage headless.
+            .init_asset::<bevy::image::TextureAtlasLayout>()
             // `UiPlugin::load_font` charge un `Font` : le type doit être
             // initialisé même si aucun `TextPlugin` (donc aucun loader `.ttf`)
             // n'est présent en headless.
@@ -240,19 +244,35 @@ mod tests {
         };
         assert_eq!(ortho.scale, PIXEL_SCALE);
 
-        // Aucun sprite sur la couche monde (`0`) : la scène est purement mesh.
-        // Le canvas (`3`) et le fond (`4`) sont les seuls sprites, chacun sur sa
-        // couche dédiée ; la caméra monde (couche 0 par défaut) ne les rend pas.
+        // Aucun sprite sur la couche monde (`0`) **sauf le joueur** : la scène
+        // reste mesh, à l'exception de l'avatar du joueur (deux PNG, voir
+        // `docs/plan-sprite-joueur.md`). Le canvas (`3`) et le fond (`4`) sont
+        // les deux autres sprites, chacun sur sa couche dédiée ; la caméra monde
+        // (couche 0 par défaut) ne rend pas les leurs.
         let sprites = app
             .world_mut()
             .query_filtered::<&RenderLayers, With<Sprite>>()
             .iter(app.world())
             .collect::<Vec<_>>();
-        assert_eq!(sprites.len(), 2, "le canvas et le fond sont les seuls sprites");
+        assert_eq!(
+            sprites.len(),
+            3,
+            "canvas, fond et joueur sont les seuls sprites"
+        );
         assert!(sprites.contains(&&SCREEN_LAYER), "le canvas est sur la couche écran");
         assert!(
             sprites.contains(&&crate::background::BACKGROUND_LAYER),
             "le fond est sur sa couche dédiée"
+        );
+        // Le joueur porte `RenderLayers` **explicitement** : sans ce composant,
+        // il échapperait à ce test tout en restant dans la scène.
+        assert_eq!(
+            sprites
+                .iter()
+                .filter(|layers| ***layers == RenderLayers::layer(0))
+                .count(),
+            1,
+            "le joueur est le seul sprite de la couche monde (`0`)"
         );
 
         // Invariant anti-crash : Bevy cache la texture de profondeur par

@@ -1,17 +1,20 @@
-//! Visuels procéduraux (Mesh2D).
+//! Visuels (Mesh2D) et avatar du joueur.
 //!
-//! Plus aucun fichier d'asset : chaque entité visible reçoit un [`Mesh2d`] et un
+//! Presque tout est procédural : chaque entité visible reçoit un [`Mesh2d`] et un
 //! [`MeshMaterial2d<ColorMaterial>`] construits en mémoire. Ce module centralise
 //! les meshes partagés et les matériaux réutilisés, pour ne pas en allouer un
-//! par entité.
+//! par entité. Deux exceptions : le sol de la planète, un [`PlanetMaterial`]
+//! (fragment `assets/shaders/planet.wesl`, voir `game::planet`), et le **joueur**,
+//! un `Sprite` (deux PNG de `assets/textures`, voir `game::player`).
 
 use bevy::{platform::collections::HashMap, prelude::*};
+
 use strum::IntoEnumIterator;
 
 use crate::{
     game::{
         asteroid::{ASTEROID_RADIUS, GOLD_ASTEROID_RADIUS},
-        player::{PLAYER_HEIGHT, PLAYER_RADIUS},
+        planet::{PlanetMaterial, PlanetParams},
         projectile::PROJECTILE_RADIUS,
     },
     profile::PlayerColor,
@@ -63,15 +66,17 @@ const ASTEROID_SIDES: u32 = 7;
 /// canvas (`≈ 0,1 px`). Voir `docs/plan-planete-ronde.md`.
 const PLANET_SIDES: u32 = 256;
 
-/// Teinte de la planète unique du niveau (`game::setup_level`).
-pub const PLANET_COLOR: Color = Color::srgb(0.35, 0.45, 0.65);
-
 /// Meshes et matériaux partagés par les visuels procéduraux.
 #[derive(Debug, Resource)]
 pub struct Visuals {
-    pub player_mesh: Handle<Mesh>,
+    /// Matériau du joueur, indexé par `PlayerColor`. Il ne sert plus au corps
+    /// (un sprite, voir `game::player`) mais au **point du joueur sur les
+    /// radars** (`game::map::on_spawn_player_map_dot`).
     pub player_materials: HashMap<PlayerColor, Handle<ColorMaterial>>,
     pub planet_mesh: Handle<Mesh>,
+    /// Matériau du sol de la planète (fragment `game::planet`, partagé par le
+    /// sol du monde et le disque de la carte plein écran).
+    pub planet_material: Handle<PlanetMaterial>,
     pub projectile_mesh: Handle<Mesh>,
     pub projectile_material: Handle<ColorMaterial>,
     pub asteroid_mesh: Handle<Mesh>,
@@ -97,7 +102,6 @@ pub struct Visuals {
 impl FromWorld for Visuals {
     fn from_world(world: &mut World) -> Self {
         let (
-            player_mesh,
             planet_mesh,
             projectile_mesh,
             asteroid_mesh,
@@ -108,7 +112,6 @@ impl FromWorld for Visuals {
         ) = {
             let mut meshes = world.resource_mut::<Assets<Mesh>>();
             (
-                meshes.add(Capsule2d::new(PLAYER_RADIUS, PLAYER_HEIGHT)),
                 meshes.add(
                     Circle::new(PLANET_BASE_RADIUS)
                         .mesh()
@@ -152,10 +155,17 @@ impl FromWorld for Visuals {
             )
         };
 
+        // Sol : le fragment procédural de `game::planet`, pas une texture.
+        let planet_material = world
+            .resource_mut::<Assets<PlanetMaterial>>()
+            .add(PlanetMaterial {
+                params: PlanetParams::default(),
+            });
+
         Self {
-            player_mesh,
             player_materials,
             planet_mesh,
+            planet_material,
             projectile_mesh,
             projectile_material,
             asteroid_mesh,
@@ -167,5 +177,30 @@ impl FromWorld for Visuals {
             map_dot_mesh,
             jetpack_flame_mesh,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Le sol est bien le matériau procédural, réglé sur le gris neutre : c'est
+    /// le handle que le monde et la carte partagent.
+    #[test]
+    fn planet_material_is_the_gray_procedural_one() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Assets::<Mesh>::default())
+            .insert_resource(Assets::<ColorMaterial>::default())
+            .insert_resource(Assets::<PlanetMaterial>::default())
+            .init_resource::<Visuals>();
+
+        let visuals = app.world().resource::<Visuals>();
+        let materials = app.world().resource::<Assets<PlanetMaterial>>();
+        let material = materials
+            .get(&visuals.planet_material)
+            .expect("le handle de matériau doit exister");
+        assert_eq!(material.params.color, crate::game::planet::PLANET_GRAY.to_linear());
+        assert_eq!(material.params, PlanetParams::default());
     }
 }

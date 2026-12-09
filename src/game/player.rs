@@ -1,7 +1,5 @@
-use std::f32;
-
 use avian2d::prelude::*;
-use bevy::prelude::*;
+use bevy::{camera::visibility::RenderLayers, prelude::*};
 
 use crate::{
     game::{
@@ -14,7 +12,6 @@ use crate::{
     },
     input::LocalInput,
     physics::FIXED_DT,
-    profile::LocalPlayerProfile,
 };
 
 pub struct PlayerPlugin;
@@ -43,6 +40,14 @@ impl Plugin for PlayerPlugin {
                 FixedPostUpdate,
                 y_flip.after(PhysicsSystems::StepSimulation),
             )
+            // `PreStartup` : l'`AssetServer` et `Assets<TextureAtlasLayout>`
+            // existent déjà, et le spawn du joueur (`PostStartup`,
+            // `game::setup_level`) lira la ressource.
+            .add_systems(PreStartup, load_player_avatar)
+            // `Update` : l'animation est un visuel, elle suit la cadence de
+            // rendu, pas le pas fixe (sinon elle saccade à 60 Hz pile quand la
+            // physique tourne plus vite que l'affichage).
+            .add_systems(Update, animate_player_sprite)
             .add_observer(on_player_spawn);
     }
 }
@@ -125,13 +130,56 @@ fn jetpack_flame_color(alpha: f32) -> Color {
     Color::srgba(1.0, 0.55, 0.15, alpha)
 }
 
-/// Décalage du visuel enfant par rapport au centre physique du joueur.
+// --- Avatar sprite -----------------------------------------------------------
+//
+// Le placeholder capsule a été remplacé par deux PNG (voir
+// `docs/plan-sprite-joueur.md`) : un idle d'une frame, une planche de marche de
+// 4 frames. Les deux images dessinent l'astronaute **tourné vers la gauche** ;
+// `Sprite::flip_x` donne la face droite.
+
+/// Avatar du joueur : les deux images et le layout de la planche de marche.
 ///
-/// Autrefois `PhysicPosition.offset` appliqué au parent ; désormais porté par
-/// l'enfant, puisque Avian possède le `Transform` du parent.
-const PLAYER_VISUAL_OFFSET: Vec2 = Vec2::new(-1., 2.);
-/// Miroir : quand le visuel est retourné, il faut ajouter toute sa largeur.
-const PLAYER_VISUAL_FLIP_X: f32 = 4.;
+/// Créé en `PreStartup` (l'`AssetServer` charge en asynchrone : les handles sont
+/// valides tout de suite, l'image arrive quand elle arrive).
+#[derive(Debug, Resource)]
+struct PlayerAvatar {
+    idle: Handle<Image>,
+    walk: Handle<Image>,
+    walk_layout: Handle<TextureAtlasLayout>,
+}
+
+/// Idle : une seule frame, `64×64`, contenu `24×60` centré.
+const PLAYER_IDLE_ASSET: &str = "textures/player_idle.png";
+/// Marche : `256×64`, soit **4 frames** de `64×64`.
+const PLAYER_WALK_ASSET: &str = "textures/player_walk.png";
+/// Côté d'une frame, en pixels source (les deux fichiers le partagent).
+const PLAYER_SPRITE_FRAME_PX: f32 = 64.;
+/// Nombre de frames de la planche de marche.
+const PLAYER_WALK_FRAMES: usize = 4;
+/// Hauteur du **contenu** dessiné, en pixels source : l'astronaute occupe
+/// `2..62` dans la frame, soit `60 px` — pas `64` (le cadre est transparent).
+const PLAYER_SPRITE_CONTENT_HEIGHT_PX: f32 = 60.;
+/// Hauteur totale de la capsule du joueur (segment + deux demi-disques).
+const PLAYER_TOTAL_HEIGHT: f32 = PLAYER_HEIGHT + 2. * PLAYER_RADIUS;
+/// Échelle monde du sprite : le contenu (`60 px`) doit couvrir la capsule
+/// (`80 u`). `80 / 60 = 4/3`, donc le sprite est agrandi de 33 %.
+///
+/// Ce n'est **pas** un entier, et c'est assumé (`docs/plan-sprite-joueur.md`) :
+/// aucune échelle entière ne tombe sur `80 u`, et le collider reste la vérité.
+const PLAYER_SPRITE_SCALE: f32 = PLAYER_TOTAL_HEIGHT / PLAYER_SPRITE_CONTENT_HEIGHT_PX;
+/// Taille monde du sprite complet (frame `64 px` × échelle).
+const PLAYER_SPRITE_SIZE: Vec2 =
+    Vec2::splat(PLAYER_SPRITE_FRAME_PX * PLAYER_SPRITE_SCALE);
+/// Distance parcourue (u) pour **un cycle complet** de 4 frames.
+///
+/// C'est la seule constante de cadence : `450 u/s` (`GROUND_MAX_SPEED`) donne
+/// `≈ 0,44 s` par cycle, soit `≈ 9 img/s` ; `225 u/s` un cycle de `0,89 s`.
+/// La valeur est calée sur une foulée lisible (~2,5 × la largeur de la capsule)
+/// pour que les pieds ne patinent pas trop — augmentée `100 → 200` après
+/// réglage, à la demande du propriétaire (« ralenti l'animation »).
+const PLAYER_WALK_STRIDE: f32 = 200.;
+/// Sous cette vitesse horizontale **propre**, le joueur est à l'arrêt : idle.
+const PLAYER_WALK_MIN_SPEED: f32 = 30.;
 
 /// État du joueur unique (solo).
 ///
@@ -164,6 +212,12 @@ pub struct Player {
 #[derive(Debug, Component)]
 pub struct PlayerVisual {
     pub player_entity: Entity,
+    /// Avancement du cycle de marche, en **frames** (`0..PLAYER_WALK_FRAMES`),
+    /// remis à zéro à l'arrêt (voir `animate_player_sprite`).
+    walk_phase: f32,
+    /// Vrai si la frame affichée est celle de la planche de marche : évite de
+    /// réécrire `Sprite::image` / `texture_atlas` à chaque frame.
+    is_walking: bool,
 }
 
 /// Flamme du jetpack, enfant du joueur.
@@ -217,7 +271,7 @@ pub struct SpawnPlayer {
 
 fn on_player_spawn(
     event: On<SpawnPlayer>,
-    profile: Res<LocalPlayerProfile>,
+    avatar: Res<PlayerAvatar>,
     visuals: Res<Visuals>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut commands: Commands,
@@ -225,7 +279,7 @@ fn on_player_spawn(
     let player_entity = commands
         .spawn((
             Player::new(),
-            // `Visibility` sur le parent : le visuel enfant porte un `Mesh2d`,
+            // `Visibility` sur le parent : le visuel enfant porte un `Sprite`,
             // dont les composants de visibilité sont propagés par la hiérarchie.
             Visibility::default(),
             Transform {
@@ -247,17 +301,31 @@ fn on_player_spawn(
         .id();
 
     commands.spawn((
-        // Décalage visuel du joueur, autrefois porté par `PhysicPosition.offset`
-        // (appliqué au parent). Avian possède désormais le `Transform` du parent
-        // (`Transform = Position`), donc le décalage vit sur l'enfant — la
-        // composition `parent_rot * offset` reste identique. `y_flip` réécrit
-        // cette translation (voir plus bas) : les deux valeurs doivent rester
-        // cohérentes.
-        Transform::from_xyz(PLAYER_VISUAL_OFFSET.x, PLAYER_VISUAL_OFFSET.y, 0.),
+        // L'art est **centré** dans sa frame (contenu `2..62` en Y, `20..44` en
+        // X pour l'idle) : aucun décalage à appliquer par rapport au centre
+        // physique du joueur, contrairement à l'ancien mesh capsule.
+        Transform::default(),
         ChildOf(player_entity),
-        Mesh2d(visuals.player_mesh.clone()),
-        MeshMaterial2d(visuals.player_materials[&profile.color].clone()),
-        PlayerVisual { player_entity },
+        // Le sprite porte explicitement la couche monde (`0`) : c'est
+        // l'invariant vérifié par `src/main.rs` (le joueur est le **seul**
+        // sprite de la couche monde ; le canvas est en `3`, le fond en `4`).
+        RenderLayers::layer(0),
+        Sprite {
+            image: avatar.idle.clone(),
+            // `custom_size` **fixe** la taille monde : les deux images n'ont pas
+            // la même taille brute (`64×64` vs `256×64`), seule la rect d'atlas
+            // (`64×64`) les réconcilie.
+            custom_size: Some(PLAYER_SPRITE_SIZE),
+            // L'art regarde à gauche : `face_right` (vrai au spawn) tourne donc
+            // le sprite. `y_flip` réécrit ce champ à chaque tick.
+            flip_x: true,
+            ..default()
+        },
+        PlayerVisual {
+            player_entity,
+            walk_phase: 0.,
+            is_walking: false,
+        },
     ));
 
     // Flamme du jetpack : enfant du joueur, sous lui, son propre matériau pour
@@ -574,12 +642,12 @@ fn handle_player_movement(
 
 fn y_flip(
     mut q_player: Query<(&mut Player, &Position, &Rotation)>,
-    q_player_visuals: Query<(&mut Transform, &PlayerVisual)>,
+    mut q_player_visuals: Query<(&mut Sprite, &PlayerVisual)>,
     local_input: Res<LocalInput>,
 ) {
     let mouse_pos = local_input.0.mouse_pos;
 
-    for (mut transform, player_visual) in q_player_visuals {
+    for (mut sprite, player_visual) in &mut q_player_visuals {
         let Ok((mut player, position, rotation)) = q_player.get_mut(player_visual.player_entity)
         else {
             continue;
@@ -589,19 +657,119 @@ fn y_flip(
         let mouse_diretion = mouse_pos - position.0;
         let face_right = up_direction.dot(mouse_diretion) > 0.;
 
-        if face_right && !player.face_right {
-            transform.rotate_axis(Dir3::Y, -f32::consts::PI);
-            transform.translation = vec3(PLAYER_VISUAL_OFFSET.x, PLAYER_VISUAL_OFFSET.y, 0.);
-            player.face_right = true;
-        } else if !face_right && player.face_right {
-            transform.rotate_axis(Dir3::Y, f32::consts::PI);
-            transform.translation = vec3(
-                PLAYER_VISUAL_OFFSET.x + PLAYER_VISUAL_FLIP_X,
-                PLAYER_VISUAL_OFFSET.y,
-                0.,
-            );
-            player.face_right = false;
+        // L'art du joueur regarde à **gauche** : la face droite est le miroir.
+        // On écrit `flip_x` au lieu de tourner l'enfant de π autour de `Y`
+        // (l'ancien tour servait un mesh symétrique ; un quad de sprite tourné
+        // de π passe dos à la caméra).
+        if face_right != player.face_right {
+            player.face_right = face_right;
         }
+        sprite.flip_x = face_right;
+    }
+}
+
+/// Charge l'avatar du joueur et le layout de la planche de marche.
+///
+/// Prérequis : `Assets<TextureAtlasLayout>` (enregistré par `ImagePlugin`) et
+/// `AssetServer`. Le harnais headless de `src/main.rs` doit donc initialiser ce
+/// type d'asset à la main.
+fn load_player_avatar(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+) {
+    let walk_layout = layouts.add(TextureAtlasLayout::from_grid(
+        UVec2::splat(PLAYER_SPRITE_FRAME_PX as u32),
+        PLAYER_WALK_FRAMES as u32,
+        1,
+        None,
+        None,
+    ));
+
+    commands.insert_resource(PlayerAvatar {
+        idle: asset_server.load(PLAYER_IDLE_ASSET),
+        walk: asset_server.load(PLAYER_WALK_ASSET),
+        walk_layout,
+    });
+}
+
+/// Avancement d'un cycle de marche pour un déplacement de `speed × dt`.
+///
+/// Renvoie la phase en **frames**, repliée dans `0..PLAYER_WALK_FRAMES`
+/// (`rem_euclid` : sur un cycle de `100 u`, `450 u` ne doit pas dériver en
+/// précision `f32` sur plusieurs minutes).
+fn advance_walk_phase(phase: f32, speed: f32, dt: f32) -> f32 {
+    let frames = PLAYER_WALK_FRAMES as f32;
+    (phase + speed * dt / PLAYER_WALK_STRIDE * frames).rem_euclid(frames)
+}
+
+/// Frame de la planche de marche pour une phase donnée.
+fn walk_frame(phase: f32) -> usize {
+    (phase.floor() as usize) % PLAYER_WALK_FRAMES
+}
+
+/// Bascule idle ⇄ marche et choisit la frame.
+///
+/// Le critère de marche est **au sol** et une vitesse horizontale **propre**
+/// au-dessus de `PLAYER_WALK_MIN_SPEED` : en l'air (jetpack, chute) c'est
+/// l'idle, et un joueur transporté par un astéroïde sans se déplacer ne marche
+/// pas (`carried_velocity` est retranchée, comme dans
+/// `handle_player_movement`).
+fn animate_player_sprite(
+    time: Res<Time>,
+    avatar: Option<Res<PlayerAvatar>>,
+    mut q_visuals: Query<(&mut Sprite, &mut PlayerVisual)>,
+    q_players: Query<(&Player, &Rotation, &LinearVelocity)>,
+) {
+    // Les tests qui montent `PlayerPlugin` sans assets visuels n'ont pas besoin
+    // de l'avatar : on ne casse pas leur montage.
+    let Some(avatar) = avatar else {
+        return;
+    };
+
+    for (mut sprite, mut visual) in &mut q_visuals {
+        let Ok((player, rotation, linvel)) = q_players.get(visual.player_entity) else {
+            continue;
+        };
+
+        // Vitesse **propre** du joueur (sans le transport du support), projetée
+        // sur l'axe horizontal local : c'est le déplacement qui doit faire
+        // avancer les jambes.
+        let own_velocity = linvel.0 - player.carried_velocity;
+        let speed = own_velocity.dot(*rotation * Vec2::X).abs();
+
+        let is_walking = player.is_grounded && speed >= PLAYER_WALK_MIN_SPEED;
+
+        if is_walking {
+            visual.walk_phase = advance_walk_phase(
+                visual.walk_phase,
+                speed,
+                time.delta_secs(),
+            );
+        } else {
+            // Repartir de la première frame : un arrêt puis un redémarrage
+            // repart sur le même pied, ce qui reste lisible.
+            visual.walk_phase = 0.;
+        }
+
+        let frame = walk_frame(visual.walk_phase);
+        if is_walking {
+            // On n'échange l'image qu'à la bascule idle → marche : l'index
+            // d'atlas, lui, change à chaque frame.
+            if !visual.is_walking || sprite.texture_atlas.is_none() {
+                sprite.image = avatar.walk.clone();
+                sprite.texture_atlas = Some(TextureAtlas {
+                    layout: avatar.walk_layout.clone(),
+                    index: frame,
+                });
+            } else if let Some(atlas) = sprite.texture_atlas.as_mut() {
+                atlas.index = frame;
+            }
+        } else if visual.is_walking {
+            sprite.image = avatar.idle.clone();
+            sprite.texture_atlas = None;
+        }
+        visual.is_walking = is_walking;
     }
 }
 
@@ -1073,6 +1241,205 @@ mod tests {
         assert!(
             velocity.y > 0.,
             "le saut au sol doit encore propulser vers le haut : {velocity:?}"
+        );
+    }
+
+    /// Les deux PNG de l'avatar existent et ont les dimensions attendues.
+    ///
+    /// Un agent ne valide pas un rendu, mais il peut prouver qu'un lien d'asset
+    /// n'est pas rompu : c'est exactement ce que `AGENTS.md` demande (lire les
+    /// chemins, pas lancer le jeu). Les dimensions sont lues dans l'en-tête PNG
+    /// (`IHDR`), sans dépendance : largeur/hauteur en big-endian aux offsets
+    /// `16..24` du fichier.
+    #[test]
+    fn player_sprites_are_present() {
+        fn png_size(path: &str) -> (u32, u32) {
+            let bytes = std::fs::read(path).unwrap_or_else(|err| {
+                panic!("{path} doit exister dans le dépôt : {err}")
+            });
+            assert_eq!(
+                &bytes[..8],
+                b"\x89PNG\r\n\x1a\n",
+                "{path} doit être un PNG"
+            );
+            let read = |at: usize| {
+                u32::from_be_bytes([
+                    bytes[at],
+                    bytes[at + 1],
+                    bytes[at + 2],
+                    bytes[at + 3],
+                ])
+            };
+            (read(16), read(20))
+        }
+
+        let root = env!("CARGO_MANIFEST_DIR");
+        let idle = format!("{root}/assets/{PLAYER_IDLE_ASSET}");
+        let walk = format!("{root}/assets/{PLAYER_WALK_ASSET}");
+
+        assert_eq!(
+            png_size(&idle),
+            (PLAYER_SPRITE_FRAME_PX as u32, PLAYER_SPRITE_FRAME_PX as u32),
+            "l'idle est une frame unique 64x64"
+        );
+        assert_eq!(
+            png_size(&walk),
+            (
+                PLAYER_SPRITE_FRAME_PX as u32 * PLAYER_WALK_FRAMES as u32,
+                PLAYER_SPRITE_FRAME_PX as u32
+            ),
+            "la marche est une planche de 4 frames 64x64"
+        );
+    }
+
+    /// L'échelle du sprite fait couvrir la capsule par le **contenu** dessiné.
+    ///
+    /// Le contenu de l'art est haut de `60 px` dans une frame de `64` : c'est
+    /// cette fraction qui compte, pas la taille du fichier. Si quelqu'un change
+    /// le collider sans le sprite, l'avatar flotte ou dépasse.
+    #[test]
+    fn the_sprite_content_fills_the_capsule() {
+        let content_world = PLAYER_SPRITE_CONTENT_HEIGHT_PX * PLAYER_SPRITE_SCALE;
+        assert!(
+            (content_world - PLAYER_TOTAL_HEIGHT).abs() < 0.001,
+            "le contenu du sprite ({content_world} u) doit couvrir la capsule \
+             ({PLAYER_TOTAL_HEIGHT} u)"
+        );
+    }
+
+    /// Un cycle de marche correspond à **une foulée** de `PLAYER_WALK_STRIDE`.
+    ///
+    /// La cadence est proportionnelle à la vitesse : parcourir la foulée doit
+    /// ramener la phase au début (4 frames), une demi-foulée avancer de 2 frames,
+    /// et doubler la vitesse doit doubler la phase. Le repli `rem_euclid` évite
+    /// toute dérive `f32` sur un cycle long.
+    #[test]
+    fn walk_phase_advances_with_distance() {
+        // Une foulée complète, en petits pas : la phase revient à 0.
+        let steps = 100;
+        let mut phase = 0.;
+        for _ in 0..steps {
+            phase = advance_walk_phase(phase, PLAYER_WALK_STRIDE, 1. / steps as f32);
+        }
+        assert!(
+            phase < 0.01 || phase > PLAYER_WALK_FRAMES as f32 - 0.01,
+            "une foulée ({PLAYER_WALK_STRIDE} u) doit boucler un cycle, phase = {phase}"
+        );
+
+        // Une demi-foulée = 2 frames sur 4, un quart = 1.
+        let half = advance_walk_phase(0., PLAYER_WALK_STRIDE, 0.5);
+        assert_eq!(walk_frame(half), 2, "demi-foulée = 2 frames, phase = {half}");
+        let quarter = advance_walk_phase(0., PLAYER_WALK_STRIDE, 0.25);
+        assert_eq!(walk_frame(quarter), 1, "quart de foulée = 1 frame, phase = {quarter}");
+
+        // Proportionnalité : deux fois la vitesse, deux fois la phase (durée
+        // courte, pour rester sous le repli d'un cycle).
+        let slow = advance_walk_phase(0., 100., 0.1);
+        let fast = advance_walk_phase(0., 200., 0.1);
+        assert!(
+            (fast - 2. * slow).abs() < 1e-4,
+            "la cadence doit être proportionnelle à la vitesse : {slow} vs {fast}"
+        );
+
+        // Repli : la phase ne sort jamais de `0..PLAYER_WALK_FRAMES`.
+        let mut phase = 0.;
+        for _ in 0..10_000 {
+            phase = advance_walk_phase(phase, GROUND_MAX_SPEED, FIXED_DT);
+            assert!((0. ..PLAYER_WALK_FRAMES as f32).contains(&phase), "phase = {phase}");
+        }
+    }
+
+    /// Au sol et en mouvement : planche de marche ; sinon : idle.
+    ///
+    /// C'est le contrat demandé (idle à l'arrêt **et** en l'air), vérifié sur
+    /// le sprite réellement écrit par le système, pas sur une fonction interne.
+    #[test]
+    fn a_grounded_moving_player_uses_the_walk_sheet() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<TextureAtlasLayout>>()
+            .add_systems(Update, animate_player_sprite);
+
+        let (idle, walk) = {
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            (images.add(Image::default()), images.add(Image::default()))
+        };
+        let walk_layout = app
+            .world_mut()
+            .resource_mut::<Assets<TextureAtlasLayout>>()
+            .add(TextureAtlasLayout::from_grid(
+                UVec2::splat(PLAYER_SPRITE_FRAME_PX as u32),
+                PLAYER_WALK_FRAMES as u32,
+                1,
+                None,
+                None,
+            ));
+        app.insert_resource(PlayerAvatar {
+            idle: idle.clone(),
+            walk: walk.clone(),
+            walk_layout: walk_layout.clone(),
+        });
+
+        let mut player = Player::new();
+        player.is_grounded = true;
+        let player_entity = app
+            .world_mut()
+            .spawn((
+                player,
+                Rotation::default(),
+                LinearVelocity(Vec2::new(GROUND_MAX_SPEED, 0.)),
+            ))
+            .id();
+        let visual = app
+            .world_mut()
+            .spawn((
+                Sprite {
+                    image: idle.clone(),
+                    custom_size: Some(PLAYER_SPRITE_SIZE),
+                    ..default()
+                },
+                PlayerVisual {
+                    player_entity,
+                    // Milieu du cycle : la frame attendue est sans ambiguïté.
+                    walk_phase: 2.5,
+                    is_walking: false,
+                },
+            ))
+            .id();
+
+        app.update();
+
+        let sprite = app.world().get::<Sprite>(visual).unwrap();
+        assert_eq!(sprite.image, walk, "en marche, c'est la planche");
+        assert_eq!(
+            sprite.texture_atlas.as_ref().map(|atlas| atlas.layout.clone()),
+            Some(walk_layout),
+            "la planche doit être lue via son atlas"
+        );
+        assert_eq!(
+            sprite.texture_atlas.as_ref().map(|atlas| atlas.index),
+            Some(walk_frame(
+                app.world().get::<PlayerVisual>(visual).unwrap().walk_phase
+            )),
+            "l'index d'atlas doit suivre la phase"
+        );
+        assert_eq!(
+            sprite.custom_size,
+            Some(PLAYER_SPRITE_SIZE),
+            "la taille monde du sprite ne doit pas dépendre de l'image"
+        );
+
+        // En l'air : idle, même à pleine vitesse horizontale (jetpack).
+        app.world_mut().get_mut::<Player>(player_entity).unwrap().is_grounded = false;
+        app.update();
+        let sprite = app.world().get::<Sprite>(visual).unwrap();
+        assert_eq!(sprite.image, idle, "en l'air, c'est l'idle");
+        assert!(sprite.texture_atlas.is_none(), "l'idle n'a pas d'atlas");
+        assert_eq!(
+            app.world().get::<PlayerVisual>(visual).unwrap().walk_phase,
+            0.,
+            "la phase est remise à zéro hors marche"
         );
     }
 }

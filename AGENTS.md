@@ -91,8 +91,8 @@
   mord un rocher et un **éclat accentué** à chaque tranche franchie
   (`src/game/mining_vfx.rs`) — **aucune jauge à l'écran**.
 - Le **minage a ses effets de particules** (`src/game/mining_vfx.rs`), portés de
-  `docs/RAPPORT-minage.md` mais **approximés** : le projet n'a qu'un seul asset
-  (la police), donc pas de sprite 9 frames ni de texture de bulle — ce sont des
+  `docs/RAPPORT-minage.md` mais **approximés** : le minage n'utilise aucun
+  sprite, donc ni animation 9 frames ni texture de bulle — ce sont des
   quads Hanabi **non texturés en blending additif** (`bevy_hanabi::AlphaMode::Add`,
   pas celui de Bevy). Deux moments : l'**impact** (crépitement continu + burst par
   tranche, émis par `weapon/laser.rs` au point de touche) et la **destruction**
@@ -276,13 +276,37 @@
   le fond (Bevy 0.20 écrit la **première** caméra d'une cible en remplacement,
   les suivantes en alpha-blend — cf. `game::map`). C'est du **jeu livré**, pas
   du bac à sable.
+- Le joueur est le **seul sprite de la scène** (et le seul de la couche monde
+  `0`) : son corps est l'**avatar PNG**, pas un mesh. Deux images dans
+  `assets/textures/` : `player_idle.png` (`64×64`, une frame, art **tourné vers
+  la gauche**) et `player_walk.png` (`256×64`, **4 frames** de `64×64`) — les deux
+  en pixel art à **4 couleurs + transparent**. Le
+  contenu dessiné fait `60 px` de haut pour une capsule de `80 u`, donc le sprite
+  est agrandi de `4/3` (`PLAYER_SPRITE_SCALE`) : l'avatar remplit exactement son
+  collider — échelle volontairement **non entière**, assumée, l'art n'étant pas
+  dessiné à la taille cible. En l'air et à l'arrêt, c'est l'idle ; au sol et
+  au-dessus de `PLAYER_WALK_MIN_SPEED`, c'est la planche de marche, à une
+  cadence **proportionnelle à la vitesse** (une foulée de `PLAYER_WALK_STRIDE`
+  `= 200 u` par cycle de 4 frames, phase remise à zéro hors marche ; `≈ 9 img/s`
+  à `450 u/s`). La vitesse
+  lue est la vitesse **propre** (`LinearVelocity - carried_velocity`) : transporté
+  par un astéroïde sans se déplacer, le joueur ne marche pas. Le retournement
+  suit **la souris** (`Sprite::flip_x`) et non le déplacement : en reculant, on
+  voit l'astronaute marcher à l'envers. Aucun repli runtime si un PNG manque :
+  un test lit les deux fichiers et leurs dimensions. Voir
+  `docs/plan-sprite-joueur.md`.
 - Un seul flux d'entrée (`LocalInput`) et un seul joueur
-  (`LocalPlayerProfile`) : c'est un jeu solo.
-- **Deux fichiers d'asset** : la police
-  `assets/fonts/NotoSansMono-Regular.ttf` de l'UI, et le **fond nébuleuse**
+  (`LocalPlayerProfile`) : c'est un jeu solo. `PlayerColor` ne teinte plus le
+  corps, seulement le **point du joueur sur les radars**.
+- **Cinq fichiers d'asset** : la police
+  `assets/fonts/NotoSansMono-Regular.ttf` de l'UI, le **fond nébuleuse**
   `assets/textures/nebula.png` (`512×512`, **seamless**, chargé en
   `ImageSampler::linear()` pour ce seul
-  fond, le reste du jeu restant en `nearest`). Tous les autres visuels sont des
+  fond, le reste du jeu restant en `nearest`), les **deux PNG de l'avatar du
+  joueur** (`assets/textures/player_idle.png`, `player_walk.png`, en `nearest`)
+  et le **fragment du sol**
+  `assets/shaders/planet.wesl` (gris neutre à cratères ombrés — voir
+  `docs/plan-texture-planete-shader.md`). Tous les autres visuels sont des
   placeholders procéduraux (`Mesh2d` + `MeshMaterial2d<ColorMaterial>`,
   `src/game/visuals.rs`) ; il n'y a **aucun fichier audio** (les SFX de bouton
   sont synthétisés en mémoire par `src/ui/sfx.rs`).

@@ -5,6 +5,10 @@
 //!
 //! Il n'y a plus de pseudo : il n'était lu que par la barre de vie du HUD, et
 //! le joueur est immortel.
+//!
+//! La couleur ne teinte **plus le corps** du joueur (c'est un sprite, voir
+//! `docs/plan-sprite-joueur.md`) : elle reste celle de son **point sur les
+//! radars** (`game::map`).
 
 use bevy::prelude::*;
 use strum_macros::EnumIter;
@@ -18,7 +22,8 @@ pub enum PlayerColor {
 }
 
 impl PlayerColor {
-    /// Couleur du placeholder procédural associé (il n'y a plus de sprite).
+    /// Couleur du **point du joueur sur les radars** (le corps est un sprite,
+    /// il ne porte plus cette teinte).
     pub fn to_color(self) -> Color {
         match self {
             PlayerColor::Blue => Color::srgb(0.20, 0.55, 0.95),
@@ -29,7 +34,7 @@ impl PlayerColor {
     }
 }
 
-/// Profil du joueur unique : sert à la couleur de son placeholder.
+/// Profil du joueur unique : sert à la couleur de son point de radar.
 #[derive(Debug, Clone, Resource, Default)]
 pub struct LocalPlayerProfile {
     pub color: PlayerColor,
